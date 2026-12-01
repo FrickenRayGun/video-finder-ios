@@ -9,17 +9,90 @@ jobs:
   build:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
 
-      - name: Generate Xcode project
+      - name: Generate App Icon Asset Catalog
+        run: |
+          mkdir -p Sources/Assets.xcassets/AppIcon.appiconset
+          cat <<'EOF' > Sources/Assets.xcassets/Contents.json
+          {
+            "info": { "author": "xcode", "version": 1 }
+          }
+          EOF
+          cat <<'EOF' > Sources/Assets.xcassets/AppIcon.appiconset/Contents.json
+          {
+            "images": [
+              {
+                "filename": "AppIcon.png",
+                "idiom": "universal",
+                "platform": "ios",
+                "size": "1024x1024"
+              }
+            ],
+            "info": { "author": "xcode", "version": 1 }
+          }
+          EOF
+
+          swift - Sources/Assets.xcassets/AppIcon.appiconset/AppIcon.png <<'SWIFT'
+          import Foundation
+          import CoreGraphics
+          import ImageIO
+
+          let outPath = CommandLine.arguments[1]
+          let size = 1024
+          let colorSpace = CGColorSpaceCreateDeviceRGB()
+          let bitmapInfo = CGImageAlphaInfo.noneSkipLast.rawValue
+          guard let ctx = CGContext(
+              data: nil, width: size, height: size,
+              bitsPerComponent: 8, bytesPerRow: 0,
+              space: colorSpace, bitmapInfo: bitmapInfo
+          ) else { exit(1) }
+
+          // Opaque dark slate background (required: no alpha channel for iOS/SideStore icons).
+          ctx.setFillColor(red: 18/255, green: 19/255, blue: 24/255, alpha: 1.0)
+          ctx.fill(CGRect(x: 0, y: 0, width: size, height: size))
+
+          // If a custom icon.png exists at repo root, draw it onto the opaque canvas; otherwise render minimal glyph.
+          let customURL = URL(fileURLWithPath: "icon.png")
+          if FileManager.default.fileExists(atPath: customURL.path),
+             let src = CGImageSourceCreateWithURL(customURL as CFURL, nil),
+             let customImg = CGImageSourceCreateImageAtIndex(src, 0, nil) {
+              ctx.interpolationQuality = .high
+              ctx.draw(customImg, in: CGRect(x: 0, y: 0, width: size, height: size))
+          } else {
+              ctx.setStrokeColor(red: 62/255, green: 70/255, blue: 92/255, alpha: 1.0)
+              ctx.setLineWidth(28)
+              ctx.strokeEllipse(in: CGRect(x: 192, y: 192, width: 640, height: 640))
+
+              ctx.setFillColor(red: 232/255, green: 236/255, blue: 245/255, alpha: 1.0)
+              ctx.beginPath()
+              ctx.move(to: CGPoint(x: 420, y: 332))
+              ctx.addLine(to: CGPoint(x: 700, y: 512))
+              ctx.addLine(to: CGPoint(x: 420, y: 692))
+              ctx.closePath()
+              ctx.fillPath()
+          }
+
+          guard let img = ctx.makeImage(),
+                let dest = CGImageDestinationCreateWithURL(
+                    URL(fileURLWithPath: outPath) as CFURL,
+                    "public.png" as CFString, 1, nil
+                ) else { exit(1) }
+          CGImageDestinationAddImage(dest, img, nil)
+          guard CGImageDestinationFinalize(dest) else { exit(1) }
+          SWIFT
+
+      - name: Generate Xcode Project
         run: xcodegen generate
 
-      - name: Build unsigned iOS app
+      - name: Build Unsigned Release App
         run: |
-          xcodebuild -project VideoFinder.xcodeproj \
+          xcodebuild \
+            -project VideoFinder.xcodeproj \
             -scheme VideoFinder \
             -configuration Release \
             -sdk iphoneos \
@@ -31,11 +104,13 @@ jobs:
 
       - name: Package IPA
         run: |
+          rm -rf Payload VideoFinder.ipa
           mkdir -p Payload
-          cp -r build/Build/Products/Release-iphoneos/VideoFinder.app Payload/
-          zip -qry VideoFinder.ipa Payload
+          cp -R build/Build/Products/Release-iphoneos/VideoFinder.app Payload/
+          rm -rf Payload/VideoFinder.app/_CodeSignature
+          zip -r -y -q VideoFinder.ipa Payload
 
-      - name: Upload IPA artifact
+      - name: Upload VideoFinder.ipa Artifact
         uses: actions/upload-artifact@v4
         with:
           name: VideoFinder-ipa

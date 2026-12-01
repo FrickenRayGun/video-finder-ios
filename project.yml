@@ -1,6 +1,9 @@
 name: VideoFinder
 options:
   bundleIdPrefix: com.frickenraygun
+  deploymentTarget:
+    iOS: "16.0"
+
 targets:
   VideoFinder:
     type: application
@@ -8,16 +11,15 @@ targets:
     deploymentTarget: "16.0"
     sources:
       - path: Sources
-    info:
-      path: Sources/Info.plist
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.frickenraygun.videofinder
         PRODUCT_NAME: VideoFinder
-        MARKETING_VERSION: "1.0"
-        CURRENT_PROJECT_VERSION: "1"
+        PRODUCT_BUNDLE_IDENTIFIER: com.frickenraygun.videofinder
+        INFOPLIST_FILE: Sources/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
-        CODE_SIGNING_ALLOWED: "NO"
-        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
         CODE_SIGN_IDENTITY: ""
