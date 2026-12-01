@@ -3,9 +3,12 @@ import WebKit
 import AVFoundation
 import AVKit
 import MediaPlayer
+import LocalAuthentication
+import PhotosUI
+import UniformTypeIdentifiers
 import UIKit
 
-// MARK: - App Entry & Orientation Delegate
+// MARK: - App Entry, Orientation & Background URLSession Delegate
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
     static var orientationLock: UIInterfaceOrientationMask = .allButUpsideDown
@@ -15,6 +18,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         supportedInterfaceOrientationsFor window: UIWindow?
     ) -> UIInterfaceOrientationMask {
         AppDelegate.orientationLock
+    }
+
+    func application(
+        _ application: UIApplication,
+        handleEventsForBackgroundURLSession identifier: String,
+        completionHandler: @escaping () -> Void
+    ) {
+        if identifier == BackgroundUploadManager.sessionIdentifier {
+            BackgroundUploadManager.shared.handleBackgroundEvents(completionHandler: completionHandler)
+        } else {
+            completionHandler()
+        }
     }
 }
 
@@ -26,8 +41,10 @@ struct VideoFinderApp: App {
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [])
         } catch {
-            // Non-fatal; playback continues with default session.
+            // Non-fatal; playback continues with default audio session.
         }
+        // Reconnect background upload session immediately on launch so in-flight transfers resume.
+        _ = BackgroundUploadManager.shared
     }
 
     var body: some Scene {
@@ -38,7 +55,200 @@ struct VideoFinderApp: App {
     }
 }
 
-// MARK: - Native Player Request Model
+// MARK: - Formatting Helpers
+
+enum Formatters {
+    static func byteCount(_ bytes: Int64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter.string(fromByteCount: max(0, bytes))
+    }
+
+    static func shortDate(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter.string(from: date)
+    }
+
+    static func originString(for url: URL) -> String? {
+        guard let scheme = url.scheme, let host = url.host else { return nil }
+        if let port = url.port {
+            return "\(scheme)://\(host):\(port)"
+        }
+        return "\(scheme)://\(host)"
+    }
+}
+
+// MARK: - App-Switcher Privacy Blur & Optional Face ID Lock
+
+final class AppLockManager: ObservableObject {
+    @Published var isLocked: Bool = false
+    @Published var isAuthenticating: Bool = false
+    @Published var isPrivacyCoverVisible: Bool = false
+    @Published var authError: String?
+
+    private var didEnterBackground = false
+
+    func configureInitialState(requireBiometricLock: Bool) {
+        if requireBiometricLock {
+            isLocked = true
+            authenticateIfNeeded(requireBiometricLock: true)
+        } else {
+            isLocked = false
+            authError = nil
+        }
+    }
+
+    func handleScenePhaseChange(_ phase: ScenePhase, requireBiometricLock: Bool) {
+        switch phase {
+        case .active:
+            isPrivacyCoverVisible = false
+            if requireBiometricLock && didEnterBackground {
+                didEnterBackground = false
+                isLocked = true
+            }
+            if requireBiometricLock && isLocked {
+                authenticateIfNeeded(requireBiometricLock: true)
+            }
+        case .inactive:
+            // Immediately cover the window before iOS captures the App Switcher preview.
+            isPrivacyCoverVisible = true
+        case .background:
+            isPrivacyCoverVisible = true
+            if requireBiometricLock {
+                didEnterBackground = true
+                isLocked = true
+            }
+        @unknown default:
+            isPrivacyCoverVisible = true
+        }
+    }
+
+    func handleToggleChanged(requireBiometricLock: Bool) {
+        if !requireBiometricLock {
+            isLocked = false
+            authError = nil
+            didEnterBackground = false
+        }
+    }
+
+    func authenticateIfNeeded(requireBiometricLock: Bool) {
+        guard requireBiometricLock, isLocked, !isAuthenticating else { return }
+        isAuthenticating = true
+        authError = nil
+
+        let context = LAContext()
+        context.localizedCancelTitle = "Cancel"
+        var error: NSError?
+
+        let policy: LAPolicy
+        if context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) {
+            policy = .deviceOwnerAuthenticationWithBiometrics
+        } else if context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) {
+            policy = .deviceOwnerAuthentication
+        } else {
+            DispatchQueue.main.async {
+                self.isAuthenticating = false
+                self.authError = error?.localizedDescription ?? "Face ID / Passcode authentication is unavailable on this device."
+            }
+            return
+        }
+
+        context.evaluatePolicy(policy, localizedReason: "Unlock VF Client") { [weak self] success, evalError in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.isAuthenticating = false
+                if success {
+                    self.isLocked = false
+                    self.authError = nil
+                } else if let laError = evalError as? LAError,
+                          laError.code == .userFallback || laError.code == .biometryLockout {
+                    self.authenticateWithDevicePasscode()
+                } else {
+                    self.authError = evalError?.localizedDescription ?? "Authentication cancelled."
+                }
+            }
+        }
+    }
+
+    private func authenticateWithDevicePasscode() {
+        guard isLocked, !isAuthenticating else { return }
+        isAuthenticating = true
+        let context = LAContext()
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock VF Client") { [weak self] success, evalError in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.isAuthenticating = false
+                if success {
+                    self.isLocked = false
+                    self.authError = nil
+                } else {
+                    self.authError = evalError?.localizedDescription ?? "Authentication failed."
+                }
+            }
+        }
+    }
+}
+
+struct PrivacyCoverOverlayView: View {
+    let isLocked: Bool
+    let isAuthenticating: Bool
+    let authError: String?
+    let onUnlock: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color(red: 12.0 / 255.0, green: 12.0 / 255.0, blue: 16.0 / 255.0)
+                .ignoresSafeArea()
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .ignoresSafeArea()
+
+            VStack(spacing: 16) {
+                Image(systemName: isLocked ? "lock.shield.fill" : "eye.slash.fill")
+                    .font(.system(size: 44, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+
+                Text("VF Client")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.white)
+
+                if isLocked {
+                    if let error = authError, !error.isEmpty {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 32)
+                    }
+
+                    Button {
+                        onUnlock()
+                    } label: {
+                        HStack(spacing: 8) {
+                            if isAuthenticating {
+                                ProgressView()
+                                    .tint(.white)
+                            } else {
+                                Image(systemName: "faceid")
+                            }
+                            Text(isAuthenticating ? "Authenticating…" : "Unlock with Face ID")
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(isAuthenticating)
+                    .padding(.top, 4)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Native Player Request & Offline Video Cache Manager
 
 struct NativeVideoRequest: Equatable {
     let id = UUID()
@@ -47,8 +257,855 @@ struct NativeVideoRequest: Equatable {
     let startTime: Double
     let headers: [String: String]
 
+    var isLocalOfflineFile: Bool {
+        url.isFileURL
+    }
+
     static func == (lhs: NativeVideoRequest, rhs: NativeVideoRequest) -> Bool {
         lhs.id == rhs.id
+    }
+}
+
+struct OfflineVideoItem: Identifiable, Codable, Equatable {
+    let id: String
+    let title: String
+    let url: String
+    let filename: String
+    let fileSize: Int64
+    let savedAt: Date
+}
+
+struct OfflineDownloadProgress: Equatable {
+    let url: String
+    let title: String
+    let fractionCompleted: Double
+    let writtenBytes: Int64
+    let expectedBytes: Int64
+}
+
+final class OfflineVideoManager: NSObject, ObservableObject, URLSessionDownloadDelegate {
+    @Published private(set) var items: [OfflineVideoItem] = []
+    @Published private(set) var activeDownloads: [String: OfflineDownloadProgress] = [:]
+    @Published var statusBanner: String?
+
+    private struct TaskMeta {
+        let id: String
+        let url: String
+        let title: String
+        let filename: String
+    }
+
+    private let directoryURL: URL
+    private let indexURL: URL
+    private let stateLock = NSLock()
+    private var taskMetaById: [Int: TaskMeta] = [:]
+    private var tasksByURL: [String: URLSessionDownloadTask] = [:]
+    private var bannerClearWorkItem: DispatchWorkItem?
+    private lazy var downloadSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.waitsForConnectivity = true
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 60 * 60
+        return URLSession(configuration: config, delegate: self, delegateQueue: nil)
+    }()
+
+    override init() {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        self.directoryURL = docs.appendingPathComponent("OfflineVideos", isDirectory: true)
+        self.indexURL = directoryURL.appendingPathComponent("index.json")
+        super.init()
+        ensureDirectoryExists()
+        loadIndex()
+    }
+
+    var totalStorageBytes: Int64 {
+        items.reduce(0) { $0 + max(0, $1.fileSize) }
+    }
+
+    func localURL(for item: OfflineVideoItem) -> URL {
+        directoryURL.appendingPathComponent(item.filename)
+    }
+
+    func savedItem(for remoteURL: URL) -> OfflineVideoItem? {
+        if remoteURL.isFileURL {
+            return items.first { localURL(for: $0).standardizedFileURL == remoteURL.standardizedFileURL }
+        }
+        let target = remoteURL.absoluteString
+        return items.first { $0.url == target }
+    }
+
+    func activeDownload(for remoteURL: URL) -> OfflineDownloadProgress? {
+        activeDownloads[remoteURL.absoluteString]
+    }
+
+    func makeNativeRequest(for item: OfflineVideoItem) -> NativeVideoRequest {
+        NativeVideoRequest(
+            url: localURL(for: item),
+            title: item.title,
+            startTime: 0,
+            headers: [:]
+        )
+    }
+
+    func download(request: NativeVideoRequest) {
+        guard !request.isLocalOfflineFile else { return }
+        let urlString = request.url.absoluteString
+
+        if savedItem(for: request.url) != nil {
+            showBanner("Already saved offline.")
+            return
+        }
+
+        stateLock.lock()
+        let alreadyActive = tasksByURL[urlString] != nil
+        stateLock.unlock()
+        if alreadyActive { return }
+
+        ensureDirectoryExists()
+
+        var urlRequest = URLRequest(url: request.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+        for (key, value) in request.headers {
+            urlRequest.setValue(value, forHTTPHeaderField: key)
+        }
+
+        let itemId = UUID().uuidString
+        let filename = "\(itemId).mp4"
+        let task = downloadSession.downloadTask(with: urlRequest)
+
+        stateLock.lock()
+        taskMetaById[task.taskIdentifier] = TaskMeta(
+            id: itemId,
+            url: urlString,
+            title: request.title,
+            filename: filename
+        )
+        tasksByURL[urlString] = task
+        stateLock.unlock()
+
+        DispatchQueue.main.async {
+            self.activeDownloads[urlString] = OfflineDownloadProgress(
+                url: urlString,
+                title: request.title,
+                fractionCompleted: 0,
+                writtenBytes: 0,
+                expectedBytes: 0
+            )
+            self.showBanner("Downloading for offline playback…")
+        }
+
+        task.resume()
+    }
+
+    func cancelDownload(for urlString: String) {
+        stateLock.lock()
+        let task = tasksByURL.removeValue(forKey: urlString)
+        if let t = task {
+            taskMetaById.removeValue(forKey: t.taskIdentifier)
+        }
+        stateLock.unlock()
+
+        task?.cancel()
+        DispatchQueue.main.async {
+            self.activeDownloads.removeValue(forKey: urlString)
+            self.showBanner("Offline download cancelled.")
+        }
+    }
+
+    func delete(_ item: OfflineVideoItem) {
+        let fileURL = localURL(for: item)
+        try? FileManager.default.removeItem(at: fileURL)
+        DispatchQueue.main.async {
+            self.items.removeAll { $0.id == item.id }
+            self.persistIndex()
+        }
+    }
+
+    func delete(for remoteURL: URL) {
+        if let item = savedItem(for: remoteURL) {
+            delete(item)
+            showBanner("Removed offline copy.")
+        }
+    }
+
+    func deleteAll() {
+        let snapshot = items
+        for item in snapshot {
+            try? FileManager.default.removeItem(at: localURL(for: item))
+        }
+        DispatchQueue.main.async {
+            self.items.removeAll()
+            self.persistIndex()
+        }
+    }
+
+    private func ensureDirectoryExists() {
+        try? FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+    }
+
+    private func loadIndex() {
+        guard FileManager.default.fileExists(atPath: indexURL.path),
+              let data = try? Data(contentsOf: indexURL) else {
+            items = []
+            return
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let decoded = try? decoder.decode([OfflineVideoItem].self, from: data) else {
+            items = []
+            return
+        }
+        // Drop stale entries whose .mp4 files no longer exist on disk.
+        let valid = decoded.filter { FileManager.default.fileExists(atPath: localURL(for: $0).path) }
+        items = valid.sorted { $0.savedAt > $1.savedAt }
+        if valid.count != decoded.count {
+            persistIndex()
+        }
+    }
+
+    private func persistIndex() {
+        ensureDirectoryExists()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(items) else { return }
+        try? data.write(to: indexURL, options: .atomic)
+    }
+
+    private func showBanner(_ text: String) {
+        DispatchQueue.main.async {
+            self.statusBanner = text
+            self.bannerClearWorkItem?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                self?.statusBanner = nil
+            }
+            self.bannerClearWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.8, execute: work)
+        }
+    }
+
+    // MARK: - URLSessionDownloadDelegate
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
+        stateLock.lock()
+        let meta = taskMetaById[downloadTask.taskIdentifier]
+        stateLock.unlock()
+        guard let meta = meta else { return }
+
+        let fraction: Double
+        if totalBytesExpectedToWrite > 0 {
+            fraction = min(1.0, max(0.0, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)))
+        } else {
+            fraction = 0
+        }
+
+        DispatchQueue.main.async {
+            self.activeDownloads[meta.url] = OfflineDownloadProgress(
+                url: meta.url,
+                title: meta.title,
+                fractionCompleted: fraction,
+                writtenBytes: totalBytesWritten,
+                expectedBytes: max(0, totalBytesExpectedToWrite)
+            )
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didFinishDownloadingTo location: URL
+    ) {
+        stateLock.lock()
+        let meta = taskMetaById.removeValue(forKey: downloadTask.taskIdentifier)
+        if let meta = meta {
+            tasksByURL.removeValue(forKey: meta.url)
+        }
+        stateLock.unlock()
+
+        guard let meta = meta else { return }
+
+        if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            DispatchQueue.main.async {
+                self.activeDownloads.removeValue(forKey: meta.url)
+                self.showBanner("Offline save failed (HTTP \(http.statusCode)).")
+            }
+            return
+        }
+
+        ensureDirectoryExists()
+        let destinationURL = directoryURL.appendingPathComponent(meta.filename)
+        try? FileManager.default.removeItem(at: destinationURL)
+
+        do {
+            try FileManager.default.moveItem(at: location, to: destinationURL)
+            let attrs = try FileManager.default.attributesOfItem(atPath: destinationURL.path)
+            let fileSize = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+
+            let saved = OfflineVideoItem(
+                id: meta.id,
+                title: meta.title,
+                url: meta.url,
+                filename: meta.filename,
+                fileSize: fileSize,
+                savedAt: Date()
+            )
+
+            DispatchQueue.main.async {
+                self.activeDownloads.removeValue(forKey: meta.url)
+                self.items.removeAll { $0.url == saved.url }
+                self.items.insert(saved, at: 0)
+                self.persistIndex()
+                self.showBanner("Saved offline (\(Formatters.byteCount(fileSize))).")
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: destinationURL)
+            DispatchQueue.main.async {
+                self.activeDownloads.removeValue(forKey: meta.url)
+                self.showBanner("Offline save failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didCompleteWithError error: Error?
+    ) {
+        guard let error = error else { return }
+
+        stateLock.lock()
+        let meta = taskMetaById.removeValue(forKey: task.taskIdentifier)
+        if let meta = meta {
+            tasksByURL.removeValue(forKey: meta.url)
+        }
+        stateLock.unlock()
+
+        guard let meta = meta else { return }
+        let nsError = error as NSError
+        DispatchQueue.main.async {
+            self.activeDownloads.removeValue(forKey: meta.url)
+            if nsError.domain != NSURLErrorDomain || nsError.code != NSURLErrorCancelled {
+                self.showBanner("Offline save failed: \(error.localizedDescription)")
+            }
+        }
+    }
+}
+
+// MARK: - Background Uploads (URLSession Background Configuration + PhotosPicker)
+
+struct PickedMediaFile: Transferable {
+    let fileURL: URL
+    let filename: String
+    let isVideo: Bool
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .movie) { received in
+            try Self.stage(received: received, defaultExtension: "mp4", isVideo: true)
+        }
+        FileRepresentation(importedContentType: .image) { received in
+            try Self.stage(received: received, defaultExtension: "jpg", isVideo: false)
+        }
+        FileRepresentation(importedContentType: .data) { received in
+            let ext = received.file.pathExtension.lowercased()
+            let videoExts: Set<String> = ["mp4", "mov", "m4v", "mkv", "webm", "avi", "ts"]
+            return try Self.stage(
+                received: received,
+                defaultExtension: ext.isEmpty ? "bin" : ext,
+                isVideo: videoExts.contains(ext)
+            )
+        }
+    }
+
+    private static func stage(
+        received: ReceivedTransferredFile,
+        defaultExtension: String,
+        isVideo: Bool
+    ) throws -> PickedMediaFile {
+        let dir = BackgroundUploadManager.stagingDirectoryURL
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let rawName = received.file.lastPathComponent
+        let sanitizedName: String
+        if rawName.isEmpty || rawName == "." {
+            sanitizedName = "upload_\(Int(Date().timeIntervalSince1970)).\(defaultExtension)"
+        } else if received.file.pathExtension.isEmpty {
+            sanitizedName = "\(rawName).\(defaultExtension)"
+        } else {
+            sanitizedName = rawName
+        }
+
+        let stagedName = "\(UUID().uuidString)_\(sanitizedName)"
+        let destination = dir.appendingPathComponent(stagedName)
+        try FileManager.default.copyItem(at: received.file, to: destination)
+
+        return PickedMediaFile(
+            fileURL: destination,
+            filename: sanitizedName,
+            isVideo: isVideo
+        )
+    }
+}
+
+enum UploadStatus: String, Codable {
+    case queued
+    case uploading
+    case completed
+    case duplicate
+    case failed
+}
+
+struct BackgroundUploadItem: Identifiable, Codable, Equatable {
+    let id: String
+    let filename: String
+    let endpointURL: String
+    let stagedFilename: String
+    let fileSize: Int64
+    let isVideo: Bool
+    var status: UploadStatus
+    var progress: Double
+    var detail: String
+    let createdAt: Date
+}
+
+final class BackgroundUploadManager: NSObject, ObservableObject, URLSessionTaskDelegate, URLSessionDataDelegate {
+    static let sessionIdentifier = "com.frickenraygun.videofinder.upload"
+    static let shared = BackgroundUploadManager()
+
+    static var stagingDirectoryURL: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return appSupport.appendingPathComponent("BackgroundUploads", isDirectory: true)
+    }
+
+    @Published private(set) var items: [BackgroundUploadItem] = []
+
+    private let indexURL: URL
+    private let stateLock = NSLock()
+    private var responseBuffers: [String: Data] = [:]
+    private var backgroundCompletionHandler: (() -> Void)?
+    private lazy var uploadSession: URLSession = {
+        let config = URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
+        config.isDiscretionary = false
+        config.sessionSendsLaunchEvents = true
+        config.waitsForConnectivity = true
+        config.allowsCellularAccess = true
+        config.timeoutIntervalForRequest = 120
+        config.timeoutIntervalForResource = 60 * 60 * 4
+        return URLSession(configuration: config, delegate: self, delegateQueue: nil)
+    }()
+
+    private override init() {
+        let dir = Self.stagingDirectoryURL
+        self.indexURL = dir.appendingPathComponent("uploads.json")
+        super.init()
+        ensureStagingDirectory()
+        loadIndex()
+        _ = uploadSession
+        reconcilePendingTasks()
+    }
+
+    var activeCount: Int {
+        items.filter { $0.status == .queued || $0.status == .uploading }.count
+    }
+
+    func handleBackgroundEvents(completionHandler: @escaping () -> Void) {
+        stateLock.lock()
+        backgroundCompletionHandler = completionHandler
+        stateLock.unlock()
+        _ = uploadSession
+    }
+
+    func enqueuePickedFile(
+        _ file: PickedMediaFile,
+        serverURL: String,
+        endpointOverride: String? = nil,
+        photoPath: String,
+        videoPath: String,
+        finderToken: String,
+        cookieHeader: String?
+    ) {
+        let chosenPath: String
+        if let override = endpointOverride?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
+            chosenPath = override
+        } else {
+            chosenPath = file.isVideo ? videoPath : photoPath
+        }
+
+        guard let targetURL = buildUploadURL(serverURL: serverURL, endpointPath: chosenPath, filename: file.filename) else {
+            try? FileManager.default.removeItem(at: file.fileURL)
+            let failedItem = BackgroundUploadItem(
+                id: UUID().uuidString,
+                filename: file.filename,
+                endpointURL: chosenPath,
+                stagedFilename: "",
+                fileSize: 0,
+                isVideo: file.isVideo,
+                status: .failed,
+                progress: 0,
+                detail: "Invalid server URL or upload endpoint.",
+                createdAt: Date()
+            )
+            DispatchQueue.main.async {
+                self.items.insert(failedItem, at: 0)
+                self.persistIndex()
+            }
+            return
+        }
+
+        let fileSize = ((try? FileManager.default.attributesOfItem(atPath: file.fileURL.path)[.size]) as? NSNumber)?.int64Value ?? 0
+        let itemId = UUID().uuidString
+        let item = BackgroundUploadItem(
+            id: itemId,
+            filename: file.filename,
+            endpointURL: targetURL.absoluteString,
+            stagedFilename: file.fileURL.lastPathComponent,
+            fileSize: fileSize,
+            isVideo: file.isVideo,
+            status: .queued,
+            progress: 0,
+            detail: "Queued for background upload…",
+            createdAt: Date()
+        )
+
+        DispatchQueue.main.async {
+            self.items.insert(item, at: 0)
+            self.persistIndex()
+        }
+
+        startUploadTask(
+            itemId: itemId,
+            targetURL: targetURL,
+            stagedFileURL: file.fileURL,
+            finderToken: finderToken,
+            cookieHeader: cookieHeader
+        )
+    }
+
+    func retry(_ item: BackgroundUploadItem, finderToken: String, cookieHeader: String?) {
+        guard item.status == .failed, !item.stagedFilename.isEmpty else { return }
+        let stagedURL = Self.stagingDirectoryURL.appendingPathComponent(item.stagedFilename)
+        guard FileManager.default.fileExists(atPath: stagedURL.path),
+              let targetURL = URL(string: item.endpointURL) else {
+            updateItem(id: item.id) {
+                $0.detail = "Staged file is no longer available. Re-select the media to upload."
+            }
+            return
+        }
+
+        updateItem(id: item.id) {
+            $0.status = .queued
+            $0.progress = 0
+            $0.detail = "Retrying background upload…"
+        }
+
+        startUploadTask(
+            itemId: item.id,
+            targetURL: targetURL,
+            stagedFileURL: stagedURL,
+            finderToken: finderToken,
+            cookieHeader: cookieHeader
+        )
+    }
+
+    func cancel(_ item: BackgroundUploadItem) {
+        uploadSession.getAllTasks { [weak self] tasks in
+            for task in tasks where task.taskDescription == item.id {
+                task.cancel()
+            }
+            self?.removeStagedFile(named: item.stagedFilename)
+            DispatchQueue.main.async {
+                self?.items.removeAll { $0.id == item.id }
+                self?.persistIndex()
+            }
+        }
+    }
+
+    func clearFinished() {
+        let finished = items.filter { $0.status == .completed || $0.status == .duplicate || $0.status == .failed }
+        for item in finished {
+            removeStagedFile(named: item.stagedFilename)
+        }
+        DispatchQueue.main.async {
+            self.items.removeAll { $0.status == .completed || $0.status == .duplicate || $0.status == .failed }
+            self.persistIndex()
+        }
+    }
+
+    private func startUploadTask(
+        itemId: String,
+        targetURL: URL,
+        stagedFileURL: URL,
+        finderToken: String,
+        cookieHeader: String?
+    ) {
+        var request = URLRequest(url: targetURL)
+        request.httpMethod = "POST"
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+
+        let trimmedToken = finderToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedToken.isEmpty {
+            request.setValue(trimmedToken, forHTTPHeaderField: "X-Finder-Token")
+        }
+        if let origin = Formatters.originString(for: targetURL) {
+            request.setValue(origin, forHTTPHeaderField: "Origin")
+            request.setValue(origin + "/", forHTTPHeaderField: "Referer")
+        }
+        if let cookie = cookieHeader, !cookie.isEmpty {
+            request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        }
+
+        let task = uploadSession.uploadTask(with: request, fromFile: stagedFileURL)
+        task.taskDescription = itemId
+        task.resume()
+    }
+
+    private func buildUploadURL(serverURL: String, endpointPath: String, filename: String) -> URL? {
+        let baseRaw = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !baseRaw.isEmpty else { return nil }
+        let normalizedBase = baseRaw.contains("://") ? baseRaw : "http://" + baseRaw
+        guard let baseURL = URL(string: normalizedBase), baseURL.host != nil else { return nil }
+
+        let targetURL: URL?
+        if endpointPath.contains("://") {
+            targetURL = URL(string: endpointPath)
+        } else {
+            let cleanPath = endpointPath.hasPrefix("/") ? endpointPath : "/" + endpointPath
+            targetURL = URL(string: cleanPath, relativeTo: baseURL)?.absoluteURL
+        }
+        guard let target = targetURL,
+              var components = URLComponents(url: target, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+
+        var queryItems = components.queryItems ?? []
+        queryItems.removeAll { $0.name == "name" }
+        queryItems.append(URLQueryItem(name: "name", value: filename))
+        components.queryItems = queryItems
+        return components.url
+    }
+
+    private func ensureStagingDirectory() {
+        var dir = Self.stagingDirectoryURL
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? dir.setResourceValues(values)
+    }
+
+    private func removeStagedFile(named filename: String) {
+        guard !filename.isEmpty else { return }
+        let url = Self.stagingDirectoryURL.appendingPathComponent(filename)
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    private func loadIndex() {
+        guard FileManager.default.fileExists(atPath: indexURL.path),
+              let data = try? Data(contentsOf: indexURL) else {
+            items = []
+            return
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        items = (try? decoder.decode([BackgroundUploadItem].self, from: data)) ?? []
+    }
+
+    private func persistIndex() {
+        ensureStagingDirectory()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(items) else { return }
+        try? data.write(to: indexURL, options: .atomic)
+    }
+
+    private func reconcilePendingTasks() {
+        uploadSession.getAllTasks { [weak self] tasks in
+            guard let self = self else { return }
+            let liveIds = Set(tasks.compactMap { $0.taskDescription })
+            DispatchQueue.main.async {
+                var changed = false
+                for idx in self.items.indices {
+                    if (self.items[idx].status == .queued || self.items[idx].status == .uploading),
+                       !liveIds.contains(self.items[idx].id) {
+                        self.items[idx].status = .failed
+                        self.items[idx].detail = "Upload interrupted before completion. Tap Retry."
+                        changed = true
+                    }
+                }
+                if changed {
+                    self.persistIndex()
+                }
+            }
+        }
+    }
+
+    private func updateItem(id: String, mutate: @escaping (inout BackgroundUploadItem) -> Void) {
+        DispatchQueue.main.async {
+            guard let idx = self.items.firstIndex(where: { $0.id == id }) else { return }
+            mutate(&self.items[idx])
+            self.persistIndex()
+        }
+    }
+
+    // MARK: - URLSessionTaskDelegate & URLSessionDataDelegate
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didSendBodyData bytesSent: Int64,
+        totalBytesSent: Int64,
+        totalBytesExpectedToSend: Int64
+    ) {
+        guard let itemId = task.taskDescription else { return }
+        let fraction: Double
+        if totalBytesExpectedToSend > 0 {
+            fraction = min(1.0, max(0.0, Double(totalBytesSent) / Double(totalBytesExpectedToSend)))
+        } else {
+            fraction = 0
+        }
+        let sentText = Formatters.byteCount(totalBytesSent)
+        let totalText = totalBytesExpectedToSend > 0 ? Formatters.byteCount(totalBytesExpectedToSend) : "?"
+
+        updateItem(id: itemId) { item in
+            item.status = .uploading
+            item.progress = fraction
+            item.detail = "Uploading \(sentText) / \(totalText)"
+        }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard let itemId = dataTask.taskDescription else { return }
+        stateLock.lock()
+        var buffer = responseBuffers[itemId] ?? Data()
+        if buffer.count < 65_536 {
+            buffer.append(data.prefix(65_536 - buffer.count))
+            responseBuffers[itemId] = buffer
+        }
+        stateLock.unlock()
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let itemId = task.taskDescription else { return }
+
+        stateLock.lock()
+        let responseData = responseBuffers.removeValue(forKey: itemId)
+        stateLock.unlock()
+
+        if let error = error {
+            let nsError = error as NSError
+            if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+                return
+            }
+            updateItem(id: itemId) { item in
+                item.status = .failed
+                item.detail = error.localizedDescription
+            }
+            return
+        }
+
+        let httpStatus = (task.response as? HTTPURLResponse)?.statusCode ?? 200
+        let json = responseData.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+
+        if (200...299).contains(httpStatus) {
+            let isDuplicate = (json?["duplicate"] as? Bool) ?? false
+            DispatchQueue.main.async {
+                if let idx = self.items.firstIndex(where: { $0.id == itemId }) {
+                    let staged = self.items[idx].stagedFilename
+                    self.items[idx].status = isDuplicate ? .duplicate : .completed
+                    self.items[idx].progress = 1.0
+                    self.items[idx].detail = isDuplicate ? "Already on server (duplicate)" : "Uploaded successfully"
+                    self.persistIndex()
+                    self.removeStagedFile(named: staged)
+                }
+            }
+        } else {
+            let serverMsg = (json?["error"] as? String)
+                ?? (json?["message"] as? String)
+                ?? "Server returned HTTP \(httpStatus)"
+            updateItem(id: itemId) { item in
+                item.status = .failed
+                item.detail = serverMsg
+            }
+        }
+    }
+
+    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        stateLock.lock()
+        let handler = backgroundCompletionHandler
+        backgroundCompletionHandler = nil
+        stateLock.unlock()
+
+        DispatchQueue.main.async {
+            handler?()
+        }
+    }
+}
+
+// MARK: - Native PHPicker Bridge Presenter (For JS-Triggered Background Uploads on iOS 16+)
+
+final class NativeMediaPickerCoordinator: NSObject, PHPickerViewControllerDelegate {
+    private var onPickedFiles: ([PickedMediaFile]) -> Void
+
+    init(onPickedFiles: @escaping ([PickedMediaFile]) -> Void) {
+        self.onPickedFiles = onPickedFiles
+    }
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        guard !results.isEmpty else { return }
+
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var staged: [PickedMediaFile] = []
+
+        for result in results {
+            let provider = result.itemProvider
+            let typeId: String
+            let isVideo: Bool
+            let defaultExt: String
+
+            if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
+                typeId = UTType.movie.identifier
+                isVideo = true
+                defaultExt = "mp4"
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                typeId = UTType.image.identifier
+                isVideo = false
+                defaultExt = "jpg"
+            } else {
+                continue
+            }
+
+            group.enter()
+            provider.loadFileRepresentation(forTypeIdentifier: typeId) { url, _ in
+                defer { group.leave() }
+                guard let sourceURL = url else { return }
+                do {
+                    let dir = BackgroundUploadManager.stagingDirectoryURL
+                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                    let ext = sourceURL.pathExtension.isEmpty ? defaultExt : sourceURL.pathExtension
+                    let suggested = provider.suggestedName?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let baseName = (suggested?.isEmpty == false) ? suggested! : sourceURL.deletingPathExtension().lastPathComponent
+                    let finalName = baseName.lowercased().hasSuffix(".\(ext.lowercased())") ? baseName : "\(baseName).\(ext)"
+                    let stagedURL = dir.appendingPathComponent("\(UUID().uuidString)_\(finalName)")
+                    try FileManager.default.copyItem(at: sourceURL, to: stagedURL)
+                    let picked = PickedMediaFile(fileURL: stagedURL, filename: finalName, isVideo: isVideo)
+                    lock.lock()
+                    staged.append(picked)
+                    lock.unlock()
+                } catch {
+                    // Skip unreadable asset without failing the remaining selections.
+                }
+            }
+        }
+
+        group.notify(queue: .main) {
+            self.onPickedFiles(staged)
+        }
     }
 }
 
@@ -75,15 +1132,20 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     @Published var isLoading = false
     @Published var errorMessage: String?
     @Published var showSettings = false
+    @Published var capturedFinderToken: String = UserDefaults.standard.string(forKey: "capturedFinderToken") ?? ""
 
     let webView: WKWebView
     var onOpenNativePlayer: ((NativeVideoRequest) -> Void)?
+    var onJSRequestBackgroundUpload: ((String?, String?) -> Void)?
 
     private let refreshControl = UIRefreshControl()
     private var lastRequestedURL: String = ""
     private var nativePlayerEnabled: Bool
+    private var activePickerCoordinator: NativeMediaPickerCoordinator?
 
-    private static let handlerName = "openNativePlayer"
+    private static let openPlayerHandler = "openNativePlayer"
+    private static let syncAuthHandler = "syncAuth"
+    private static let backgroundUploadHandler = "openBackgroundUpload"
 
     init(initialURL: String, matchFirefoxUA: Bool, useNativePlayer: Bool) {
         self.nativePlayerEnabled = useNativePlayer
@@ -112,7 +1174,10 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         self.webView = WKWebView(frame: .zero, configuration: config)
         super.init()
 
-        userContentController.add(WeakScriptMessageHandler(delegate: self), name: Self.handlerName)
+        let weakProxy = WeakScriptMessageHandler(delegate: self)
+        userContentController.add(weakProxy, name: Self.openPlayerHandler)
+        userContentController.add(weakProxy, name: Self.syncAuthHandler)
+        userContentController.add(weakProxy, name: Self.backgroundUploadHandler)
 
         let bgColor = UIColor(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 20.0 / 255.0, alpha: 1.0)
         webView.navigationDelegate = self
@@ -140,7 +1205,10 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     }
 
     deinit {
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.handlerName)
+        let controller = webView.configuration.userContentController
+        controller.removeScriptMessageHandler(forName: Self.openPlayerHandler)
+        controller.removeScriptMessageHandler(forName: Self.syncAuthHandler)
+        controller.removeScriptMessageHandler(forName: Self.backgroundUploadHandler)
     }
 
     private static func makeBridgeScript(enabled: Bool) -> String {
@@ -153,7 +1221,37 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
           window.__vfLastVideoEl = null;
 
           let capturedToken = '';
+          let lastSyncedToken = '';
           let lastHandoffAt = 0;
+
+          function pushAuthToNative(token) {
+            const clean = String(token || '').trim();
+            if (!clean || clean === lastSyncedToken) return;
+            lastSyncedToken = clean;
+            try {
+              if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.syncAuth) {
+                window.webkit.messageHandlers.syncAuth.postMessage({
+                  token: clean,
+                  origin: (location.origin && location.origin !== 'null') ? location.origin : ''
+                });
+              }
+            } catch (_) {}
+          }
+
+          function probeAuthToken() {
+            try {
+              if (typeof window.authHeaders === 'function') {
+                const ah = window.authHeaders({});
+                if (ah && typeof ah === 'object') {
+                  const t = ah['X-Finder-Token'] || ah['x-finder-token'];
+                  if (t) {
+                    capturedToken = String(t);
+                    pushAuthToNative(capturedToken);
+                  }
+                }
+              }
+            } catch (_) {}
+          }
 
           // Passively capture X-Finder-Token from outgoing same-origin fetches without altering requests.
           const origFetch = window.fetch;
@@ -164,17 +1262,19 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                 if (hdrs) {
                   if (typeof Headers !== 'undefined' && hdrs instanceof Headers) {
                     const t = hdrs.get('X-Finder-Token') || hdrs.get('x-finder-token');
-                    if (t) capturedToken = String(t);
+                    if (t) { capturedToken = String(t); pushAuthToNative(capturedToken); }
                   } else if (Array.isArray(hdrs)) {
                     for (const pair of hdrs) {
                       if (pair && String(pair[0]).toLowerCase() === 'x-finder-token' && pair[1]) {
                         capturedToken = String(pair[1]);
+                        pushAuthToNative(capturedToken);
                       }
                     }
                   } else if (typeof hdrs === 'object') {
                     for (const k of Object.keys(hdrs)) {
                       if (k.toLowerCase() === 'x-finder-token' && hdrs[k]) {
                         capturedToken = String(hdrs[k]);
+                        pushAuthToNative(capturedToken);
                       }
                     }
                   }
@@ -184,7 +1284,20 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             };
           }
 
+          // Expose helper so the web UI can trigger native background uploads directly.
+          window.vfOpenBackgroundUpload = function(options) {
+            probeAuthToken();
+            try {
+              if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.openBackgroundUpload) {
+                window.webkit.messageHandlers.openBackgroundUpload.postMessage(options || {});
+                return true;
+              }
+            } catch (_) {}
+            return false;
+          };
+
           function collectHeaders() {
+            probeAuthToken();
             const out = {};
             try {
               if (typeof window.authHeaders === 'function') {
@@ -278,12 +1391,24 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             return true;
           }
 
+          window.__vfNativePlayerSyncTime = function(seconds) {
+            const v = window.__vfLastVideoEl;
+            if (!v || !v.isConnected) return;
+            try {
+              if (Number.isFinite(seconds) && seconds >= 0) {
+                v.currentTime = seconds;
+                v.dispatchEvent(new Event('timeupdate'));
+              }
+            } catch (_) {}
+          };
+
           window.__vfNativePlayerClosed = function(seconds, resumeInWeb) {
             const v = window.__vfLastVideoEl;
             if (!v || !v.isConnected) return;
             try {
               if (Number.isFinite(seconds) && seconds >= 0) {
                 v.currentTime = seconds;
+                v.dispatchEvent(new Event('timeupdate'));
               }
               if (resumeInWeb) {
                 v.dataset.vfBypassNative = '1';
@@ -294,6 +1419,13 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
               }
             } catch (_) {}
           };
+
+          document.addEventListener('DOMContentLoaded', function() {
+            setTimeout(probeAuthToken, 400);
+          });
+          window.addEventListener('load', function() {
+            setTimeout(probeAuthToken, 600);
+          });
 
           document.addEventListener('play', function(e) {
             const target = e.target;
@@ -320,10 +1452,57 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
+    func syncNativePlayerProgress(at seconds: Double) {
+        let safeSec = seconds.isFinite && seconds >= 0 ? seconds : 0
+        let js = "window.__vfNativePlayerSyncTime && window.__vfNativePlayerSyncTime(\(safeSec));"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
     func syncNativePlayerClosed(at seconds: Double, resumeInWeb: Bool) {
         let safeSec = seconds.isFinite && seconds >= 0 ? seconds : 0
         let js = "window.__vfNativePlayerClosed && window.__vfNativePlayerClosed(\(safeSec), \(resumeInWeb ? "true" : "false"));"
         webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    func fetchCookieHeader(for url: URL, completion: @escaping (String?) -> Void) {
+        webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+            let host = (url.host ?? "").lowercased()
+            let matching = cookies.filter { cookie in
+                let domain = cookie.domain.lowercased()
+                if domain.hasPrefix(".") {
+                    return host == String(domain.dropFirst()) || host.hasSuffix(domain)
+                }
+                return host == domain || host.hasSuffix("." + domain)
+            }
+            let cookieHeaders = HTTPCookie.requestHeaderFields(with: matching)
+            DispatchQueue.main.async {
+                completion(cookieHeaders["Cookie"])
+            }
+        }
+    }
+
+    func presentNativeMediaPicker(mediaType: String?, onPicked: @escaping ([PickedMediaFile]) -> Void) {
+        guard let presenter = topViewController() else { return }
+        var config = PHPickerConfiguration(photoLibrary: .shared())
+        config.selectionLimit = 25
+        switch (mediaType ?? "").lowercased() {
+        case "images", "image", "photos":
+            config.filter = .images
+        case "videos", "video":
+            config.filter = .videos
+        default:
+            config.filter = .any(of: [.images, .videos])
+        }
+
+        let coordinator = NativeMediaPickerCoordinator { [weak self] files in
+            self?.activePickerCoordinator = nil
+            onPicked(files)
+        }
+        activePickerCoordinator = coordinator
+
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = coordinator
+        presenter.present(picker, animated: true)
     }
 
     func gestureRecognizer(
@@ -401,13 +1580,42 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         }
     }
 
+    private func saveCapturedToken(_ token: String) {
+        let cleaned = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        DispatchQueue.main.async {
+            if self.capturedFinderToken != cleaned {
+                self.capturedFinderToken = cleaned
+                UserDefaults.standard.set(cleaned, forKey: "capturedFinderToken")
+            }
+        }
+    }
+
     // MARK: - WKScriptMessageHandler
 
     func userContentController(
         _ userContentController: WKUserContentController,
         didReceive message: WKScriptMessage
     ) {
-        guard message.name == Self.handlerName,
+        if message.name == Self.syncAuthHandler {
+            if let body = message.body as? [String: Any],
+               let token = body["token"] as? String {
+                saveCapturedToken(token)
+            }
+            return
+        }
+
+        if message.name == Self.backgroundUploadHandler {
+            let body = message.body as? [String: Any]
+            let endpoint = body?["endpoint"] as? String
+            let mediaType = body?["mediaType"] as? String
+            DispatchQueue.main.async {
+                self.onJSRequestBackgroundUpload?(endpoint, mediaType)
+            }
+            return
+        }
+
+        guard message.name == Self.openPlayerHandler,
               nativePlayerEnabled,
               let body = message.body as? [String: Any],
               let rawURL = body["url"] as? String,
@@ -421,19 +1629,14 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         let jsCookie = (body["cookie"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         var headers = body["headers"] as? [String: String] ?? [:]
 
-        // Pull full WKHTTPCookieStore (including HttpOnly cookies) so AVURLAsset authenticates cleanly.
-        webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
+        if let token = headers["X-Finder-Token"] ?? headers["x-finder-token"] {
+            saveCapturedToken(token)
+        }
+
+        // Pull full WKHTTPCookieStore (including HttpOnly cookies) so AVURLAsset and offline saves authenticate cleanly.
+        fetchCookieHeader(for: url) { [weak self] storeCookie in
             guard let self = self else { return }
-            let host = (url.host ?? "").lowercased()
-            let matching = cookies.filter { cookie in
-                let domain = cookie.domain.lowercased()
-                if domain.hasPrefix(".") {
-                    return host == String(domain.dropFirst()) || host.hasSuffix(domain)
-                }
-                return host == domain || host.hasSuffix("." + domain)
-            }
-            let cookieHeaders = HTTPCookie.requestHeaderFields(with: matching)
-            if let storeCookie = cookieHeaders["Cookie"], !storeCookie.isEmpty {
+            if let storeCookie = storeCookie, !storeCookie.isEmpty {
                 headers["Cookie"] = storeCookie
             } else if !jsCookie.isEmpty {
                 headers["Cookie"] = jsCookie
@@ -445,9 +1648,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                 startTime: max(0, startTime),
                 headers: headers
             )
-            DispatchQueue.main.async {
-                self.onOpenNativePlayer?(request)
-            }
+            self.onOpenNativePlayer?(request)
         }
     }
 
@@ -583,7 +1784,7 @@ struct WebViewContainer: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
 
-// MARK: - Native AVPlayer Controller (PiP + Range Streaming + Remote Controls)
+// MARK: - Native AVPlayer Controller (PiP + Range Streaming + Auto-Sync + Remote Controls)
 
 final class PlayerLayerView: UIView {
     override class var layerClass: AnyClass { AVPlayerLayer.self }
@@ -613,6 +1814,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     static let availableRates: [Float] = [1.0, 1.25, 1.5, 2.0]
 
     let player = AVPlayer()
+    var onTimeSync: ((Double) -> Void)?
     var onDismiss: ((Double, Bool) -> Void)?
 
     private weak var attachedLayer: AVPlayerLayer?
@@ -627,6 +1829,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     private var accumulatedSeekSeconds: Int = 0
     private var isScrubbing = false
     private var remoteCommandsConfigured = false
+    private var lastSyncedWebTime: Double = -10
 
     override init() {
         super.init()
@@ -683,11 +1886,12 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
 
         configureRemoteCommandsIfNeeded()
         clearItemObservers()
+        lastSyncedWebTime = -10
 
         DispatchQueue.main.async {
             self.activeRequest = request
             self.errorMessage = nil
-            self.isBuffering = true
+            self.isBuffering = !request.isLocalOfflineFile
             self.isPiPActive = false
             self.currentTime = request.startTime
             self.duration = 0
@@ -696,12 +1900,14 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             self.isLandscape = self.currentSceneIsLandscape()
         }
 
-        let options: [String: Any]? = request.headers.isEmpty
-            ? nil
-            : ["AVURLAssetHTTPHeaderFieldsKey": request.headers]
+        let options: [String: Any]? = (!request.isLocalOfflineFile && !request.headers.isEmpty)
+            ? ["AVURLAssetHTTPHeaderFieldsKey": request.headers]
+            : nil
         let asset = AVURLAsset(url: request.url, options: options)
         let item = AVPlayerItem(asset: asset)
-        item.preferredForwardBufferDuration = 15
+        if !request.isLocalOfflineFile {
+            item.preferredForwardBufferDuration = 15
+        }
 
         observeItem(item)
         player.replaceCurrentItem(with: item)
@@ -727,6 +1933,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
 
     func close(resumeInWeb: Bool = false) {
         let finalTime = currentTime
+        let wasLocalOffline = activeRequest?.isLocalOfflineFile ?? false
         hideControlsWorkItem?.cancel()
         seekFeedbackWorkItem?.cancel()
 
@@ -751,7 +1958,9 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             self.isPiPActive = false
             self.errorMessage = nil
             self.seekFeedbackText = nil
-            self.onDismiss?(finalTime, resumeInWeb)
+            if !wasLocalOffline {
+                self.onDismiss?(finalTime, resumeInWeb)
+            }
         }
     }
 
@@ -815,7 +2024,12 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         currentTime = clamped
         let cmTime = CMTime(seconds: clamped, preferredTimescale: 600)
         player.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-            self?.updateNowPlayingInfo()
+            guard let self = self else { return }
+            self.updateNowPlayingInfo()
+            if self.activeRequest?.isLocalOfflineFile == false {
+                self.lastSyncedWebTime = clamped
+                self.onTimeSync?(clamped)
+            }
         }
     }
 
@@ -926,6 +2140,11 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             let sec = CMTimeGetSeconds(time)
             if sec.isFinite && sec >= 0 {
                 self.currentTime = sec
+                // Auto-sync remote playback position back to WKWebView every ~5s.
+                if self.activeRequest?.isLocalOfflineFile == false, abs(sec - self.lastSyncedWebTime) >= 5.0 {
+                    self.lastSyncedWebTime = sec
+                    self.onTimeSync?(sec)
+                }
             }
             self.updateNowPlayingInfo()
         }
@@ -1130,6 +2349,7 @@ struct NativePlayerSurface: UIViewRepresentable {
 
 struct NativePlayerOverlayView: View {
     @ObservedObject var controller: NativePlayerController
+    @ObservedObject var offlineManager: OfflineVideoManager
 
     @State private var dragOffset: CGFloat = 0
     @State private var lastTapDate: Date = .distantPast
@@ -1187,7 +2407,6 @@ struct NativePlayerOverlayView: View {
                 // Main YouTube-style overlay controls.
                 if controller.showControls && controller.errorMessage == nil {
                     ZStack {
-                        // Subtle top & bottom gradients for legible icons/timestamps.
                         VStack(spacing: 0) {
                             LinearGradient(
                                 colors: [Color.black.opacity(0.72), Color.clear],
@@ -1220,6 +2439,22 @@ struct NativePlayerOverlayView: View {
                     .transition(.opacity)
                 }
 
+                // Brief offline download toast banner.
+                if let banner = offlineManager.statusBanner {
+                    VStack {
+                        Spacer()
+                        Text(banner)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .padding(.bottom, controller.showControls ? 86 : 28)
+                    }
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                }
+
                 // Error overlay with Retry & Web Player fallback.
                 if let err = controller.errorMessage {
                     VStack(spacing: 14) {
@@ -1240,11 +2475,13 @@ struct NativePlayerOverlayView: View {
                             }
                             .buttonStyle(.borderedProminent)
 
-                            Button("Web Player") {
-                                controller.close(resumeInWeb: true)
+                            if controller.activeRequest?.isLocalOfflineFile == false {
+                                Button("Web Player") {
+                                    controller.close(resumeInWeb: true)
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(.white)
                             }
-                            .buttonStyle(.bordered)
-                            .tint(.white)
 
                             Button("Close") {
                                 controller.close(resumeInWeb: false)
@@ -1285,11 +2522,16 @@ struct NativePlayerOverlayView: View {
         }
         .animation(.easeInOut(duration: 0.2), value: controller.showControls)
         .animation(.easeInOut(duration: 0.15), value: controller.seekFeedbackText)
+        .animation(.easeInOut(duration: 0.2), value: offlineManager.statusBanner)
         .statusBarHidden(!controller.showControls)
     }
 
     private var topBar: some View {
-        HStack(spacing: 12) {
+        let activeReq = controller.activeRequest
+        let currentDownload = activeReq.flatMap { offlineManager.activeDownload(for: $0.url) }
+        let savedOffline = activeReq.flatMap { offlineManager.savedItem(for: $0.url) }
+
+        return HStack(spacing: 10) {
             Button {
                 controller.close(resumeInWeb: false)
             } label: {
@@ -1300,15 +2542,38 @@ struct NativePlayerOverlayView: View {
                     .background(Color.black.opacity(0.35), in: Circle())
             }
 
-            Text(controller.activeRequest?.title ?? "Video")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(activeReq?.title ?? "Video")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                if activeReq?.isLocalOfflineFile == true {
+                    Label("Offline Copy", systemImage: "internaldrive")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.75))
+                }
+            }
 
             Spacer(minLength: 8)
 
-            // Playback speed menu (1x, 1.25x, 1.5x, 2x)
+            // Live offline download progress pill right in the top bar.
+            if let dl = currentDownload {
+                HStack(spacing: 5) {
+                    ProgressView()
+                        .scaleEffect(0.65)
+                        .tint(.white)
+                    Text(dl.expectedBytes > 0 ? "\(Int((dl.fractionCompleted * 100).rounded()))%" : Formatters.byteCount(dl.writtenBytes))
+                        .font(.caption2.weight(.bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                }
+                .padding(.horizontal, 9)
+                .frame(height: 30)
+                .background(Color.black.opacity(0.5), in: Capsule())
+            }
+
+            // Playback speed & Save Offline menu.
             Menu {
                 ForEach(NativePlayerController.availableRates, id: \.self) { rate in
                     Button {
@@ -1322,19 +2587,53 @@ struct NativePlayerOverlayView: View {
                         }
                     }
                 }
-                Divider()
-                Button {
-                    controller.close(resumeInWeb: true)
-                } label: {
-                    Label("Play in Web Player", systemImage: "safari")
+
+                if let req = activeReq {
+                    Divider()
+                    if req.isLocalOfflineFile {
+                        Label("Playing Offline Copy", systemImage: "checkmark.circle.fill")
+                    } else if let dl = currentDownload {
+                        Button(role: .destructive) {
+                            offlineManager.cancelDownload(for: dl.url)
+                        } label: {
+                            let pct = dl.expectedBytes > 0 ? " \(Int((dl.fractionCompleted * 100).rounded()))%" : ""
+                            Label("Cancel Offline Save\(pct)", systemImage: "xmark.circle")
+                        }
+                    } else if savedOffline != nil {
+                        Label("Saved Offline", systemImage: "checkmark.circle.fill")
+                        Button(role: .destructive) {
+                            offlineManager.delete(for: req.url)
+                        } label: {
+                            Label("Remove Offline Copy", systemImage: "trash")
+                        }
+                    } else {
+                        Button {
+                            offlineManager.download(request: req)
+                        } label: {
+                            Label("Save Offline", systemImage: "arrow.down.circle")
+                        }
+                    }
+
+                    if !req.isLocalOfflineFile {
+                        Divider()
+                        Button {
+                            controller.close(resumeInWeb: true)
+                        } label: {
+                            Label("Play in Web Player", systemImage: "safari")
+                        }
+                    }
                 }
             } label: {
-                Text(formatRate(controller.playbackRate))
-                    .font(.caption.weight(.bold).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .frame(height: 34)
-                    .background(Color.black.opacity(0.45), in: Capsule())
+                HStack(spacing: 4) {
+                    Text(formatRate(controller.playbackRate))
+                        .font(.caption.weight(.bold).monospacedDigit())
+                    Image(systemName: savedOffline != nil ? "checkmark.circle.fill" : "ellipsis.circle")
+                        .font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .frame(height: 34)
+                .background(Color.black.opacity(0.45), in: Capsule())
             }
 
             if controller.isPiPPossible {
@@ -1557,16 +2856,172 @@ struct ScrubProgressBar: View {
     }
 }
 
+// MARK: - Offline Videos Browser View & Sheet
+
+struct OfflineVideosListView: View {
+    @ObservedObject var offlineManager: OfflineVideoManager
+    let onPlayOffline: (OfflineVideoItem) -> Void
+
+    @State private var confirmDeleteAll = false
+
+    var body: some View {
+        List {
+            if !offlineManager.activeDownloads.isEmpty {
+                Section("Downloading") {
+                    ForEach(Array(offlineManager.activeDownloads.values).sorted(by: { $0.title < $1.title }), id: \.url) { dl in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(dl.title)
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1)
+                                Spacer()
+                                Button(role: .destructive) {
+                                    offlineManager.cancelDownload(for: dl.url)
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            if dl.expectedBytes > 0 {
+                                ProgressView(value: dl.fractionCompleted)
+                                Text("\(Formatters.byteCount(dl.writtenBytes)) / \(Formatters.byteCount(dl.expectedBytes)) (\(Int((dl.fractionCompleted * 100).rounded()))%)")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                ProgressView()
+                                Text("Downloaded \(Formatters.byteCount(dl.writtenBytes))")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+
+            Section {
+                if offlineManager.items.isEmpty {
+                    VStack(spacing: 8) {
+                        Image(systemName: "arrow.down.circle")
+                            .font(.system(size: 32))
+                            .foregroundStyle(.secondary)
+                        Text("No Offline Videos Yet")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Open any video in the native player, tap the top-right menu, and choose Save Offline.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 20)
+                } else {
+                    ForEach(offlineManager.items) { item in
+                        Button {
+                            onPlayOffline(item)
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "play.circle.fill")
+                                    .font(.system(size: 28))
+                                    .foregroundStyle(Color(red: 1.0, green: 0.22, blue: 0.34))
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(item.title)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(2)
+                                    HStack(spacing: 8) {
+                                        Text(Formatters.byteCount(item.fileSize))
+                                        Text("·")
+                                        Text(Formatters.shortDate(item.savedAt))
+                                    }
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                }
+
+                                Spacer()
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) {
+                                offlineManager.delete(item)
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        }
+                    }
+                }
+            } header: {
+                Text("Saved on iPhone (\(offlineManager.items.count) · \(Formatters.byteCount(offlineManager.totalStorageBytes)))")
+            }
+
+            if !offlineManager.items.isEmpty {
+                Section {
+                    Button("Delete All Offline Videos", role: .destructive) {
+                        confirmDeleteAll = true
+                    }
+                }
+            }
+        }
+        .navigationTitle("Offline Videos")
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(
+            "Delete all \(offlineManager.items.count) offline videos?",
+            isPresented: $confirmDeleteAll,
+            titleVisibility: .visible
+        ) {
+            Button("Delete All (\(Formatters.byteCount(offlineManager.totalStorageBytes)))", role: .destructive) {
+                offlineManager.deleteAll()
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+}
+
+struct OfflineVideosSheet: View {
+    @ObservedObject var offlineManager: OfflineVideoManager
+    let onPlayOffline: (OfflineVideoItem) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            OfflineVideosListView(offlineManager: offlineManager) { item in
+                dismiss()
+                onPlayOffline(item)
+            }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Root Content View & Settings Sheet
 
 struct ContentView: View {
     private static let defaultURL = "http://100.66.41.6:8766"
 
+    @Environment(\.scenePhase) private var scenePhase
+
     @AppStorage("serverURL") private var serverURL: String = ContentView.defaultURL
     @AppStorage("matchFirefoxUA") private var matchFirefoxUA: Bool = false
     @AppStorage("useNativePlayer") private var useNativePlayer: Bool = true
+    @AppStorage("requireBiometricLock") private var requireBiometricLock: Bool = false
+    @AppStorage("uploadPhotoPath") private var uploadPhotoPath: String = "/api/posts/upload"
+    @AppStorage("uploadVideoPath") private var uploadVideoPath: String = "/api/videos/upload"
+    @AppStorage("manualFinderToken") private var manualFinderToken: String = ""
+
     @StateObject private var store: WebViewStore
     @StateObject private var nativePlayer = NativePlayerController()
+    @StateObject private var offlineManager = OfflineVideoManager()
+    @StateObject private var lockManager = AppLockManager()
+    @ObservedObject private var uploadManager = BackgroundUploadManager.shared
+
+    @State private var showOfflineSheetFromError = false
 
     init() {
         let defaults = UserDefaults.standard
@@ -1582,13 +3037,18 @@ struct ContentView: View {
         ))
     }
 
+    private var effectiveFinderToken: String {
+        let manual = manualFinderToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        return manual.isEmpty ? store.capturedFinderToken : manual
+    }
+
     var body: some View {
         ZStack {
             Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 20.0 / 255.0)
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
-                // Discreet top strip: long-press (0.6s) opens Settings without adding chrome.
+                // Discreet top strip: long-press (0.6s) opens Settings without adding browser chrome.
                 Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 20.0 / 255.0)
                     .frame(height: 10)
                     .contentShape(Rectangle())
@@ -1636,6 +3096,20 @@ struct ContentView: View {
                         }
                         .buttonStyle(.bordered)
                     }
+
+                    Button {
+                        showOfflineSheetFromError = true
+                    } label: {
+                        Label(
+                            offlineManager.items.isEmpty
+                                ? "Offline Videos"
+                                : "Offline Videos (\(offlineManager.items.count))",
+                            systemImage: "arrow.down.circle.fill"
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.white)
+                    .padding(.top, 4)
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1650,9 +3124,28 @@ struct ContentView: View {
                         .opacity(0.01)
                         .allowsHitTesting(false)
                 } else {
-                    NativePlayerOverlayView(controller: nativePlayer)
-                        .transition(.move(edge: .bottom))
-                        .zIndex(20)
+                    NativePlayerOverlayView(
+                        controller: nativePlayer,
+                        offlineManager: offlineManager
+                    )
+                    .transition(.move(edge: .bottom))
+                    .zIndex(20)
+                }
+            }
+
+            // App-switcher privacy blur & optional Face ID lock cover (instant, un-animated on backgrounding).
+            if lockManager.isPrivacyCoverVisible || lockManager.isLocked {
+                PrivacyCoverOverlayView(
+                    isLocked: lockManager.isLocked,
+                    isAuthenticating: lockManager.isAuthenticating,
+                    authError: lockManager.authError,
+                    onUnlock: {
+                        lockManager.authenticateIfNeeded(requireBiometricLock: requireBiometricLock)
+                    }
+                )
+                .zIndex(100)
+                .transaction { transaction in
+                    transaction.animation = nil
                 }
             }
         }
@@ -1661,21 +3154,78 @@ struct ContentView: View {
             store.onOpenNativePlayer = { request in
                 nativePlayer.open(request)
             }
+            store.onJSRequestBackgroundUpload = { endpoint, mediaType in
+                store.presentNativeMediaPicker(mediaType: mediaType) { files in
+                    enqueuePickedFilesForBackgroundUpload(files, endpointOverride: endpoint)
+                }
+            }
+            nativePlayer.onTimeSync = { seconds in
+                store.syncNativePlayerProgress(at: seconds)
+            }
             nativePlayer.onDismiss = { seconds, resumeInWeb in
                 store.syncNativePlayerClosed(at: seconds, resumeInWeb: resumeInWeb)
             }
             store.setNativePlayerEnabled(useNativePlayer)
+            lockManager.configureInitialState(requireBiometricLock: requireBiometricLock)
         }
         .onChange(of: useNativePlayer) { newValue in
             store.setNativePlayerEnabled(newValue)
+        }
+        .onChange(of: scenePhase) { newPhase in
+            lockManager.handleScenePhaseChange(newPhase, requireBiometricLock: requireBiometricLock)
+        }
+        .onChange(of: requireBiometricLock) { newValue in
+            lockManager.handleToggleChanged(requireBiometricLock: newValue)
         }
         .sheet(isPresented: $store.showSettings) {
             SettingsSheet(
                 serverURL: $serverURL,
                 matchFirefoxUA: $matchFirefoxUA,
                 useNativePlayer: $useNativePlayer,
-                store: store
+                requireBiometricLock: $requireBiometricLock,
+                uploadPhotoPath: $uploadPhotoPath,
+                uploadVideoPath: $uploadVideoPath,
+                manualFinderToken: $manualFinderToken,
+                store: store,
+                offlineManager: offlineManager,
+                uploadManager: uploadManager,
+                onPlayOffline: { item in
+                    nativePlayer.open(offlineManager.makeNativeRequest(for: item))
+                }
             )
+        }
+        .sheet(isPresented: $showOfflineSheetFromError) {
+            OfflineVideosSheet(offlineManager: offlineManager) { item in
+                nativePlayer.open(offlineManager.makeNativeRequest(for: item))
+            }
+        }
+    }
+
+    private func enqueuePickedFilesForBackgroundUpload(_ files: [PickedMediaFile], endpointOverride: String?) {
+        guard !files.isEmpty else { return }
+        let token = effectiveFinderToken
+        let photoPath = uploadPhotoPath
+        let videoPath = uploadVideoPath
+        let targetServer = serverURL
+
+        let finishEnqueue: (String?) -> Void = { cookieHeader in
+            for file in files {
+                uploadManager.enqueuePickedFile(
+                    file,
+                    serverURL: targetServer,
+                    endpointOverride: endpointOverride,
+                    photoPath: photoPath,
+                    videoPath: videoPath,
+                    finderToken: token,
+                    cookieHeader: cookieHeader
+                )
+            }
+        }
+
+        if let normalized = store.normalizeURL(targetServer) {
+            store.fetchCookieHeader(for: normalized, completion: finishEnqueue)
+        } else {
+            finishEnqueue(nil)
         }
     }
 }
@@ -1684,11 +3234,27 @@ struct SettingsSheet: View {
     @Binding var serverURL: String
     @Binding var matchFirefoxUA: Bool
     @Binding var useNativePlayer: Bool
+    @Binding var requireBiometricLock: Bool
+    @Binding var uploadPhotoPath: String
+    @Binding var uploadVideoPath: String
+    @Binding var manualFinderToken: String
+
     @ObservedObject var store: WebViewStore
+    @ObservedObject var offlineManager: OfflineVideoManager
+    @ObservedObject var uploadManager: BackgroundUploadManager
+    let onPlayOffline: (OfflineVideoItem) -> Void
+
     @Environment(\.dismiss) private var dismiss
 
     @State private var draftURL: String = ""
     @State private var statusNote: String?
+    @State private var pickedItems: [PhotosPickerItem] = []
+    @State private var isStagingUploads = false
+
+    private var effectiveFinderToken: String {
+        let manual = manualFinderToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        return manual.isEmpty ? store.capturedFinderToken : manual
+    }
 
     var body: some View {
         NavigationStack {
@@ -1715,15 +3281,153 @@ struct SettingsSheet: View {
                 }
 
                 Section {
+                    NavigationLink {
+                        OfflineVideosListView(offlineManager: offlineManager) { item in
+                            dismiss()
+                            onPlayOffline(item)
+                        }
+                    } label: {
+                        HStack {
+                            Label("Offline Videos", systemImage: "arrow.down.circle")
+                            Spacer()
+                            Text(
+                                offlineManager.items.isEmpty
+                                    ? "Empty"
+                                    : "\(offlineManager.items.count) · \(Formatters.byteCount(offlineManager.totalStorageBytes))"
+                            )
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+                } header: {
+                    Text("Offline Cache")
+                } footer: {
+                    Text("Saved videos stay on your iPhone in Documents/OfflineVideos/ and play even when Tailscale or your Windows server is unreachable.")
+                }
+
+                Section {
+                    PhotosPicker(
+                        selection: $pickedItems,
+                        maxSelectionCount: 25,
+                        matching: .any(of: [.images, .videos]),
+                        photoLibrary: .shared()
+                    ) {
+                        HStack {
+                            Label(
+                                isStagingUploads ? "Preparing media…" : "Upload Photos & Videos in Background",
+                                systemImage: "icloud.and.arrow.up"
+                            )
+                            if isStagingUploads {
+                                Spacer()
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(isStagingUploads)
+
+                    if !uploadManager.items.isEmpty {
+                        ForEach(uploadManager.items) { item in
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack(spacing: 8) {
+                                    Image(systemName: statusIcon(for: item.status))
+                                        .foregroundStyle(statusColor(for: item.status))
+                                    Text(item.filename)
+                                        .font(.subheadline.weight(.medium))
+                                        .lineLimit(1)
+                                    Spacer()
+                                    if item.status == .failed {
+                                        Button("Retry") {
+                                            retryUpload(item)
+                                        }
+                                        .font(.caption.weight(.semibold))
+                                        .buttonStyle(.bordered)
+                                    } else if item.status == .queued || item.status == .uploading {
+                                        Button {
+                                            uploadManager.cancel(item)
+                                        } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+
+                                if item.status == .uploading || item.status == .queued {
+                                    ProgressView(value: item.progress)
+                                }
+
+                                Text(item.detail)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.vertical, 2)
+                        }
+
+                        if uploadManager.items.contains(where: { $0.status != .queued && $0.status != .uploading }) {
+                            Button("Clear Finished Uploads") {
+                                uploadManager.clearFinished()
+                            }
+                            .font(.footnote)
+                        }
+                    }
+
+                    DisclosureGroup("Upload Endpoints & Token") {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Photo Upload Path")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            TextField("/api/posts/upload", text: $uploadPhotoPath)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .font(.footnote.monospaced())
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Video Upload Path")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            TextField("/api/videos/upload", text: $uploadVideoPath)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .font(.footnote.monospaced())
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(
+                                store.capturedFinderToken.isEmpty
+                                    ? "X-Finder-Token (Auto-captured when browsing, or enter manually)"
+                                    : "X-Finder-Token (Auto-captured ✓ — override optional)"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            SecureField("Optional manual token override", text: $manualFinderToken)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .font(.footnote.monospaced())
+                        }
+                    }
+                } header: {
+                    Text("Background Uploads")
+                } footer: {
+                    Text("Uses an iOS background URLSession so uploads continue reliably even if you lock your screen or switch apps.")
+                }
+
+                Section {
+                    Toggle("Require Face ID on Open", isOn: $requireBiometricLock)
+                } header: {
+                    Text("Privacy & Security")
+                } footer: {
+                    Text("The screen always blurs automatically in the iOS App Switcher. Enable Face ID lock if you also want an in-app biometric prompt when reopening VF Client.")
+                }
+
+                Section {
                     Toggle("Use Native Video Player", isOn: $useNativePlayer)
                     Toggle("Pause Windows Archive Sync", isOn: $matchFirefoxUA)
                 } header: {
                     Text("Playback & Behavior")
                 } footer: {
-                    Text("Native player uses AVPlayer with double-tap seek, playback speeds, and Picture-in-Picture. Archive sync pause appends FxiOS to the User-Agent (restart app to apply).")
+                    Text("Native player uses AVPlayer with double-tap seek, playback speeds, offline saving, and Picture-in-Picture. Archive sync pause appends FxiOS to the User-Agent (restart app to apply).")
                 }
 
-                Section("Storage") {
+                Section("Web Storage") {
                     Button("Clear Cache (Keep Login & Settings)") {
                         store.clearCacheOnly {
                             statusNote = "Cache cleared."
@@ -1761,6 +3465,88 @@ struct SettingsSheet: View {
             .onAppear {
                 draftURL = serverURL
             }
+            .onChange(of: pickedItems) { newItems in
+                guard !newItems.isEmpty else { return }
+                handlePickedItems(newItems)
+            }
+        }
+    }
+
+    private func handlePickedItems(_ selection: [PhotosPickerItem]) {
+        isStagingUploads = true
+        pickedItems = []
+
+        let targetServer = serverURL
+        let token = effectiveFinderToken
+        let photoPath = uploadPhotoPath
+        let videoPath = uploadVideoPath
+
+        Task {
+            var stagedFiles: [PickedMediaFile] = []
+            for item in selection {
+                if let file = try? await item.loadTransferable(type: PickedMediaFile.self) {
+                    stagedFiles.append(file)
+                }
+            }
+
+            await MainActor.run {
+                isStagingUploads = false
+                guard !stagedFiles.isEmpty else {
+                    statusNote = "Could not load selected media for upload."
+                    return
+                }
+
+                let finishEnqueue: (String?) -> Void = { cookieHeader in
+                    for file in stagedFiles {
+                        uploadManager.enqueuePickedFile(
+                            file,
+                            serverURL: targetServer,
+                            photoPath: photoPath,
+                            videoPath: videoPath,
+                            finderToken: token,
+                            cookieHeader: cookieHeader
+                        )
+                    }
+                    statusNote = "Queued \(stagedFiles.count) file\(stagedFiles.count == 1 ? "" : "s") for background upload."
+                }
+
+                if let normalized = store.normalizeURL(targetServer) {
+                    store.fetchCookieHeader(for: normalized, completion: finishEnqueue)
+                } else {
+                    finishEnqueue(nil)
+                }
+            }
+        }
+    }
+
+    private func retryUpload(_ item: BackgroundUploadItem) {
+        let token = effectiveFinderToken
+        if let url = URL(string: item.endpointURL) {
+            store.fetchCookieHeader(for: url) { cookieHeader in
+                uploadManager.retry(item, finderToken: token, cookieHeader: cookieHeader)
+            }
+        } else {
+            uploadManager.retry(item, finderToken: token, cookieHeader: nil)
+        }
+    }
+
+    private func statusIcon(for status: UploadStatus) -> String {
+        switch status {
+        case .queued: return "clock.fill"
+        case .uploading: return "arrow.up.circle.fill"
+        case .completed: return "checkmark.circle.fill"
+        case .duplicate: return "doc.on.doc.fill"
+        case .failed: return "exclamationmark.triangle.fill"
+        }
+    }
+
+    private func statusColor(for status: UploadStatus) -> Color {
+        switch status {
+        case .queued: return .secondary
+        case .uploading: return .blue
+        case .completed: return .green
+        case .duplicate: return .orange
+        case .failed: return .red
         }
     }
 }
