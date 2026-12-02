@@ -4641,10 +4641,10 @@ private struct PantsPullLoadingView: View {
                         // Taller woman silhouette with visible shoulders, jiggling breasts, V-line & thighs
                         Group {
                             Path { p in
-                                p.move(to: CGPoint(x: 32, y: 47))
-                                p.addCurve(to: CGPoint(x: 42, y: 48), control1: CGPoint(x: 36, y: 42), control2: CGPoint(x: 40, y: 43))
-                                p.move(to: CGPoint(x: 88, y: 47))
-                                p.addCurve(to: CGPoint(x: 78, y: 48), control1: CGPoint(x: 84, y: 42), control2: CGPoint(x: 80, y: 43))
+                                p.move(to: CGPoint(x: 36, y: 49))
+                                p.addCurve(to: CGPoint(x: 42, y: 35), control1: CGPoint(x: 35, y: 43), control2: CGPoint(x: 38, y: 38))
+                                p.move(to: CGPoint(x: 84, y: 49))
+                                p.addCurve(to: CGPoint(x: 78, y: 35), control1: CGPoint(x: 85, y: 43), control2: CGPoint(x: 82, y: 38))
 
                                 p.move(to: CGPoint(x: 43, y: 63))
                                 p.addCurve(to: CGPoint(x: 45, y: 76), control1: CGPoint(x: 44, y: 69), control2: CGPoint(x: 45, y: 73))
