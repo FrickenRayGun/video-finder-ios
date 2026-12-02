@@ -4271,12 +4271,12 @@ private struct PantsPullLoadingView: View {
                                 p.addCurve(to: CGPoint(x: 98, y: 40), control1: CGPoint(x: 77, y: 26), control2: CGPoint(x: 92, y: 29))
                                 p.addLine(to: CGPoint(x: 102, y: 76))
 
-                                p.move(to: CGPoint(x: 33, y: 71))
-                                p.addCurve(to: CGPoint(x: 41, y: 88), control1: CGPoint(x: 38, y: 78), control2: CGPoint(x: 41, y: 83))
+                                p.move(to: CGPoint(x: 33, y: 66))
+                                p.addCurve(to: CGPoint(x: 41, y: 88), control1: CGPoint(x: 37, y: 76), control2: CGPoint(x: 41, y: 82))
                                 p.addCurve(to: CGPoint(x: 27, y: 119), control1: CGPoint(x: 39, y: 98), control2: CGPoint(x: 28, y: 106))
 
-                                p.move(to: CGPoint(x: 87, y: 71))
-                                p.addCurve(to: CGPoint(x: 79, y: 88), control1: CGPoint(x: 82, y: 78), control2: CGPoint(x: 79, y: 83))
+                                p.move(to: CGPoint(x: 87, y: 66))
+                                p.addCurve(to: CGPoint(x: 79, y: 88), control1: CGPoint(x: 83, y: 76), control2: CGPoint(x: 79, y: 82))
                                 p.addCurve(to: CGPoint(x: 93, y: 119), control1: CGPoint(x: 81, y: 98), control2: CGPoint(x: 92, y: 106))
                             }
                             .stroke(Color.white, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
