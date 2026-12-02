@@ -2924,11 +2924,9 @@ struct NativePlayerOverlayView: View {
                     .transition(.opacity)
                 }
 
-                // Buffering spinner when controls are hidden.
+                // Buffering animation when controls are hidden.
                 if controller.isBuffering && !controller.showControls && controller.errorMessage == nil {
-                    ProgressView()
-                        .scaleEffect(1.3)
-                        .tint(.white)
+                    PantsPullLoadingView(compact: true)
                         .allowsHitTesting(false)
                 }
 
@@ -3238,9 +3236,7 @@ struct NativePlayerOverlayView: View {
                         .fill(Color.black.opacity(0.55))
                         .frame(width: 66, height: 66)
                     if controller.isBuffering {
-                        ProgressView()
-                            .scaleEffect(1.2)
-                            .tint(.white)
+                        PantsPullLoadingView(compact: true)
                     } else {
                         Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 28, weight: .bold))
@@ -3682,8 +3678,9 @@ private struct MinimalDressShape: Shape {
         var p = Path()
         p.move(to: pt(38, 30))
         p.addQuadCurve(to: pt(82, 30), control: pt(60, 35))
-        p.addLine(to: pt(94, 82))
-        p.addQuadCurve(to: pt(26, 82), control: pt(60, 88))
+        p.addCurve(to: pt(93, 82), control1: pt(89, 44), control2: pt(96, 56))
+        p.addQuadCurve(to: pt(27, 82), control: pt(60, 88))
+        p.addCurve(to: pt(38, 30), control1: pt(24, 56), control2: pt(31, 44))
         p.closeSubpath()
         return p
     }
@@ -3758,6 +3755,8 @@ private struct MinimalHandsPair: View {
 }
 
 private struct PantsPullLoadingView: View {
+    var compact: Bool = false
+
     private enum LoadingVariant: Int, CaseIterable {
         case panties = 0, bra = 1, dress = 2
 
@@ -3780,16 +3779,18 @@ private struct PantsPullLoadingView: View {
 
     var body: some View {
         ZStack {
-            bg.ignoresSafeArea()
-            RadialGradient(
-                colors: [pink.opacity(0.16), .clear],
-                center: .center,
-                startRadius: 8,
-                endRadius: 170
-            )
-            .ignoresSafeArea()
+            if !compact {
+                bg.ignoresSafeArea()
+                RadialGradient(
+                    colors: [pink.opacity(0.16), .clear],
+                    center: .center,
+                    startRadius: 8,
+                    endRadius: 170
+                )
+                .ignoresSafeArea()
+            }
 
-            VStack(spacing: 14) {
+            VStack(spacing: compact ? 0 : 14) {
                 ZStack {
                     if variant == .panties {
                         // Minimalist waist, hip flare & upper-thigh outer contour
@@ -3903,6 +3904,15 @@ private struct PantsPullLoadingView: View {
                             p.addQuadCurve(to: CGPoint(x: 62, y: 32), control: CGPoint(x: 69, y: 33))
                         }
                         .stroke(Color.white.opacity(0.34), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+
+                        // Minimalist bust contour silhouette underneath the bra
+                        Path { p in
+                            p.move(to: CGPoint(x: 34, y: 55))
+                            p.addCurve(to: CGPoint(x: 57, y: 60), control1: CGPoint(x: 35, y: 66), control2: CGPoint(x: 47, y: 69))
+                            p.move(to: CGPoint(x: 86, y: 55))
+                            p.addCurve(to: CGPoint(x: 63, y: 60), control1: CGPoint(x: 85, y: 66), control2: CGPoint(x: 73, y: 69))
+                        }
+                        .stroke(Color.white.opacity(0.4), style: StrokeStyle(lineWidth: 2.1, lineCap: .round))
 
                         HStack(spacing: 88) {
                             Image(systemName: "arrow.down")
@@ -4024,25 +4034,34 @@ private struct PantsPullLoadingView: View {
                             }
                             .stroke(Color.white.opacity(pulled ? 0.85 : 0.0), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
                         }
-                        .scaleEffect(x: pulled ? 1.06 : 1.0, y: pulled ? 0.62 : 1.0, anchor: .top)
-                        .offset(y: pulled ? -26 : 0)
+                        .scaleEffect(x: pulled ? 0.92 : 1.0, y: pulled ? 0.56 : 1.0, anchor: .top)
+                        .offset(y: pulled ? -14 : 0)
 
                         MinimalHandsPair(
                             leftX: 17,
                             rightX: 103,
                             y: 79,
-                            leftOffset: CGSize(width: pulled ? -2.0 : 0, height: pulled ? -45.8 : 0),
-                            rightOffset: CGSize(width: pulled ? 2.0 : 0, height: pulled ? -45.8 : 0)
+                            leftOffset: CGSize(width: pulled ? 2.6 : 0, height: pulled ? -36.9 : 0),
+                            rightOffset: CGSize(width: pulled ? -2.6 : 0, height: pulled ? -36.9 : 0)
                         )
                     }
                 }
                 .frame(width: 120, height: 132)
-                .shadow(color: pink.opacity(0.24), radius: 14, y: 6)
+                .scaleEffect(compact ? 0.56 : 1.0)
+                .frame(width: compact ? 74 : 120, height: compact ? 82 : 132)
+                .padding(compact ? 8 : 0)
+                .background(
+                    compact ? AnyShapeStyle(Color.black.opacity(0.45)) : AnyShapeStyle(Color.clear),
+                    in: RoundedRectangle(cornerRadius: 16)
+                )
+                .shadow(color: pink.opacity(0.24), radius: compact ? 8 : 14, y: compact ? 3 : 6)
 
-                Text("VIDEO FINDER")
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .tracking(2.2)
-                    .foregroundStyle(Color.white.opacity(0.72))
+                if !compact {
+                    Text("VIDEO FINDER")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .tracking(2.2)
+                        .foregroundStyle(Color.white.opacity(0.72))
+                }
             }
         }
         .onAppear {
