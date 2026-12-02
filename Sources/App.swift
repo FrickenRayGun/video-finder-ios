@@ -4291,30 +4291,15 @@ private struct PantsPullLoadingView: View {
 
                             ZStack {
                                 Path { p in
-                                    p.move(to: CGPoint(x: 29, y: 55))
-                                    p.addCurve(to: CGPoint(x: 57, y: 65), control1: CGPoint(x: 28, y: 75), control2: CGPoint(x: 46, y: 80))
-                                    p.move(to: CGPoint(x: 91, y: 55))
-                                    p.addCurve(to: CGPoint(x: 63, y: 65), control1: CGPoint(x: 92, y: 75), control2: CGPoint(x: 74, y: 80))
+                                    p.move(to: CGPoint(x: 34, y: 45))
+                                    p.addCurve(to: CGPoint(x: 58, y: 65), control1: CGPoint(x: 27, y: 65), control2: CGPoint(x: 44, y: 79))
+                                    p.addCurve(to: CGPoint(x: 59, y: 50), control1: CGPoint(x: 60, y: 61), control2: CGPoint(x: 60, y: 55))
+
+                                    p.move(to: CGPoint(x: 86, y: 45))
+                                    p.addCurve(to: CGPoint(x: 62, y: 65), control1: CGPoint(x: 93, y: 65), control2: CGPoint(x: 76, y: 79))
+                                    p.addCurve(to: CGPoint(x: 61, y: 50), control1: CGPoint(x: 60, y: 61), control2: CGPoint(x: 60, y: 55))
                                 }
                                 .stroke(Color.white, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
-
-                                Path { p in
-                                    p.move(to: CGPoint(x: 35, y: 45))
-                                    p.addCurve(to: CGPoint(x: 56, y: 51), control1: CGPoint(x: 41, y: 42), control2: CGPoint(x: 50, y: 43))
-                                    p.move(to: CGPoint(x: 85, y: 45))
-                                    p.addCurve(to: CGPoint(x: 64, y: 51), control1: CGPoint(x: 79, y: 42), control2: CGPoint(x: 70, y: 43))
-                                }
-                                .stroke(Color(white: 0.75), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-
-                                Path { p in
-                                    p.move(to: CGPoint(x: 54, y: 50))
-                                    p.addCurve(to: CGPoint(x: 60, y: 64), control1: CGPoint(x: 57, y: 55), control2: CGPoint(x: 59, y: 60))
-                                    p.move(to: CGPoint(x: 66, y: 50))
-                                    p.addCurve(to: CGPoint(x: 60, y: 64), control1: CGPoint(x: 63, y: 55), control2: CGPoint(x: 61, y: 60))
-                                    p.move(to: CGPoint(x: 60, y: 64))
-                                    p.addLine(to: CGPoint(x: 60, y: 67))
-                                }
-                                .stroke(Color(white: 0.90), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
 
                                 Circle()
                                     .fill(pink)
