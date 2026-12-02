@@ -4160,7 +4160,12 @@ private struct PantsPullLoadingView: View {
                                 p.addCurve(to: CGPoint(x: 58, y: 47), control1: CGPoint(x: 40, y: 52), control2: CGPoint(x: 51, y: 55))
                                 p.move(to: CGPoint(x: 79, y: 40))
                                 p.addCurve(to: CGPoint(x: 62, y: 47), control1: CGPoint(x: 80, y: 52), control2: CGPoint(x: 69, y: 55))
+                            }
+                            .stroke(Color.white, style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
+                            .scaleEffect(x: pulled ? 1.03 : 1.0, y: pulled ? 0.97 : 1.0, anchor: .center)
+                            .offset(x: pulled ? 2.4 : 0, y: pulled ? 0.8 : 0)
 
+                            Path { p in
                                 p.move(to: CGPoint(x: 48, y: 76))
                                 p.addCurve(to: CGPoint(x: 58, y: 94), control1: CGPoint(x: 52, y: 83), control2: CGPoint(x: 55, y: 89))
                                 p.move(to: CGPoint(x: 72, y: 76))
