@@ -4400,6 +4400,12 @@ private struct PantsPullLoadingView: View {
                             .stroke(Color(white: 0.94), style: StrokeStyle(lineWidth: 2.1, lineCap: .round))
 
                             Path { p in
+                                p.move(to: CGPoint(x: 60, y: 59))
+                                p.addLine(to: CGPoint(x: 60, y: 69))
+                            }
+                            .stroke(pink, style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+
+                            Path { p in
                                 p.move(to: CGPoint(x: 57, y: 71))
                                 p.addQuadCurve(to: CGPoint(x: 63, y: 71), control: CGPoint(x: 60, y: 73))
                                 p.move(to: CGPoint(x: 57, y: 71))
@@ -4534,6 +4540,12 @@ private struct PantsPullLoadingView: View {
                                 p.addCurve(to: CGPoint(x: 62, y: 94), control1: CGPoint(x: 66, y: 86), control2: CGPoint(x: 64, y: 90))
                             }
                             .stroke(Color.white, style: StrokeStyle(lineWidth: 1.9, lineCap: .round))
+
+                            Path { p in
+                                p.move(to: CGPoint(x: 60, y: 84))
+                                p.addLine(to: CGPoint(x: 60, y: 92))
+                            }
+                            .stroke(pink, style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
 
                             Path { p in
                                 p.move(to: CGPoint(x: 58, y: 94))
@@ -4696,6 +4708,12 @@ private struct PantsPullLoadingView: View {
                                 p.addCurve(to: CGPoint(x: 62, y: 102), control1: CGPoint(x: 66, y: 94), control2: CGPoint(x: 64, y: 98))
                             }
                             .stroke(Color.white, style: StrokeStyle(lineWidth: 2.1, lineCap: .round))
+
+                            Path { p in
+                                p.move(to: CGPoint(x: 60, y: 92))
+                                p.addLine(to: CGPoint(x: 60, y: 100))
+                            }
+                            .stroke(pink, style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
 
                             Path { p in
                                 p.move(to: CGPoint(x: 58.5, y: 50))
