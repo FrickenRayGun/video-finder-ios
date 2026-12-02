@@ -13,6 +13,18 @@ import UIKit
 final class AppDelegate: NSObject, UIApplicationDelegate {
     static var orientationLock: UIInterfaceOrientationMask = .portrait
 
+    static func enforcePortraitLock() {
+        orientationLock = .portrait
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        for scene in scenes {
+            for window in scene.windows {
+                window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            }
+            let prefs = UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: .portrait)
+            scene.requestGeometryUpdate(prefs) { _ in }
+        }
+    }
+
     func application(
         _ application: UIApplication,
         supportedInterfaceOrientationsFor window: UIWindow?
@@ -4449,12 +4461,18 @@ struct ContentView: View {
             }
             store.setNativePlayerEnabled(useNativePlayer)
             lockManager.configureInitialState(requireBiometricLock: requireBiometricLock)
+            if nativePlayer.activeRequest == nil {
+                AppDelegate.enforcePortraitLock()
+            }
         }
         .onChange(of: useNativePlayer) { newValue in
             store.setNativePlayerEnabled(newValue)
         }
         .onChange(of: scenePhase) { newPhase in
             lockManager.handleScenePhaseChange(newPhase, requireBiometricLock: requireBiometricLock)
+            if newPhase == .active && nativePlayer.activeRequest == nil {
+                AppDelegate.enforcePortraitLock()
+            }
         }
         .onChange(of: requireBiometricLock) { newValue in
             lockManager.handleToggleChanged(requireBiometricLock: newValue)
