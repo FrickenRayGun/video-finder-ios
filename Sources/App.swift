@@ -2031,6 +2031,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     private var pipSessionID: UUID?
     private var isRestoringFromPiP = false
     private var isPortraitVideo = false
+    private var hasSeenLandscapeDeviceOrientation = false
     private var orientationApplied = false
     private var openedAt: Date = .distantPast
     private var deviceOrientationObserver: NSObjectProtocol?
@@ -2077,10 +2078,14 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             guard let self = self else { return }
             let orient = UIDevice.current.orientation
             if self.activeRequest != nil {
-                // If a landscape video is in fullscreen horizontal and phone rotates vertical, exit fullscreen & resume inline.
+                if orient == .landscapeLeft || orient == .landscapeRight {
+                    self.hasSeenLandscapeDeviceOrientation = true
+                }
+                // If a landscape video is in fullscreen horizontal and phone rotates from landscape back to vertical, exit fullscreen & resume inline.
                 if orient == .portrait,
                    !self.isPortraitVideo,
                    self.isLandscape,
+                   self.hasSeenLandscapeDeviceOrientation,
                    !self.isPiPActive,
                    Date().timeIntervalSince(self.openedAt) > 1.2 {
                     self.close(resumeInWeb: true)
@@ -2153,6 +2158,8 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             self.activeRequest = request
             self.openedAt = Date()
             self.isPortraitVideo = request.isPortraitVideo
+            let devOrient = UIDevice.current.orientation
+            self.hasSeenLandscapeDeviceOrientation = (devOrient == .landscapeLeft || devOrient == .landscapeRight)
             self.orientationApplied = false
             self.errorMessage = nil
             self.isBuffering = !request.isLocalOfflineFile
@@ -2457,10 +2464,12 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             let prefs = UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: mask)
             scene.requestGeometryUpdate(prefs) { _ in }
         }
-        // Unlock after transition so natural device rotation continues working.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            AppDelegate.orientationLock = .allButUpsideDown
-            self?.refreshOrientationState()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self = self else { return }
+            if self.activeRequest == nil {
+                AppDelegate.orientationLock = .allButUpsideDown
+            }
+            self.refreshOrientationState()
         }
     }
 
