@@ -3630,6 +3630,127 @@ struct OfflineVideosSheet: View {
     }
 }
 
+// MARK: - Minimalistic Video Finder Loading Animation
+
+private struct MinimalPantsShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 120.0
+        let sy = rect.height / 132.0
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy)
+        }
+        var p = Path()
+        p.move(to: pt(34, 40))
+        p.addQuadCurve(to: pt(86, 40), control: pt(60, 44))
+        p.addLine(to: pt(90, 96))
+        p.addQuadCurve(to: pt(70, 96), control: pt(80, 99))
+        p.addLine(to: pt(62, 66))
+        p.addQuadCurve(to: pt(58, 66), control: pt(60, 63))
+        p.addLine(to: pt(50, 96))
+        p.addQuadCurve(to: pt(30, 96), control: pt(40, 99))
+        p.closeSubpath()
+        return p
+    }
+}
+
+private struct MinimalWaistBriefShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 120.0
+        let sy = rect.height / 132.0
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy)
+        }
+        var p = Path()
+        p.move(to: pt(36, 42))
+        p.addQuadCurve(to: pt(84, 42), control: pt(60, 47))
+        p.addLine(to: pt(79, 58))
+        p.addQuadCurve(to: pt(41, 58), control: pt(60, 66))
+        p.closeSubpath()
+        return p
+    }
+}
+
+private struct PantsPullLoadingView: View {
+    @State private var pulled = false
+
+    private let bg = Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0)
+    private let pink = Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0)
+
+    var body: some View {
+        ZStack {
+            bg.ignoresSafeArea()
+            RadialGradient(
+                colors: [pink.opacity(0.16), .clear],
+                center: .center,
+                startRadius: 8,
+                endRadius: 170
+            )
+            .ignoresSafeArea()
+
+            VStack(spacing: 14) {
+                ZStack {
+                    Path { p in
+                        p.move(to: CGPoint(x: 38, y: 18))
+                        p.addQuadCurve(to: CGPoint(x: 35, y: 48), control: CGPoint(x: 35, y: 33))
+                        p.move(to: CGPoint(x: 82, y: 18))
+                        p.addQuadCurve(to: CGPoint(x: 85, y: 48), control: CGPoint(x: 85, y: 33))
+                    }
+                    .stroke(Color.white.opacity(0.28), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+
+                    MinimalWaistBriefShape()
+                        .fill(pink.opacity(0.16))
+                    MinimalWaistBriefShape()
+                        .stroke(pink.opacity(0.62), style: StrokeStyle(lineWidth: 2.2, lineJoin: .round))
+
+                    HStack(spacing: 76) {
+                        Image(systemName: "arrow.down")
+                            .font(.system(size: 13, weight: .bold))
+                        Image(systemName: "arrow.down")
+                            .font(.system(size: 13, weight: .bold))
+                    }
+                    .foregroundStyle(pink)
+                    .opacity(pulled ? 0.9 : 0.15)
+                    .offset(y: pulled ? 10 : -10)
+
+                    ZStack {
+                        MinimalPantsShape()
+                            .fill(pink.opacity(0.16))
+                        MinimalPantsShape()
+                            .stroke(pink, style: StrokeStyle(lineWidth: 2.8, lineJoin: .round))
+
+                        Path { p in
+                            p.move(to: CGPoint(x: 35, y: 47))
+                            p.addQuadCurve(to: CGPoint(x: 85, y: 47), control: CGPoint(x: 60, y: 51))
+                            p.move(to: CGPoint(x: 60, y: 49))
+                            p.addLine(to: CGPoint(x: 60, y: 62))
+                        }
+                        .stroke(Color.white.opacity(0.65), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+
+                        Circle()
+                            .fill(Color.white)
+                            .frame(width: 4, height: 4)
+                            .position(x: 60, y: 44)
+                    }
+                    .scaleEffect(x: pulled ? 1.04 : 1.0, y: pulled ? 0.94 : 1.0, anchor: .center)
+                    .offset(y: pulled ? 24 : 0)
+                }
+                .frame(width: 120, height: 132)
+                .shadow(color: pink.opacity(0.24), radius: 14, y: 6)
+
+                Text("VIDEO FINDER")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .tracking(2.2)
+                    .foregroundStyle(Color.white.opacity(0.72))
+            }
+        }
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.95).repeatForever(autoreverses: true)) {
+                pulled = true
+            }
+        }
+    }
+}
+
 // MARK: - Root Content View & Settings Sheet
 
 struct ContentView: View {
@@ -3717,13 +3838,9 @@ struct ContentView: View {
             }
 
             if store.isLoading && !store.isPullRefreshing && store.errorMessage == nil && nativePlayer.activeRequest == nil {
-                VStack {
-                    ProgressView()
-                        .tint(.white)
-                        .padding(12)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
-                }
-                .allowsHitTesting(false)
+                PantsPullLoadingView()
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
             }
 
             if let error = store.errorMessage, nativePlayer.activeRequest == nil {
