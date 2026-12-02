@@ -256,6 +256,9 @@ struct NativeVideoRequest: Equatable {
     let title: String
     let startTime: Double
     let headers: [String: String]
+    var videoWidth: Int = 0
+    var videoHeight: Int = 0
+    var isPortraitVideo: Bool = false
 
     var isLocalOfflineFile: Bool {
         url.isFileURL
@@ -1505,17 +1508,33 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             window.__vfLastVideoEl = video;
 
             const currentTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+            const vw = Number(video.videoWidth) || 0;
+            const vh = Number(video.videoHeight) || 0;
+            const isPortrait = vh > vw && vh > 0;
             try { video.pause(); } catch (_) {}
 
             window.webkit.messageHandlers.openNativePlayer.postMessage({
               url: url,
               title: resolveVideoTitle(video, url),
               currentTime: currentTime,
+              videoWidth: vw,
+              videoHeight: vh,
+              isPortrait: isPortrait,
               cookie: document.cookie || '',
               headers: collectHeaders()
             });
             return true;
           }
+
+          window.__vfTryEnterFullscreenFromLandscape = function() {
+            if (!window.__vfNativePlayerEnabled) return false;
+            const v = document.querySelector('video.preview-player') || window.__vfLastVideoEl;
+            if (!(v instanceof HTMLVideoElement) || !v.isConnected) return false;
+            if (isPreviewOrInlineVideo(v)) return false;
+            const rect = v.getBoundingClientRect ? v.getBoundingClientRect() : null;
+            if (!rect || rect.width < 80 || rect.height < 60) return false;
+            return openNativeForVideo(v);
+          };
 
           window.__vfNativePlayerSyncTime = function(seconds) {
             const v = window.__vfLastVideoEl;
@@ -1537,7 +1556,6 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                 v.dispatchEvent(new Event('timeupdate'));
               }
               if (resumeInWeb) {
-                v.dataset.vfBypassNative = '1';
                 const p = v.play();
                 if (p && typeof p.catch === 'function') p.catch(() => {});
               } else {
@@ -1555,12 +1573,41 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             setTimeout(probeAuthToken, 600);
           });
 
+          // Track active watch video without forcing fullscreen on play (plays inline like YouTube).
           document.addEventListener('play', function(e) {
             const target = e.target;
-            if (target instanceof HTMLVideoElement) {
-              openNativeForVideo(target);
+            if (target instanceof HTMLVideoElement && isMainPlayerVideo(target)) {
+              target.playsInline = true;
+              target.setAttribute('playsinline', '');
+              target.setAttribute('webkit-playsinline', '');
+              window.__vfLastVideoEl = target;
             }
           }, true);
+
+          // Swipe UP on the inline watch video to enter fullscreen native player.
+          let vfSwipeUp = null;
+          document.addEventListener('touchstart', function(e) {
+            if (!window.__vfNativePlayerEnabled || e.touches.length !== 1) return;
+            const el = e.target instanceof Element ? e.target : null;
+            const stage = el && el.closest ? el.closest('.preview-stage, .preview-panel') : null;
+            const video = stage ? stage.querySelector('video.preview-player') : (el instanceof HTMLVideoElement && isMainPlayerVideo(el) ? el : null);
+            if (!video || !isMainPlayerVideo(video)) return;
+            const t = e.touches[0];
+            vfSwipeUp = { id: t.identifier, x: t.clientX, y: t.clientY, video: video };
+          }, { passive: true, capture: true });
+          document.addEventListener('touchend', function(e) {
+            if (!vfSwipeUp) return;
+            const s = vfSwipeUp;
+            vfSwipeUp = null;
+            const t = Array.from(e.changedTouches).find(function(ct) { return ct.identifier === s.id; });
+            if (!t) return;
+            const dx = t.clientX - s.x;
+            const dy = t.clientY - s.y;
+            if (dy < -42 && Math.abs(dy) > Math.abs(dx) * 1.35) {
+              openNativeForVideo(s.video);
+            }
+          }, { passive: true, capture: true });
+          document.addEventListener('touchcancel', function() { vfSwipeUp = null; }, { passive: true });
 
           document.addEventListener('webkitbeginfullscreen', function(e) {
             const target = e.target;
@@ -1774,11 +1821,17 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                 headers["Cookie"] = jsCookie
             }
 
+            let vw = (dict["videoWidth"] as? NSNumber)?.intValue ?? 0
+            let vh = (dict["videoHeight"] as? NSNumber)?.intValue ?? 0
+            let isPortrait = (dict["isPortrait"] as? Bool) ?? (vh > vw && vh > 0)
             let request = NativeVideoRequest(
                 url: url,
                 title: resolvedTitle,
                 startTime: max(0, startTime),
-                headers: headers
+                headers: headers,
+                videoWidth: vw,
+                videoHeight: vh,
+                isPortraitVideo: isPortrait
             )
             self.onOpenNativePlayer?(request)
         }
@@ -1952,12 +2005,17 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     let player = AVPlayer()
     var onTimeSync: ((Double) -> Void)?
     var onDismiss: ((Double, Bool) -> Void)?
+    var onRotateLandscapeWhileInline: (() -> Void)?
 
     private weak var attachedLayer: AVPlayerLayer?
     private var pipController: AVPictureInPictureController?
     private var pipPossibleObservation: NSKeyValueObservation?
     private var pipSessionID: UUID?
     private var isRestoringFromPiP = false
+    private var isPortraitVideo = false
+    private var orientationApplied = false
+    private var openedAt: Date = .distantPast
+    private var deviceOrientationObserver: NSObjectProtocol?
     private var playerObservations: [NSKeyValueObservation] = []
     private var itemObservations: [NSKeyValueObservation] = []
     private var timeObserver: Any?
@@ -1976,6 +2034,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         player.allowsExternalPlayback = true
         player.appliesMediaSelectionCriteriaAutomatically = false
         observePlayerState()
+        observeDeviceOrientation()
     }
 
     deinit {
@@ -1984,6 +2043,34 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         }
         if let endObs = endObserver {
             NotificationCenter.default.removeObserver(endObs)
+        }
+        if let orientObs = deviceOrientationObserver {
+            NotificationCenter.default.removeObserver(orientObs)
+        }
+    }
+
+    private func observeDeviceOrientation() {
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        deviceOrientationObserver = NotificationCenter.default.addObserver(
+            forName: UIDevice.orientationDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self else { return }
+            let orient = UIDevice.current.orientation
+            if self.activeRequest != nil {
+                // If a landscape video is in fullscreen horizontal and phone rotates vertical, exit fullscreen & resume inline.
+                if orient == .portrait,
+                   !self.isPortraitVideo,
+                   self.isLandscape,
+                   !self.isPiPActive,
+                   Date().timeIntervalSince(self.openedAt) > 1.2 {
+                    self.close(resumeInWeb: true)
+                }
+            } else if orient == .landscapeLeft || orient == .landscapeRight {
+                // Turning the phone horizontal while on a Watch page automatically enters fullscreen.
+                self.onRotateLandscapeWhileInline?()
+            }
         }
     }
 
@@ -2046,6 +2133,9 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
 
         DispatchQueue.main.async {
             self.activeRequest = request
+            self.openedAt = Date()
+            self.isPortraitVideo = request.isPortraitVideo
+            self.orientationApplied = false
             self.errorMessage = nil
             self.isBuffering = !request.isLocalOfflineFile
             self.isPiPActive = false
@@ -2055,7 +2145,18 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             self.duration = 0
             self.bufferedDuration = 0
             self.showControls = true
-            self.isLandscape = self.currentSceneIsLandscape()
+            if request.videoWidth > 0 && request.videoHeight > 0 {
+                self.orientationApplied = true
+                if request.isPortraitVideo {
+                    self.isLandscape = false
+                    self.requestOrientation(.portrait)
+                } else {
+                    self.isLandscape = true
+                    self.requestOrientation(.landscapeRight)
+                }
+            } else {
+                self.isLandscape = self.currentSceneIsLandscape()
+            }
         }
 
         let options: [String: Any]? = (!request.isLocalOfflineFile && !request.headers.isEmpty)
@@ -2397,6 +2498,20 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                     let dur = CMTimeGetSeconds(item.duration)
                     if dur.isFinite && dur > 0 {
                         self.duration = dur
+                    }
+                    if !self.orientationApplied {
+                        let sz = item.presentationSize
+                        if sz.width > 0 && sz.height > 0 {
+                            self.orientationApplied = true
+                            self.isPortraitVideo = sz.height > sz.width
+                            if self.isPortraitVideo {
+                                self.isLandscape = false
+                                self.requestOrientation(.portrait)
+                            } else {
+                                self.isLandscape = true
+                                self.requestOrientation(.landscapeRight)
+                            }
+                        }
                     }
                     item.asset.loadMediaSelectionGroup(for: .legible) { group, _ in
                         if let group {
@@ -3651,6 +3766,9 @@ struct ContentView: View {
             }
             nativePlayer.onDismiss = { seconds, resumeInWeb in
                 store.syncNativePlayerClosed(at: seconds, resumeInWeb: resumeInWeb)
+            }
+            nativePlayer.onRotateLandscapeWhileInline = {
+                store.webView.evaluateJavaScript("window.__vfTryEnterFullscreenFromLandscape && window.__vfTryEnterFullscreenFromLandscape();", completionHandler: nil)
             }
             store.setNativePlayerEnabled(useNativePlayer)
             lockManager.configureInitialState(requireBiometricLock: requireBiometricLock)
