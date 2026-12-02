@@ -3671,9 +3671,80 @@ private struct MinimalBraShape: Shape {
     }
 }
 
+private struct MinimalDressShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 120.0
+        let sy = rect.height / 132.0
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy)
+        }
+        var p = Path()
+        p.move(to: pt(38, 30))
+        p.addQuadCurve(to: pt(82, 30), control: pt(60, 35))
+        p.addLine(to: pt(94, 82))
+        p.addQuadCurve(to: pt(26, 82), control: pt(60, 88))
+        p.closeSubpath()
+        return p
+    }
+}
+
+private struct MinimalHandsPair: View {
+    let leftX: CGFloat
+    let rightX: CGFloat
+    let y: CGFloat
+
+    var body: some View {
+        let fill = Color(red: 23.0 / 255.0, green: 23.0 / 255.0, blue: 27.0 / 255.0)
+        let stroke = Color.white.opacity(0.88)
+        ZStack {
+            Path { p in
+                p.move(to: CGPoint(x: leftX, y: y - 4))
+                p.addCurve(to: CGPoint(x: leftX + 11, y: y - 2), control1: CGPoint(x: leftX + 2, y: y - 6), control2: CGPoint(x: leftX + 8, y: y - 5))
+                p.addLine(to: CGPoint(x: leftX + 12, y: y + 5))
+                p.addCurve(to: CGPoint(x: leftX, y: y + 4), control1: CGPoint(x: leftX + 9, y: y + 7), control2: CGPoint(x: leftX + 3, y: y + 7))
+                p.closeSubpath()
+
+                p.move(to: CGPoint(x: rightX, y: y - 4))
+                p.addCurve(to: CGPoint(x: rightX - 11, y: y - 2), control1: CGPoint(x: rightX - 2, y: y - 6), control2: CGPoint(x: rightX - 8, y: y - 5))
+                p.addLine(to: CGPoint(x: rightX - 12, y: y + 5))
+                p.addCurve(to: CGPoint(x: rightX, y: y + 4), control1: CGPoint(x: rightX - 9, y: y + 7), control2: CGPoint(x: rightX - 3, y: y + 7))
+                p.closeSubpath()
+            }
+            .fill(fill)
+
+            Path { p in
+                p.move(to: CGPoint(x: leftX, y: y - 4))
+                p.addCurve(to: CGPoint(x: leftX + 11, y: y - 2), control1: CGPoint(x: leftX + 2, y: y - 6), control2: CGPoint(x: leftX + 8, y: y - 5))
+                p.addLine(to: CGPoint(x: leftX + 12, y: y + 5))
+                p.addCurve(to: CGPoint(x: leftX, y: y + 4), control1: CGPoint(x: leftX + 9, y: y + 7), control2: CGPoint(x: leftX + 3, y: y + 7))
+                p.closeSubpath()
+                p.move(to: CGPoint(x: leftX + 5, y: y - 3))
+                p.addLine(to: CGPoint(x: leftX + 10, y: y - 1))
+                p.move(to: CGPoint(x: leftX + 5, y: y + 0.5))
+                p.addLine(to: CGPoint(x: leftX + 10.5, y: y + 1.5))
+                p.move(to: CGPoint(x: leftX + 5, y: y + 4))
+                p.addLine(to: CGPoint(x: leftX + 10, y: y + 4))
+
+                p.move(to: CGPoint(x: rightX, y: y - 4))
+                p.addCurve(to: CGPoint(x: rightX - 11, y: y - 2), control1: CGPoint(x: rightX - 2, y: y - 6), control2: CGPoint(x: rightX - 8, y: y - 5))
+                p.addLine(to: CGPoint(x: rightX - 12, y: y + 5))
+                p.addCurve(to: CGPoint(x: rightX, y: y + 4), control1: CGPoint(x: rightX - 9, y: y + 7), control2: CGPoint(x: rightX - 3, y: y + 7))
+                p.closeSubpath()
+                p.move(to: CGPoint(x: rightX - 5, y: y - 3))
+                p.addLine(to: CGPoint(x: rightX - 10, y: y - 1))
+                p.move(to: CGPoint(x: rightX - 5, y: y + 0.5))
+                p.addLine(to: CGPoint(x: rightX - 10.5, y: y + 1.5))
+                p.move(to: CGPoint(x: rightX - 5, y: y + 4))
+                p.addLine(to: CGPoint(x: rightX - 10, y: y + 4))
+            }
+            .stroke(stroke, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+        }
+    }
+}
+
 private struct PantsPullLoadingView: View {
     private enum LoadingVariant: CaseIterable {
-        case panties, bra
+        case panties, bra, dress
     }
 
     @State private var pulled = false
@@ -3732,7 +3803,7 @@ private struct PantsPullLoadingView: View {
                             .frame(width: 2.8, height: 2.8)
                             .position(x: 60, y: 30)
 
-                        HStack(spacing: 82) {
+                        HStack(spacing: 88) {
                             Image(systemName: "arrow.down")
                                 .font(.system(size: 13, weight: .bold))
                             Image(systemName: "arrow.down")
@@ -3742,7 +3813,7 @@ private struct PantsPullLoadingView: View {
                         .opacity(pulled ? 0.9 : 0.15)
                         .offset(y: pulled ? 10 : -10)
 
-                        // Sliding minimalist pink panties with bunched scrunch folds
+                        // Sliding minimalist pink panties with bunched scrunch folds + hands
                         ZStack {
                             MinimalPantiesShape()
                                 .fill(pink.opacity(0.22))
@@ -3769,10 +3840,12 @@ private struct PantsPullLoadingView: View {
                                 .fill(Color.white)
                                 .frame(width: 4, height: 4)
                                 .position(x: 60, y: 52)
+
+                            MinimalHandsPair(leftX: 21, rightX: 99, y: 47)
                         }
                         .scaleEffect(x: pulled ? 1.07 : 1.0, y: pulled ? 0.54 : 1.0, anchor: .center)
                         .offset(y: pulled ? 30 : 0)
-                    } else {
+                    } else if variant == .bra {
                         // Minimalist neck, shoulders, upper torso & waist silhouette
                         Path { p in
                             p.move(to: CGPoint(x: 51, y: 10))
@@ -3800,7 +3873,7 @@ private struct PantsPullLoadingView: View {
                         }
                         .stroke(Color.white.opacity(0.34), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
 
-                        HStack(spacing: 84) {
+                        HStack(spacing: 88) {
                             Image(systemName: "arrow.down")
                                 .font(.system(size: 13, weight: .bold))
                             Image(systemName: "arrow.down")
@@ -3810,7 +3883,7 @@ private struct PantsPullLoadingView: View {
                         .opacity(pulled ? 0.9 : 0.15)
                         .offset(y: pulled ? 10 : -10)
 
-                        // Minimalist pink bra slipping off shoulders & falling
+                        // Minimalist pink bra slipping off shoulders & falling + hands
                         ZStack {
                             Path { p in
                                 p.move(to: CGPoint(x: 38, y: 28))
@@ -3837,11 +3910,87 @@ private struct PantsPullLoadingView: View {
                                 .fill(Color.white)
                                 .frame(width: 3.8, height: 3.8)
                                 .position(x: 60, y: 58)
+
+                            MinimalHandsPair(leftX: 21, rightX: 99, y: 52)
                         }
                         .scaleEffect(pulled ? 0.96 : 1.0)
                         .rotationEffect(.degrees(pulled ? -5 : 0))
                         .opacity(pulled ? 0.92 : 1.0)
                         .offset(y: pulled ? 30 : 0)
+                    } else {
+                        // Minimalist waist, hip flare & upper-thigh silhouette
+                        Path { p in
+                            p.move(to: CGPoint(x: 40, y: 12))
+                            p.addCurve(to: CGPoint(x: 31, y: 44), control1: CGPoint(x: 42, y: 24), control2: CGPoint(x: 38, y: 32))
+                            p.addCurve(to: CGPoint(x: 33, y: 116), control1: CGPoint(x: 24, y: 56), control2: CGPoint(x: 26, y: 78))
+
+                            p.move(to: CGPoint(x: 80, y: 12))
+                            p.addCurve(to: CGPoint(x: 89, y: 44), control1: CGPoint(x: 78, y: 24), control2: CGPoint(x: 82, y: 32))
+                            p.addCurve(to: CGPoint(x: 87, y: 116), control1: CGPoint(x: 96, y: 56), control2: CGPoint(x: 94, y: 78))
+                        }
+                        .stroke(Color.white.opacity(0.45), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+
+                        // Shorter, subtle V-line & inner thighs revealed underneath
+                        Path { p in
+                            p.move(to: CGPoint(x: 45, y: 55))
+                            p.addCurve(to: CGPoint(x: 57, y: 71), control1: CGPoint(x: 49, y: 61), control2: CGPoint(x: 54, y: 66))
+                            p.move(to: CGPoint(x: 75, y: 55))
+                            p.addCurve(to: CGPoint(x: 63, y: 71), control1: CGPoint(x: 71, y: 61), control2: CGPoint(x: 66, y: 66))
+                        }
+                        .stroke(Color.white.opacity(0.44), style: StrokeStyle(lineWidth: 2.1, lineCap: .round))
+
+                        Path { p in
+                            p.move(to: CGPoint(x: 57, y: 71))
+                            p.addQuadCurve(to: CGPoint(x: 63, y: 71), control: CGPoint(x: 60, y: 73))
+                            p.move(to: CGPoint(x: 57, y: 71))
+                            p.addCurve(to: CGPoint(x: 50, y: 116), control1: CGPoint(x: 55, y: 86), control2: CGPoint(x: 52, y: 100))
+                            p.move(to: CGPoint(x: 63, y: 71))
+                            p.addCurve(to: CGPoint(x: 70, y: 116), control1: CGPoint(x: 65, y: 86), control2: CGPoint(x: 68, y: 100))
+                        }
+                        .stroke(Color.white.opacity(0.34), style: StrokeStyle(lineWidth: 2.1, lineCap: .round))
+
+                        Circle()
+                            .fill(Color.white.opacity(0.42))
+                            .frame(width: 2.8, height: 2.8)
+                            .position(x: 60, y: 30)
+
+                        HStack(spacing: 88) {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 13, weight: .bold))
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 13, weight: .bold))
+                        }
+                        .foregroundStyle(pink)
+                        .opacity(pulled ? 0.9 : 0.15)
+                        .offset(y: pulled ? -6 : 12)
+
+                        // Minimalist pink dress/skirt pulled up + gripping hands
+                        ZStack {
+                            MinimalDressShape()
+                                .fill(pink.opacity(0.22))
+                            MinimalDressShape()
+                                .stroke(pink, style: StrokeStyle(lineWidth: 2.7, lineJoin: .round))
+
+                            Path { p in
+                                p.move(to: CGPoint(x: 35, y: 42))
+                                p.addQuadCurve(to: CGPoint(x: 85, y: 42), control: CGPoint(x: 60, y: 47))
+                            }
+                            .stroke(Color.white.opacity(0.55), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+
+                            Path { p in
+                                p.move(to: CGPoint(x: 32, y: 62))
+                                p.addQuadCurve(to: CGPoint(x: 60, y: 62), control: CGPoint(x: 46, y: 58))
+                                p.addQuadCurve(to: CGPoint(x: 88, y: 62), control: CGPoint(x: 74, y: 58))
+                                p.move(to: CGPoint(x: 29, y: 73))
+                                p.addQuadCurve(to: CGPoint(x: 60, y: 73), control: CGPoint(x: 45, y: 69))
+                                p.addQuadCurve(to: CGPoint(x: 91, y: 73), control: CGPoint(x: 75, y: 69))
+                            }
+                            .stroke(Color.white.opacity(pulled ? 0.85 : 0.0), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+
+                            MinimalHandsPair(leftX: 17, rightX: 103, y: 79)
+                        }
+                        .scaleEffect(x: pulled ? 1.06 : 1.0, y: pulled ? 0.62 : 1.0, anchor: .top)
+                        .offset(y: pulled ? -26 : 0)
                     }
                 }
                 .frame(width: 120, height: 132)
