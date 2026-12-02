@@ -3613,7 +3613,7 @@ struct ContentView: View {
                 )
                 .opacity(nativePlayer.isPiPActive ? 0.01 : 1.0)
                 .allowsHitTesting(!nativePlayer.isPiPActive)
-                .transition(.move(edge: .bottom))
+                .transition(.scale(scale: 0.92).combined(with: .opacity))
                 .zIndex(20)
             }
 
@@ -3633,7 +3633,7 @@ struct ContentView: View {
                 }
             }
         }
-        .animation(.easeInOut(duration: 0.22), value: nativePlayer.activeRequest != nil)
+        .animation(.spring(response: 0.26, dampingFraction: 0.88), value: nativePlayer.activeRequest != nil)
         .onAppear {
             store.onOpenNativePlayer = { request in
                 nativePlayer.open(request)
