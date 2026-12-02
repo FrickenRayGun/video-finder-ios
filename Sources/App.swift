@@ -4206,6 +4206,8 @@ private struct PantsPullLoadingView: View {
                         }
                         .compositingGroup()
                         .opacity(0.45)
+                        .rotationEffect(.degrees(pulled ? 3.0 : -3.0))
+                        .offset(x: pulled ? 1.8 : -1.8)
 
                         HStack(spacing: 88) {
                             Image(systemName: "arrow.down")
@@ -4322,6 +4324,8 @@ private struct PantsPullLoadingView: View {
                         }
                         .compositingGroup()
                         .opacity(0.45)
+                        .rotationEffect(.degrees(pulled ? 3.0 : -3.0))
+                        .offset(x: pulled ? 1.8 : -1.8)
 
                         HStack(spacing: 88) {
                             Image(systemName: "arrow.down")
@@ -4412,6 +4416,8 @@ private struct PantsPullLoadingView: View {
                         }
                         .compositingGroup()
                         .opacity(0.45)
+                        .rotationEffect(.degrees(pulled ? 3.0 : -3.0))
+                        .offset(x: pulled ? 1.8 : -1.8)
 
                         HStack(spacing: 88) {
                             Image(systemName: "arrow.up")
@@ -4546,6 +4552,8 @@ private struct PantsPullLoadingView: View {
                         }
                         .compositingGroup()
                         .opacity(0.45)
+                        .rotationEffect(.degrees(pulled ? 3.0 : -3.0))
+                        .offset(x: pulled ? 1.8 : -1.8)
 
                         Image(systemName: "arrow.down.right")
                             .font(.system(size: 13, weight: .bold))
@@ -4607,6 +4615,25 @@ private struct PantsPullLoadingView: View {
                         .compositingGroup()
                         .opacity(pulled ? 0.22 : 0.46)
                         .offset(x: pulled ? 34 : 0, y: pulled ? 16 : 0)
+
+                        // Hands crossing over chest after towel is yanked away
+                        Path { p in
+                            p.move(to: CGPoint(x: 35, y: 37))
+                            p.addCurve(to: CGPoint(x: 69, y: 47), control1: CGPoint(x: 43, y: 44), control2: CGPoint(x: 54, y: 49))
+                            p.move(to: CGPoint(x: 85, y: 37))
+                            p.addCurve(to: CGPoint(x: 51, y: 47), control1: CGPoint(x: 77, y: 44), control2: CGPoint(x: 66, y: 49))
+                            p.move(to: CGPoint(x: 68, y: 44))
+                            p.addLine(to: CGPoint(x: 73, y: 46))
+                            p.move(to: CGPoint(x: 68, y: 47))
+                            p.addLine(to: CGPoint(x: 73, y: 48))
+                            p.move(to: CGPoint(x: 52, y: 44))
+                            p.addLine(to: CGPoint(x: 47, y: 46))
+                            p.move(to: CGPoint(x: 52, y: 47))
+                            p.addLine(to: CGPoint(x: 47, y: 48))
+                        }
+                        .stroke(Color.white, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                        .opacity(pulled ? 0.54 : 0.0)
+                        .scaleEffect(pulled ? 1.0 : 0.92)
                     } else if variant == .dressHead {
                         // Exposed curvy lower torso, bust, waist, V-line & thighs
                         Group {
@@ -4653,6 +4680,8 @@ private struct PantsPullLoadingView: View {
                         }
                         .compositingGroup()
                         .opacity(0.45)
+                        .rotationEffect(.degrees(pulled ? 3.0 : -3.0))
+                        .offset(x: pulled ? 1.8 : -1.8)
 
                         // Elongated dress tied over head with arms/hands struggling inside + ruffles
                         ZStack {
@@ -4708,6 +4737,29 @@ private struct PantsPullLoadingView: View {
                         .scaleEffect(x: pulled ? 1.04 : 0.97, y: 1.0)
                         .offset(x: pulled ? 2.5 : -2.5)
                     }
+
+                    // Camera flashes around the subject after the yank
+                    Group {
+                        Image(systemName: "sparkle")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(.white)
+                            .position(x: 16, y: 22)
+                            .scaleEffect(pulled ? 1.15 : 0.25)
+                            .opacity(pulled ? 0.95 : 0.0)
+                        Image(systemName: "sparkle")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(pink)
+                            .position(x: 104, y: 32)
+                            .scaleEffect(pulled ? 1.1 : 0.25)
+                            .opacity(pulled ? 0.9 : 0.0)
+                        Image(systemName: "sparkle")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white)
+                            .position(x: 20, y: 92)
+                            .scaleEffect(pulled ? 1.05 : 0.25)
+                            .opacity(pulled ? 0.85 : 0.0)
+                    }
+                    .allowsHitTesting(false)
                 }
                 .frame(width: 120, height: 132)
                 .scaleEffect(compact ? 0.56 : 1.0)
