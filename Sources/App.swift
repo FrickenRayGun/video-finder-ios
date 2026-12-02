@@ -3956,6 +3956,11 @@ private struct PantsPullLoadingView: View {
                             }
                             .scaleEffect(x: pulled ? 1.03 : 1.0, y: pulled ? 0.96 : 1.0, anchor: .center)
                             .offset(y: pulled ? 2.5 : 0)
+
+                            Circle()
+                                .fill(Color.white)
+                                .frame(width: 2.8, height: 2.8)
+                                .position(x: 60, y: 91)
                         }
                         .compositingGroup()
                         .opacity(0.45)
