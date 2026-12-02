@@ -4657,10 +4657,10 @@ private struct PantsPullLoadingView: View {
 
                             ZStack {
                                 Path { p in
-                                    p.move(to: CGPoint(x: 36, y: 42))
-                                    p.addCurve(to: CGPoint(x: 58, y: 54), control1: CGPoint(x: 33, y: 61), control2: CGPoint(x: 50, y: 67))
-                                    p.move(to: CGPoint(x: 84, y: 42))
-                                    p.addCurve(to: CGPoint(x: 62, y: 54), control1: CGPoint(x: 87, y: 61), control2: CGPoint(x: 70, y: 67))
+                                    p.move(to: CGPoint(x: 36, y: 43))
+                                    p.addCurve(to: CGPoint(x: 58, y: 54), control1: CGPoint(x: 34, y: 61), control2: CGPoint(x: 50, y: 67))
+                                    p.move(to: CGPoint(x: 84, y: 43))
+                                    p.addCurve(to: CGPoint(x: 62, y: 54), control1: CGPoint(x: 86, y: 61), control2: CGPoint(x: 70, y: 67))
                                 }
                                 .stroke(Color.white, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
 
