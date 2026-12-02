@@ -3754,11 +3754,31 @@ private struct MinimalHandsPair: View {
     }
 }
 
+private struct MinimalTowelShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 120.0
+        let sy = rect.height / 132.0
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy)
+        }
+        var p = Path()
+        p.move(to: pt(32, 39))
+        p.addQuadCurve(to: pt(88, 39), control: pt(60, 44))
+        p.addLine(to: pt(91, 96))
+        p.addQuadCurve(to: pt(58, 98), control: pt(75, 101))
+        p.addLine(to: pt(54, 78))
+        p.addLine(to: pt(50, 98))
+        p.addQuadCurve(to: pt(29, 96), control: pt(39, 99))
+        p.closeSubpath()
+        return p
+    }
+}
+
 private struct PantsPullLoadingView: View {
     var compact: Bool = false
 
     private enum LoadingVariant: Int, CaseIterable {
-        case panties = 0, bra = 1, dress = 2
+        case panties = 0, bra = 1, dress = 2, towel = 3
 
         static func nextRandom() -> LoadingVariant {
             let defaults = UserDefaults.standard
@@ -3976,7 +3996,7 @@ private struct PantsPullLoadingView: View {
                             leftOffset: CGSize(width: pulled ? 1.5 : 0, height: pulled ? 32.5 : 0),
                             rightOffset: CGSize(width: pulled ? -1.5 : 0, height: pulled ? 27.5 : 0)
                         )
-                    } else {
+                    } else if variant == .dress {
                         // Minimalist waist, hip flare & upper-thigh silhouette
                         Path { p in
                             p.move(to: CGPoint(x: 40, y: 12))
@@ -4056,6 +4076,118 @@ private struct PantsPullLoadingView: View {
                             leftOffset: CGSize(width: pulled ? 2.6 : 0, height: pulled ? -36.9 : 0),
                             rightOffset: CGSize(width: pulled ? -2.6 : 0, height: pulled ? -36.9 : 0)
                         )
+                    } else {
+                        // Minimalist full-figure contour: collarbone, fuller bust & V-line revealed as towel yanks away
+                        Path { p in
+                            p.move(to: CGPoint(x: 51, y: 8))
+                            p.addLine(to: CGPoint(x: 50, y: 18))
+                            p.addCurve(to: CGPoint(x: 29, y: 33), control1: CGPoint(x: 43, y: 22), control2: CGPoint(x: 33, y: 25))
+                            p.addCurve(to: CGPoint(x: 31, y: 58), control1: CGPoint(x: 30, y: 43), control2: CGPoint(x: 32, y: 50))
+                            p.addCurve(to: CGPoint(x: 33, y: 118), control1: CGPoint(x: 27, y: 68), control2: CGPoint(x: 27, y: 86))
+
+                            p.move(to: CGPoint(x: 69, y: 8))
+                            p.addLine(to: CGPoint(x: 70, y: 18))
+                            p.addCurve(to: CGPoint(x: 91, y: 33), control1: CGPoint(x: 77, y: 22), control2: CGPoint(x: 87, y: 25))
+                            p.addCurve(to: CGPoint(x: 89, y: 58), control1: CGPoint(x: 90, y: 43), control2: CGPoint(x: 88, y: 50))
+                            p.addCurve(to: CGPoint(x: 87, y: 118), control1: CGPoint(x: 93, y: 68), control2: CGPoint(x: 93, y: 86))
+                        }
+                        .stroke(Color.white.opacity(0.44), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+
+                        Path { p in
+                            p.move(to: CGPoint(x: 42, y: 23))
+                            p.addQuadCurve(to: CGPoint(x: 58, y: 26), control: CGPoint(x: 51, y: 27))
+                            p.move(to: CGPoint(x: 78, y: 23))
+                            p.addQuadCurve(to: CGPoint(x: 62, y: 26), control: CGPoint(x: 69, y: 27))
+                        }
+                        .stroke(Color.white.opacity(0.32), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+
+                        Path { p in
+                            p.move(to: CGPoint(x: 35, y: 45))
+                            p.addCurve(to: CGPoint(x: 58, y: 51), control1: CGPoint(x: 36, y: 56), control2: CGPoint(x: 49, y: 59))
+                            p.move(to: CGPoint(x: 85, y: 45))
+                            p.addCurve(to: CGPoint(x: 62, y: 51), control1: CGPoint(x: 84, y: 56), control2: CGPoint(x: 71, y: 59))
+
+                            p.move(to: CGPoint(x: 46, y: 74))
+                            p.addCurve(to: CGPoint(x: 57, y: 90), control1: CGPoint(x: 50, y: 80), control2: CGPoint(x: 54, y: 85))
+                            p.move(to: CGPoint(x: 74, y: 74))
+                            p.addCurve(to: CGPoint(x: 63, y: 90), control1: CGPoint(x: 70, y: 80), control2: CGPoint(x: 66, y: 85))
+                        }
+                        .stroke(Color.white.opacity(0.44), style: StrokeStyle(lineWidth: 2.1, lineCap: .round))
+
+                        Path { p in
+                            p.move(to: CGPoint(x: 57, y: 90))
+                            p.addQuadCurve(to: CGPoint(x: 63, y: 90), control: CGPoint(x: 60, y: 92))
+                            p.move(to: CGPoint(x: 57, y: 90))
+                            p.addCurve(to: CGPoint(x: 52, y: 118), control1: CGPoint(x: 56, y: 100), control2: CGPoint(x: 54, y: 109))
+                            p.move(to: CGPoint(x: 63, y: 90))
+                            p.addCurve(to: CGPoint(x: 68, y: 118), control1: CGPoint(x: 64, y: 100), control2: CGPoint(x: 66, y: 109))
+                        }
+                        .stroke(Color.white.opacity(0.34), style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
+
+                        Circle()
+                            .fill(Color.white.opacity(0.4))
+                            .frame(width: 2.8, height: 2.8)
+                            .position(x: 60, y: 64)
+
+                        Image(systemName: "arrow.down.right")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(pink)
+                            .opacity(pulled ? 0.9 : 0.15)
+                            .offset(x: pulled ? 52 : 40, y: pulled ? -6 : -14)
+
+                        // Minimalist wrapped pink towel being yanked off
+                        ZStack {
+                            MinimalTowelShape()
+                                .fill(pink.opacity(0.34))
+                            MinimalTowelShape()
+                                .stroke(pink, style: StrokeStyle(lineWidth: 2.7, lineJoin: .round))
+
+                            Path { p in
+                                p.move(to: CGPoint(x: 32, y: 45))
+                                p.addQuadCurve(to: CGPoint(x: 88, y: 45), control: CGPoint(x: 60, y: 50))
+                            }
+                            .stroke(Color.white.opacity(0.72), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+
+                            Path { p in
+                                p.move(to: CGPoint(x: 62, y: 47))
+                                p.addLine(to: CGPoint(x: 67, y: 64))
+                                p.move(to: CGPoint(x: 40, y: 62))
+                                p.addQuadCurve(to: CGPoint(x: 84, y: 62), control: CGPoint(x: 60, y: 66))
+                            }
+                            .stroke(Color.white.opacity(0.38), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+                        }
+                        .scaleEffect(x: pulled ? 0.84 : 1.0, y: pulled ? 0.94 : 1.0, anchor: .topTrailing)
+                        .rotationEffect(.degrees(pulled ? 14 : 0), anchor: .topTrailing)
+                        .opacity(pulled ? 0.26 : 1.0)
+                        .offset(x: pulled ? 34 : 0, y: pulled ? 16 : 0)
+
+                        // Single translucent hand pulling the towel's top corner away
+                        ZStack {
+                            Path { p in
+                                p.move(to: CGPoint(x: 97, y: 37))
+                                p.addCurve(to: CGPoint(x: 86, y: 39), control1: CGPoint(x: 95, y: 35), control2: CGPoint(x: 89, y: 36))
+                                p.addLine(to: CGPoint(x: 85, y: 46))
+                                p.addCurve(to: CGPoint(x: 97, y: 45), control1: CGPoint(x: 88, y: 48), control2: CGPoint(x: 94, y: 48))
+                                p.closeSubpath()
+                            }
+                            .fill(Color(red: 18.0 / 255.0, green: 18.0 / 255.0, blue: 22.0 / 255.0).opacity(0.42))
+                            Path { p in
+                                p.move(to: CGPoint(x: 97, y: 37))
+                                p.addCurve(to: CGPoint(x: 86, y: 39), control1: CGPoint(x: 95, y: 35), control2: CGPoint(x: 89, y: 36))
+                                p.addLine(to: CGPoint(x: 85, y: 46))
+                                p.addCurve(to: CGPoint(x: 97, y: 45), control1: CGPoint(x: 88, y: 48), control2: CGPoint(x: 94, y: 48))
+                                p.closeSubpath()
+                                p.move(to: CGPoint(x: 92, y: 38))
+                                p.addLine(to: CGPoint(x: 87, y: 40))
+                                p.move(to: CGPoint(x: 92, y: 41.5))
+                                p.addLine(to: CGPoint(x: 86.5, y: 42.5))
+                                p.move(to: CGPoint(x: 92, y: 45))
+                                p.addLine(to: CGPoint(x: 87, y: 45))
+                            }
+                            .stroke(Color.white.opacity(0.46), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                        }
+                        .opacity(pulled ? 0.45 : 1.0)
+                        .offset(x: pulled ? 34 : 0, y: pulled ? 16 : 0)
                     }
                 }
                 .frame(width: 120, height: 132)
