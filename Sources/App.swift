@@ -1974,6 +1974,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         super.init()
         player.automaticallyWaitsToMinimizeStalling = true
         player.allowsExternalPlayback = true
+        player.appliesMediaSelectionCriteriaAutomatically = false
         observePlayerState()
     }
 
@@ -2396,6 +2397,13 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                     let dur = CMTimeGetSeconds(item.duration)
                     if dur.isFinite && dur > 0 {
                         self.duration = dur
+                    }
+                    item.asset.loadMediaSelectionGroup(for: .legible) { group, _ in
+                        if let group {
+                            DispatchQueue.main.async {
+                                item.select(nil, in: group)
+                            }
+                        }
                     }
                     self.errorMessage = nil
                     self.updateNowPlayingInfo()
@@ -3065,11 +3073,6 @@ struct NativePlayerOverlayView: View {
                 .frame(height: 34)
                 .background(Color.white.opacity(0.14), in: Capsule())
             }
-            .simultaneousGesture(
-                TapGesture().onEnded {
-                    controller.showControlsTemporarily(autoHide: false)
-                }
-            )
         }
     }
 
