@@ -4396,8 +4396,8 @@ private struct PantsPullLoadingView: View {
                             .stroke(Color(white: 0.94), style: StrokeStyle(lineWidth: 2.1, lineCap: .round))
 
                             Path { p in
-                                p.move(to: CGPoint(x: 60, y: 62))
-                                p.addLine(to: CGPoint(x: 60, y: 68))
+                                p.move(to: CGPoint(x: 60, y: 65))
+                                p.addLine(to: CGPoint(x: 60, y: 71))
                             }
                             .stroke(Color.white, style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
 
@@ -4539,8 +4539,8 @@ private struct PantsPullLoadingView: View {
                             .stroke(Color.white, style: StrokeStyle(lineWidth: 1.9, lineCap: .round))
 
                             Path { p in
-                                p.move(to: CGPoint(x: 60, y: 86))
-                                p.addLine(to: CGPoint(x: 60, y: 91))
+                                p.move(to: CGPoint(x: 60, y: 89))
+                                p.addLine(to: CGPoint(x: 60, y: 94))
                             }
                             .stroke(Color.white, style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
 
@@ -4678,8 +4678,8 @@ private struct PantsPullLoadingView: View {
                             .stroke(Color.white, style: StrokeStyle(lineWidth: 2.1, lineCap: .round))
 
                             Path { p in
-                                p.move(to: CGPoint(x: 60, y: 96))
-                                p.addLine(to: CGPoint(x: 60, y: 101))
+                                p.move(to: CGPoint(x: 60, y: 100))
+                                p.addLine(to: CGPoint(x: 60, y: 105))
                             }
                             .stroke(Color.white, style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
 
