@@ -52,29 +52,127 @@ jobs:
               space: colorSpace, bitmapInfo: bitmapInfo
           ) else { exit(1) }
 
-          // Opaque dark slate background (required: no alpha channel for iOS/SideStore icons).
-          ctx.setFillColor(red: 18/255, green: 19/255, blue: 24/255, alpha: 1.0)
-          ctx.fill(CGRect(x: 0, y: 0, width: size, height: size))
+          func rgba(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1.0) -> CGColor {
+              CGColor(colorSpace: colorSpace, components: [r/255, g/255, b/255, a])!
+          }
 
-          // If a custom icon.png exists at repo root, draw it onto the opaque canvas; otherwise render minimal glyph.
+          // Opaque #0f0f14 background (required: no alpha channel for iOS/SideStore icons).
+          let fullRect = CGRect(x: 0, y: 0, width: size, height: size)
+          ctx.setFillColor(rgba(15, 15, 20, 1.0))
+          ctx.fill(fullRect)
+
+          // If a custom icon.png exists at repo root, draw it onto the opaque canvas; otherwise render Video Finder icon.
           let customURL = URL(fileURLWithPath: "icon.png")
           if FileManager.default.fileExists(atPath: customURL.path),
              let src = CGImageSourceCreateWithURL(customURL as CFURL, nil),
              let customImg = CGImageSourceCreateImageAtIndex(src, 0, nil) {
               ctx.interpolationQuality = .high
-              ctx.draw(customImg, in: CGRect(x: 0, y: 0, width: size, height: size))
+              ctx.draw(customImg, in: fullRect)
           } else {
-              ctx.setStrokeColor(red: 62/255, green: 70/255, blue: 92/255, alpha: 1.0)
-              ctx.setLineWidth(28)
-              ctx.strokeEllipse(in: CGRect(x: 192, y: 192, width: 640, height: 640))
+              // Subtle radial pink ambient glow on dark #0f0f14 canvas.
+              if let glow = CGGradient(
+                  colorsSpace: colorSpace,
+                  colors: [rgba(255, 88, 120, 0.28), rgba(225, 29, 72, 0.10), rgba(15, 15, 20, 0.0)] as CFArray,
+                  locations: [0.0, 0.48, 1.0]
+              ) {
+                  ctx.drawRadialGradient(
+                      glow,
+                      startCenter: CGPoint(x: 512, y: 512), startRadius: 20,
+                      endCenter: CGPoint(x: 512, y: 512), endRadius: 540,
+                      options: []
+                  )
+              }
 
-              ctx.setFillColor(red: 232/255, green: 236/255, blue: 245/255, alpha: 1.0)
-              ctx.beginPath()
-              ctx.move(to: CGPoint(x: 420, y: 332))
-              ctx.addLine(to: CGPoint(x: 700, y: 512))
-              ctx.addLine(to: CGPoint(x: 420, y: 692))
-              ctx.closePath()
+              // Dark surface rounded badge matching Video Finder's dark chrome.
+              let badgeRect = CGRect(x: 136, y: 136, width: 752, height: 752)
+              let badgePath = CGPath(roundedRect: badgeRect, cornerWidth: 184, cornerHeight: 184, transform: nil)
+
+              ctx.saveGState()
+              ctx.setShadow(offset: CGSize(width: 0, height: -18), blur: 48, color: rgba(0, 0, 0, 0.72))
+              ctx.addPath(badgePath)
+              ctx.setFillColor(rgba(22, 22, 30, 1.0))
               ctx.fillPath()
+              ctx.restoreGState()
+
+              ctx.saveGState()
+              ctx.addPath(badgePath)
+              ctx.clip()
+              if let cardGrad = CGGradient(
+                  colorsSpace: colorSpace,
+                  colors: [rgba(36, 34, 46, 1.0), rgba(19, 19, 26, 1.0)] as CFArray,
+                  locations: [0.0, 1.0]
+              ) {
+                  ctx.drawLinearGradient(
+                      cardGrad,
+                      start: CGPoint(x: 512, y: 888),
+                      end: CGPoint(x: 512, y: 136),
+                      options: []
+                  )
+              }
+              ctx.restoreGState()
+
+              // Video Finder pink gradient border ring (#ff5878 -> #ff2e63 -> #e11d48).
+              if let ringPath = badgePath.copy(strokingWithWidth: 26, lineCap: .round, lineJoin: .round, miterLimit: 10) {
+                  ctx.saveGState()
+                  ctx.addPath(ringPath)
+                  ctx.clip()
+                  if let ringGrad = CGGradient(
+                      colorsSpace: colorSpace,
+                      colors: [rgba(255, 110, 138, 1.0), rgba(255, 46, 99, 1.0), rgba(225, 29, 72, 1.0)] as CFArray,
+                      locations: [0.0, 0.5, 1.0]
+                  ) {
+                      ctx.drawLinearGradient(
+                          ringGrad,
+                          start: CGPoint(x: 136, y: 888),
+                          end: CGPoint(x: 888, y: 136),
+                          options: []
+                      )
+                  }
+                  ctx.restoreGState()
+              }
+
+              // Film-finder side rail accents echoing .finder-brand-mark.
+              let leftRail = CGPath(roundedRect: CGRect(x: 244, y: 312, width: 24, height: 400), cornerWidth: 12, cornerHeight: 12, transform: nil)
+              let rightRail = CGPath(roundedRect: CGRect(x: 756, y: 312, width: 24, height: 400), cornerWidth: 12, cornerHeight: 12, transform: nil)
+              ctx.setFillColor(rgba(255, 88, 120, 0.45))
+              ctx.addPath(leftRail)
+              ctx.addPath(rightRail)
+              ctx.fillPath()
+
+              // Crisp rounded play-finder glyph with soft neon-pink glow.
+              let playPath = CGMutablePath()
+              playPath.move(to: CGPoint(x: 414, y: 344))
+              playPath.addLine(to: CGPoint(x: 682, y: 512))
+              playPath.addLine(to: CGPoint(x: 414, y: 680))
+              playPath.closeSubpath()
+
+              ctx.saveGState()
+              ctx.setShadow(offset: CGSize(width: 0, height: 0), blur: 36, color: rgba(255, 46, 99, 0.55))
+              ctx.setFillColor(rgba(255, 255, 255, 1.0))
+              ctx.setStrokeColor(rgba(255, 255, 255, 1.0))
+              ctx.setLineWidth(40)
+              ctx.setLineJoin(.round)
+              ctx.addPath(playPath)
+              ctx.drawPath(using: .fillStroke)
+              ctx.restoreGState()
+
+              // Inner pink highlight accent on play triangle.
+              ctx.saveGState()
+              ctx.addPath(playPath)
+              ctx.clip()
+              if let playGrad = CGGradient(
+                  colorsSpace: colorSpace,
+                  colors: [rgba(255, 255, 255, 1.0), rgba(255, 224, 232, 1.0)] as CFArray,
+                  locations: [0.0, 1.0]
+              ) {
+                  ctx.drawLinearGradient(
+                      playGrad,
+                      start: CGPoint(x: 414, y: 680),
+                      end: CGPoint(x: 682, y: 344),
+                      options: []
+                  )
+              }
+              ctx.restoreGState()
           }
 
           guard let img = ctx.makeImage(),

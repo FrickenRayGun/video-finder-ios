@@ -1217,7 +1217,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         let bgColor = UIColor(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0, alpha: 1.0)
         webView.navigationDelegate = self
         webView.uiDelegate = self
-        webView.allowsBackForwardNavigationGestures = true
+        webView.allowsBackForwardNavigationGestures = false
         webView.isOpaque = false
         webView.backgroundColor = bgColor
         webView.scrollView.backgroundColor = bgColor
