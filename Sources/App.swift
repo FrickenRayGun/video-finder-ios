@@ -4018,14 +4018,14 @@ private struct PantsPullLoadingView: View {
                         .scaleEffect(pulled ? 0.96 : 1.0)
                         .rotationEffect(.degrees(pulled ? -5 : 0))
                         .opacity(pulled ? 0.92 : 1.0)
-                        .offset(y: pulled ? 30 : 0)
+                        .offset(y: pulled ? 42 : 0)
 
                         MinimalHandsPair(
                             leftX: 21,
                             rightX: 99,
                             y: 52,
-                            leftOffset: CGSize(width: pulled ? 1.5 : 0, height: pulled ? 32.5 : 0),
-                            rightOffset: CGSize(width: pulled ? -1.5 : 0, height: pulled ? 27.5 : 0)
+                            leftOffset: CGSize(width: pulled ? 1.5 : 0, height: pulled ? 44.5 : 0),
+                            rightOffset: CGSize(width: pulled ? -1.5 : 0, height: pulled ? 39.5 : 0)
                         )
                     } else if variant == .dress {
                         // Unified compositingGroup prevents overlapping strokes from multiplying/brightening
@@ -4166,10 +4166,10 @@ private struct PantsPullLoadingView: View {
                             .offset(x: pulled ? 2.4 : 0, y: pulled ? 0.8 : 0)
 
                             Path { p in
-                                p.move(to: CGPoint(x: 48, y: 76))
-                                p.addCurve(to: CGPoint(x: 58, y: 94), control1: CGPoint(x: 52, y: 83), control2: CGPoint(x: 55, y: 89))
-                                p.move(to: CGPoint(x: 72, y: 76))
-                                p.addCurve(to: CGPoint(x: 62, y: 94), control1: CGPoint(x: 68, y: 83), control2: CGPoint(x: 65, y: 89))
+                                p.move(to: CGPoint(x: 52, y: 82))
+                                p.addCurve(to: CGPoint(x: 58, y: 94), control1: CGPoint(x: 54, y: 86), control2: CGPoint(x: 56, y: 90))
+                                p.move(to: CGPoint(x: 68, y: 82))
+                                p.addCurve(to: CGPoint(x: 62, y: 94), control1: CGPoint(x: 66, y: 86), control2: CGPoint(x: 64, y: 90))
                             }
                             .stroke(Color.white, style: StrokeStyle(lineWidth: 1.9, lineCap: .round))
 
