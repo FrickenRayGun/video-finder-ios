@@ -1477,6 +1477,9 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             if (video.closest && video.closest('.thumb, .yt-thumb, .yt-home-short-poster, .peek-media, .nested-peek, .highlight-card, .yt-short-frame, .preview-card')) {
               return true;
             }
+            if (video.classList.contains('preview-player')) {
+              return video.getAttribute('aria-hidden') === 'true';
+            }
             if (!video.controls && (video.muted || video.defaultMuted || video.getAttribute('aria-hidden') === 'true')) {
               return true;
             }
