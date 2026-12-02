@@ -4641,18 +4641,13 @@ private struct PantsPullLoadingView: View {
                         // Taller woman silhouette with visible shoulders, jiggling breasts, V-line & thighs
                         Group {
                             Path { p in
-                                p.move(to: CGPoint(x: 36, y: 49))
-                                p.addCurve(to: CGPoint(x: 42, y: 35), control1: CGPoint(x: 35, y: 43), control2: CGPoint(x: 38, y: 38))
-                                p.move(to: CGPoint(x: 84, y: 49))
-                                p.addCurve(to: CGPoint(x: 78, y: 35), control1: CGPoint(x: 85, y: 43), control2: CGPoint(x: 82, y: 38))
-
-                                p.move(to: CGPoint(x: 43, y: 63))
-                                p.addCurve(to: CGPoint(x: 45, y: 76), control1: CGPoint(x: 44, y: 69), control2: CGPoint(x: 45, y: 73))
+                                p.move(to: CGPoint(x: 43, y: 61))
+                                p.addCurve(to: CGPoint(x: 45, y: 76), control1: CGPoint(x: 44, y: 68), control2: CGPoint(x: 45, y: 73))
                                 p.addCurve(to: CGPoint(x: 34, y: 109), control1: CGPoint(x: 39, y: 85), control2: CGPoint(x: 33, y: 94))
                                 p.addCurve(to: CGPoint(x: 39, y: 131), control1: CGPoint(x: 35, y: 117), control2: CGPoint(x: 37, y: 124))
 
-                                p.move(to: CGPoint(x: 77, y: 63))
-                                p.addCurve(to: CGPoint(x: 75, y: 76), control1: CGPoint(x: 76, y: 69), control2: CGPoint(x: 75, y: 73))
+                                p.move(to: CGPoint(x: 77, y: 61))
+                                p.addCurve(to: CGPoint(x: 75, y: 76), control1: CGPoint(x: 76, y: 68), control2: CGPoint(x: 75, y: 73))
                                 p.addCurve(to: CGPoint(x: 86, y: 109), control1: CGPoint(x: 81, y: 85), control2: CGPoint(x: 87, y: 94))
                                 p.addCurve(to: CGPoint(x: 81, y: 131), control1: CGPoint(x: 85, y: 117), control2: CGPoint(x: 83, y: 124))
                             }
@@ -4660,29 +4655,29 @@ private struct PantsPullLoadingView: View {
 
                             ZStack {
                                 Path { p in
-                                    p.move(to: CGPoint(x: 36, y: 49))
-                                    p.addCurve(to: CGPoint(x: 58, y: 58), control1: CGPoint(x: 34, y: 65), control2: CGPoint(x: 50, y: 70))
-                                    p.move(to: CGPoint(x: 84, y: 49))
-                                    p.addCurve(to: CGPoint(x: 62, y: 58), control1: CGPoint(x: 86, y: 65), control2: CGPoint(x: 70, y: 70))
+                                    p.move(to: CGPoint(x: 36, y: 42))
+                                    p.addCurve(to: CGPoint(x: 58, y: 54), control1: CGPoint(x: 33, y: 61), control2: CGPoint(x: 50, y: 67))
+                                    p.move(to: CGPoint(x: 84, y: 42))
+                                    p.addCurve(to: CGPoint(x: 62, y: 54), control1: CGPoint(x: 87, y: 61), control2: CGPoint(x: 70, y: 67))
                                 }
                                 .stroke(Color.white, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
 
                                 Path { p in
-                                    p.move(to: CGPoint(x: 58.5, y: 50))
-                                    p.addCurve(to: CGPoint(x: 58.5, y: 60), control1: CGPoint(x: 59.3, y: 54), control2: CGPoint(x: 59.3, y: 57))
-                                    p.move(to: CGPoint(x: 61.5, y: 50))
-                                    p.addCurve(to: CGPoint(x: 61.5, y: 60), control1: CGPoint(x: 60.7, y: 54), control2: CGPoint(x: 60.7, y: 57))
+                                    p.move(to: CGPoint(x: 58.5, y: 44))
+                                    p.addCurve(to: CGPoint(x: 58.5, y: 56), control1: CGPoint(x: 59.3, y: 49), control2: CGPoint(x: 59.3, y: 53))
+                                    p.move(to: CGPoint(x: 61.5, y: 44))
+                                    p.addCurve(to: CGPoint(x: 61.5, y: 56), control1: CGPoint(x: 60.7, y: 49), control2: CGPoint(x: 60.7, y: 53))
                                 }
                                 .stroke(Color(white: 0.78), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
 
                                 Circle()
                                     .fill(pink)
                                     .frame(width: 4.6, height: 4.6)
-                                    .position(x: 45.5, y: 58.5)
+                                    .position(x: 45.5, y: 55.5)
                                 Circle()
                                     .fill(pink)
                                     .frame(width: 4.6, height: 4.6)
-                                    .position(x: 74.5, y: 58.5)
+                                    .position(x: 74.5, y: 55.5)
                             }
                             .scaleEffect(x: pulled ? 1.03 : 1.0, y: pulled ? 0.96 : 1.0, anchor: .center)
                             .offset(y: pulled ? 2.5 : 0)
