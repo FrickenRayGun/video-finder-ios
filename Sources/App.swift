@@ -3652,7 +3652,21 @@ private struct MinimalPantiesShape: Shape {
 }
 
 private struct PantsPullLoadingView: View {
+    private enum LoadingMotif: CaseIterable {
+        case star, heart, cloud, none
+
+        var symbolName: String? {
+            switch self {
+            case .star: return "star"
+            case .heart: return "heart"
+            case .cloud: return "cloud"
+            case .none: return nil
+            }
+        }
+    }
+
     @State private var pulled = false
+    @State private var motif: LoadingMotif = LoadingMotif.allCases.randomElement() ?? .none
 
     private let bg = Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0)
     private let pink = Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0)
@@ -3705,6 +3719,13 @@ private struct PantsPullLoadingView: View {
                         .fill(Color.white.opacity(0.42))
                         .frame(width: 2.8, height: 2.8)
                         .position(x: 60, y: 30)
+
+                    if let symbol = motif.symbolName {
+                        Image(systemName: symbol)
+                            .font(.system(size: 9.5, weight: .regular))
+                            .foregroundStyle(Color.white.opacity(0.44))
+                            .position(x: 60, y: 62)
+                    }
 
                     HStack(spacing: 82) {
                         Image(systemName: "arrow.down")
