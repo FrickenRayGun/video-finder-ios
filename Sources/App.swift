@@ -3682,20 +3682,22 @@ private struct PantsPullLoadingView: View {
                     }
                     .stroke(Color.white.opacity(0.45), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
 
-                    // Pronounced waist-to-pelvis V-line & inner-thigh contour
+                    // Shorter, subtle V-line connected cleanly into the inner thighs
                     Path { p in
-                        p.move(to: CGPoint(x: 35, y: 39))
-                        p.addCurve(to: CGPoint(x: 56, y: 68), control1: CGPoint(x: 43, y: 49), control2: CGPoint(x: 50, y: 58))
-                        p.move(to: CGPoint(x: 85, y: 39))
-                        p.addCurve(to: CGPoint(x: 64, y: 68), control1: CGPoint(x: 77, y: 49), control2: CGPoint(x: 70, y: 58))
+                        p.move(to: CGPoint(x: 45, y: 55))
+                        p.addCurve(to: CGPoint(x: 57, y: 71), control1: CGPoint(x: 49, y: 61), control2: CGPoint(x: 54, y: 66))
+                        p.move(to: CGPoint(x: 75, y: 55))
+                        p.addCurve(to: CGPoint(x: 63, y: 71), control1: CGPoint(x: 71, y: 61), control2: CGPoint(x: 66, y: 66))
                     }
-                    .stroke(Color.white.opacity(0.46), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                    .stroke(Color.white.opacity(0.4), style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
 
                     Path { p in
-                        p.move(to: CGPoint(x: 51, y: 78))
-                        p.addCurve(to: CGPoint(x: 50, y: 116), control1: CGPoint(x: 52, y: 92), control2: CGPoint(x: 51, y: 104))
-                        p.move(to: CGPoint(x: 69, y: 78))
-                        p.addCurve(to: CGPoint(x: 70, y: 116), control1: CGPoint(x: 68, y: 92), control2: CGPoint(x: 69, y: 104))
+                        p.move(to: CGPoint(x: 57, y: 71))
+                        p.addQuadCurve(to: CGPoint(x: 63, y: 71), control: CGPoint(x: 60, y: 73))
+                        p.move(to: CGPoint(x: 57, y: 71))
+                        p.addCurve(to: CGPoint(x: 50, y: 116), control1: CGPoint(x: 55, y: 86), control2: CGPoint(x: 52, y: 100))
+                        p.move(to: CGPoint(x: 63, y: 71))
+                        p.addCurve(to: CGPoint(x: 70, y: 116), control1: CGPoint(x: 65, y: 86), control2: CGPoint(x: 68, y: 100))
                     }
                     .stroke(Color.white.opacity(0.34), style: StrokeStyle(lineWidth: 2.1, lineCap: .round))
 
