@@ -4456,7 +4456,7 @@ private struct PantsPullLoadingView: View {
                             leftOffset: CGSize(width: pulled ? 2.6 : 0, height: pulled ? -36.9 : 0),
                             rightOffset: CGSize(width: pulled ? -2.6 : 0, height: pulled ? -36.9 : 0)
                         )
-                    } else {
+                    } else if variant == .towel {
                         // Unified compositingGroup prevents overlapping strokes from multiplying/brightening
                         Group {
                             Path { p in
