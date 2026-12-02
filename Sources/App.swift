@@ -3632,7 +3632,7 @@ struct OfflineVideosSheet: View {
 
 // MARK: - Minimalistic Video Finder Loading Animation
 
-private struct MinimalPantsShape: Shape {
+private struct MinimalPantiesShape: Shape {
     func path(in rect: CGRect) -> Path {
         let sx = rect.width / 120.0
         let sy = rect.height / 132.0
@@ -3640,31 +3640,12 @@ private struct MinimalPantsShape: Shape {
             CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy)
         }
         var p = Path()
-        p.move(to: pt(34, 40))
-        p.addQuadCurve(to: pt(86, 40), control: pt(60, 44))
-        p.addLine(to: pt(90, 96))
-        p.addQuadCurve(to: pt(70, 96), control: pt(80, 99))
-        p.addLine(to: pt(62, 66))
-        p.addQuadCurve(to: pt(58, 66), control: pt(60, 63))
-        p.addLine(to: pt(50, 96))
-        p.addQuadCurve(to: pt(30, 96), control: pt(40, 99))
-        p.closeSubpath()
-        return p
-    }
-}
-
-private struct MinimalWaistBriefShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        let sx = rect.width / 120.0
-        let sy = rect.height / 132.0
-        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy)
-        }
-        var p = Path()
-        p.move(to: pt(36, 42))
-        p.addQuadCurve(to: pt(84, 42), control: pt(60, 47))
-        p.addLine(to: pt(79, 58))
-        p.addQuadCurve(to: pt(41, 58), control: pt(60, 66))
+        p.move(to: pt(31, 46))
+        p.addQuadCurve(to: pt(89, 46), control: pt(60, 53))
+        p.addLine(to: pt(90, 54))
+        p.addCurve(to: pt(63, 76), control1: pt(76, 58), control2: pt(67, 66))
+        p.addQuadCurve(to: pt(57, 76), control: pt(60, 79))
+        p.addCurve(to: pt(30, 54), control1: pt(53, 66), control2: pt(44, 58))
         p.closeSubpath()
         return p
     }
@@ -3689,20 +3670,35 @@ private struct PantsPullLoadingView: View {
 
             VStack(spacing: 14) {
                 ZStack {
+                    // Minimalist waist, hip flare & upper-thigh outer contour
                     Path { p in
-                        p.move(to: CGPoint(x: 38, y: 18))
-                        p.addQuadCurve(to: CGPoint(x: 35, y: 48), control: CGPoint(x: 35, y: 33))
-                        p.move(to: CGPoint(x: 82, y: 18))
-                        p.addQuadCurve(to: CGPoint(x: 85, y: 48), control: CGPoint(x: 85, y: 33))
+                        p.move(to: CGPoint(x: 40, y: 12))
+                        p.addCurve(to: CGPoint(x: 31, y: 44), control1: CGPoint(x: 42, y: 24), control2: CGPoint(x: 38, y: 32))
+                        p.addCurve(to: CGPoint(x: 33, y: 116), control1: CGPoint(x: 24, y: 56), control2: CGPoint(x: 26, y: 78))
+
+                        p.move(to: CGPoint(x: 80, y: 12))
+                        p.addCurve(to: CGPoint(x: 89, y: 44), control1: CGPoint(x: 78, y: 24), control2: CGPoint(x: 82, y: 32))
+                        p.addCurve(to: CGPoint(x: 87, y: 116), control1: CGPoint(x: 96, y: 56), control2: CGPoint(x: 94, y: 78))
                     }
-                    .stroke(Color.white.opacity(0.28), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+                    .stroke(Color.white.opacity(0.45), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
 
-                    MinimalWaistBriefShape()
-                        .fill(pink.opacity(0.16))
-                    MinimalWaistBriefShape()
-                        .stroke(pink.opacity(0.62), style: StrokeStyle(lineWidth: 2.2, lineJoin: .round))
+                    // Minimalist hip crease & inner-thigh lines
+                    Path { p in
+                        p.move(to: CGPoint(x: 48, y: 76))
+                        p.addQuadCurve(to: CGPoint(x: 72, y: 76), control: CGPoint(x: 60, y: 72))
+                        p.move(to: CGPoint(x: 52, y: 80))
+                        p.addCurve(to: CGPoint(x: 51, y: 116), control1: CGPoint(x: 53, y: 93), control2: CGPoint(x: 52, y: 104))
+                        p.move(to: CGPoint(x: 68, y: 80))
+                        p.addCurve(to: CGPoint(x: 69, y: 116), control1: CGPoint(x: 67, y: 93), control2: CGPoint(x: 68, y: 104))
+                    }
+                    .stroke(Color.white.opacity(0.34), style: StrokeStyle(lineWidth: 2.1, lineCap: .round))
 
-                    HStack(spacing: 76) {
+                    Circle()
+                        .fill(Color.white.opacity(0.42))
+                        .frame(width: 2.8, height: 2.8)
+                        .position(x: 60, y: 30)
+
+                    HStack(spacing: 82) {
                         Image(systemName: "arrow.down")
                             .font(.system(size: 13, weight: .bold))
                         Image(systemName: "arrow.down")
@@ -3712,27 +3708,26 @@ private struct PantsPullLoadingView: View {
                     .opacity(pulled ? 0.9 : 0.15)
                     .offset(y: pulled ? 10 : -10)
 
+                    // Sliding minimalist pink panties
                     ZStack {
-                        MinimalPantsShape()
-                            .fill(pink.opacity(0.16))
-                        MinimalPantsShape()
-                            .stroke(pink, style: StrokeStyle(lineWidth: 2.8, lineJoin: .round))
+                        MinimalPantiesShape()
+                            .fill(pink.opacity(0.22))
+                        MinimalPantiesShape()
+                            .stroke(pink, style: StrokeStyle(lineWidth: 2.7, lineJoin: .round))
 
                         Path { p in
-                            p.move(to: CGPoint(x: 35, y: 47))
-                            p.addQuadCurve(to: CGPoint(x: 85, y: 47), control: CGPoint(x: 60, y: 51))
-                            p.move(to: CGPoint(x: 60, y: 49))
-                            p.addLine(to: CGPoint(x: 60, y: 62))
+                            p.move(to: CGPoint(x: 31, y: 50))
+                            p.addQuadCurve(to: CGPoint(x: 89, y: 50), control: CGPoint(x: 60, y: 57))
                         }
-                        .stroke(Color.white.opacity(0.65), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                        .stroke(Color.white.opacity(0.75), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
 
                         Circle()
                             .fill(Color.white)
                             .frame(width: 4, height: 4)
-                            .position(x: 60, y: 44)
+                            .position(x: 60, y: 52)
                     }
-                    .scaleEffect(x: pulled ? 1.04 : 1.0, y: pulled ? 0.94 : 1.0, anchor: .center)
-                    .offset(y: pulled ? 24 : 0)
+                    .scaleEffect(x: pulled ? 1.03 : 1.0, y: pulled ? 0.95 : 1.0, anchor: .center)
+                    .offset(y: pulled ? 28 : 0)
                 }
                 .frame(width: 120, height: 132)
                 .shadow(color: pink.opacity(0.24), radius: 14, y: 6)
