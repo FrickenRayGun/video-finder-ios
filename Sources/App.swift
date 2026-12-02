@@ -51,7 +51,7 @@ struct VideoFinderApp: App {
 
     init() {
         do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [])
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
         } catch {
             // Non-fatal; playback continues with default audio session.
         }
@@ -2052,6 +2052,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     private var orientationApplied = false
     private var openedAt: Date = .distantPast
     private var deviceOrientationObserver: NSObjectProtocol?
+    private var audioInterruptionObserver: NSObjectProtocol?
     private var playerObservations: [NSKeyValueObservation] = []
     private var itemObservations: [NSKeyValueObservation] = []
     private var timeObserver: Any?
@@ -2071,6 +2072,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         player.appliesMediaSelectionCriteriaAutomatically = false
         observePlayerState()
         observeDeviceOrientation()
+        observeAudioSessionInterruptions()
     }
 
     deinit {
@@ -2082,6 +2084,32 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         }
         if let orientObs = deviceOrientationObserver {
             NotificationCenter.default.removeObserver(orientObs)
+        }
+        if let intObs = audioInterruptionObserver {
+            NotificationCenter.default.removeObserver(intObs)
+        }
+    }
+
+    private func observeAudioSessionInterruptions() {
+        audioInterruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] notification in
+            guard let self = self,
+                  self.isMuted,
+                  self.activeRequest != nil,
+                  let info = notification.userInfo,
+                  let typeValue = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: typeValue) else {
+                return
+            }
+            if type == .began || type == .ended {
+                self.activatePlaybackAudioSession()
+                if self.isPlaying || type == .began {
+                    self.player.playImmediately(atRate: self.playbackRate)
+                }
+            }
         }
     }
 
@@ -2117,7 +2145,8 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     private func activatePlaybackAudioSession() {
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .moviePlayback, options: [])
+            let opts: AVAudioSession.CategoryOptions = isMuted ? [.mixWithOthers] : []
+            try session.setCategory(.playback, mode: .moviePlayback, options: opts)
             try session.setActive(true)
         } catch {
             // Continue playback even if session activation logs an error.
@@ -2249,6 +2278,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         clearItemObservers()
         player.replaceCurrentItem(with: nil)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
 
         AppDelegate.orientationLock = .portrait
         requestOrientation(.portrait)
@@ -2408,6 +2438,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     func toggleMute() {
         isMuted.toggle()
         player.isMuted = isMuted
+        activatePlaybackAudioSession()
         scheduleAutoHideControls()
     }
 
@@ -3154,7 +3185,7 @@ struct NativePlayerOverlayView: View {
             } label: {
                 Image(systemName: controller.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(controller.isMuted ? Color.red : Color.white)
+                    .foregroundStyle(controller.isMuted ? Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0) : Color.white)
                     .frame(width: 34, height: 34)
                     .contentShape(Circle())
             }
@@ -3406,7 +3437,7 @@ struct ScrubProgressBar: View {
     @State private var isDragging = false
     @State private var scrubStartTime: Double = 0
 
-    private let youtubeRed = Color(red: 1.0, green: 0.0, blue: 0.0)
+    private let finderPink = Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0)
     private let exposureColor = Color(red: 0.945, green: 0.725, blue: 0.98)
     private let underwearColor = Color(red: 0.533, green: 0.867, blue: 0.776)
 
@@ -3443,7 +3474,7 @@ struct ScrubProgressBar: View {
                     .frame(width: width * buffered, height: trackHeight)
 
                 Capsule()
-                    .fill(youtubeRed)
+                    .fill(finderPink)
                     .frame(width: width * progress, height: trackHeight)
 
                 if duration > 0 && !markers.isEmpty {
@@ -3462,7 +3493,7 @@ struct ScrubProgressBar: View {
                 }
 
                 Circle()
-                    .fill(youtubeRed)
+                    .fill(finderPink)
                     .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
                     .frame(width: thumbSize, height: thumbSize)
                     .offset(x: thumbX)
