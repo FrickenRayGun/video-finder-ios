@@ -3656,13 +3656,13 @@ private struct MinimalBraShape: Shape {
             CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy)
         }
         var p = Path()
-        p.move(to: pt(31, 54))
-        p.addCurve(to: pt(56, 54), control1: pt(32, 45), control2: pt(45, 43))
-        p.addLine(to: pt(64, 54))
-        p.addCurve(to: pt(89, 54), control1: pt(75, 43), control2: pt(88, 45))
-        p.addCurve(to: pt(64, 64), control1: pt(88, 67), control2: pt(74, 71))
-        p.addLine(to: pt(56, 64))
-        p.addCurve(to: pt(31, 54), control1: pt(46, 71), control2: pt(32, 67))
+        p.move(to: pt(28, 56))
+        p.addCurve(to: pt(57, 53), control1: pt(29, 41), control2: pt(44, 39))
+        p.addLine(to: pt(63, 53))
+        p.addCurve(to: pt(92, 56), control1: pt(76, 39), control2: pt(91, 41))
+        p.addCurve(to: pt(63, 70), control1: pt(91, 74), control2: pt(75, 79))
+        p.addLine(to: pt(57, 70))
+        p.addCurve(to: pt(28, 56), control1: pt(45, 79), control2: pt(29, 74))
         p.closeSubpath()
         return p
     }
@@ -3906,13 +3906,25 @@ private struct PantsPullLoadingView: View {
                         .stroke(Color.white.opacity(0.34), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
 
                         // Minimalist bust contour silhouette underneath the bra
-                        Path { p in
-                            p.move(to: CGPoint(x: 34, y: 55))
-                            p.addCurve(to: CGPoint(x: 57, y: 60), control1: CGPoint(x: 35, y: 66), control2: CGPoint(x: 47, y: 69))
-                            p.move(to: CGPoint(x: 86, y: 55))
-                            p.addCurve(to: CGPoint(x: 63, y: 60), control1: CGPoint(x: 85, y: 66), control2: CGPoint(x: 73, y: 69))
+                        ZStack {
+                            Path { p in
+                                p.move(to: CGPoint(x: 30, y: 56))
+                                p.addCurve(to: CGPoint(x: 57, y: 65), control1: CGPoint(x: 30, y: 73), control2: CGPoint(x: 46, y: 77))
+                                p.move(to: CGPoint(x: 90, y: 56))
+                                p.addCurve(to: CGPoint(x: 63, y: 65), control1: CGPoint(x: 90, y: 73), control2: CGPoint(x: 74, y: 77))
+                            }
+                            .stroke(Color.white.opacity(0.44), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+
+                            Path { p in
+                                p.move(to: CGPoint(x: 36, y: 47))
+                                p.addCurve(to: CGPoint(x: 55, y: 51), control1: CGPoint(x: 41, y: 44), control2: CGPoint(x: 49, y: 45))
+                                p.move(to: CGPoint(x: 84, y: 47))
+                                p.addCurve(to: CGPoint(x: 65, y: 51), control1: CGPoint(x: 79, y: 44), control2: CGPoint(x: 71, y: 45))
+                            }
+                            .stroke(Color.white.opacity(0.22), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
                         }
-                        .stroke(Color.white.opacity(0.4), style: StrokeStyle(lineWidth: 2.1, lineCap: .round))
+                        .scaleEffect(x: pulled ? 1.03 : 1.0, y: pulled ? 0.96 : 1.0, anchor: .center)
+                        .offset(y: pulled ? 2.5 : 0)
 
                         HStack(spacing: 88) {
                             Image(systemName: "arrow.down")
@@ -3924,13 +3936,13 @@ private struct PantsPullLoadingView: View {
                         .opacity(pulled ? 0.9 : 0.15)
                         .offset(y: pulled ? 10 : -10)
 
-                        // Minimalist pink bra slipping off shoulders & falling + hands
+                        // Minimalist fuller pink bra slipping off shoulders & falling + hands
                         ZStack {
                             Path { p in
-                                p.move(to: CGPoint(x: 38, y: 28))
-                                p.addCurve(to: CGPoint(x: 38, y: 48), control1: CGPoint(x: 37, y: 36), control2: CGPoint(x: 37, y: 42))
-                                p.move(to: CGPoint(x: 82, y: 28))
-                                p.addCurve(to: CGPoint(x: 82, y: 48), control1: CGPoint(x: 83, y: 36), control2: CGPoint(x: 83, y: 42))
+                                p.move(to: CGPoint(x: 36, y: 27))
+                                p.addCurve(to: CGPoint(x: 36, y: 49), control1: CGPoint(x: 35, y: 36), control2: CGPoint(x: 35, y: 43))
+                                p.move(to: CGPoint(x: 84, y: 27))
+                                p.addCurve(to: CGPoint(x: 84, y: 49), control1: CGPoint(x: 85, y: 36), control2: CGPoint(x: 85, y: 43))
                             }
                             .stroke(pink, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
 
@@ -3940,17 +3952,17 @@ private struct PantsPullLoadingView: View {
                                 .stroke(pink, style: StrokeStyle(lineWidth: 2.7, lineJoin: .round))
 
                             Path { p in
-                                p.move(to: CGPoint(x: 34, y: 55))
-                                p.addQuadCurve(to: CGPoint(x: 56, y: 59), control: CGPoint(x: 45, y: 64))
-                                p.move(to: CGPoint(x: 86, y: 55))
-                                p.addQuadCurve(to: CGPoint(x: 64, y: 59), control: CGPoint(x: 75, y: 64))
+                                p.move(to: CGPoint(x: 31, y: 57))
+                                p.addQuadCurve(to: CGPoint(x: 57, y: 64), control: CGPoint(x: 44, y: 71))
+                                p.move(to: CGPoint(x: 89, y: 57))
+                                p.addQuadCurve(to: CGPoint(x: 63, y: 64), control: CGPoint(x: 76, y: 71))
                             }
                             .stroke(Color.white.opacity(0.68), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
 
                             Circle()
                                 .fill(Color.white)
-                                .frame(width: 3.8, height: 3.8)
-                                .position(x: 60, y: 58)
+                                .frame(width: 4.0, height: 4.0)
+                                .position(x: 60, y: 61)
                         }
                         .scaleEffect(pulled ? 0.96 : 1.0)
                         .rotationEffect(.degrees(pulled ? -5 : 0))
