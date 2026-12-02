@@ -3694,8 +3694,8 @@ private struct MinimalHandsPair: View {
     let y: CGFloat
 
     var body: some View {
-        let fill = Color(red: 23.0 / 255.0, green: 23.0 / 255.0, blue: 27.0 / 255.0)
-        let stroke = Color.white.opacity(0.88)
+        let fill = Color(red: 18.0 / 255.0, green: 18.0 / 255.0, blue: 22.0 / 255.0).opacity(0.42)
+        let stroke = Color.white.opacity(0.46)
         ZStack {
             Path { p in
                 p.move(to: CGPoint(x: leftX, y: y - 4))
@@ -3737,7 +3737,7 @@ private struct MinimalHandsPair: View {
                 p.move(to: CGPoint(x: rightX - 5, y: y + 4))
                 p.addLine(to: CGPoint(x: rightX - 10, y: y + 4))
             }
-            .stroke(stroke, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+            .stroke(stroke, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
         }
     }
 }
@@ -3840,11 +3840,12 @@ private struct PantsPullLoadingView: View {
                                 .fill(Color.white)
                                 .frame(width: 4, height: 4)
                                 .position(x: 60, y: 52)
-
-                            MinimalHandsPair(leftX: 21, rightX: 99, y: 47)
                         }
                         .scaleEffect(x: pulled ? 1.07 : 1.0, y: pulled ? 0.54 : 1.0, anchor: .center)
                         .offset(y: pulled ? 30 : 0)
+
+                        MinimalHandsPair(leftX: 21, rightX: 99, y: 47)
+                            .offset(y: pulled ? 26 : 0)
                     } else if variant == .bra {
                         // Minimalist neck, shoulders, upper torso & waist silhouette
                         Path { p in
@@ -3910,13 +3911,14 @@ private struct PantsPullLoadingView: View {
                                 .fill(Color.white)
                                 .frame(width: 3.8, height: 3.8)
                                 .position(x: 60, y: 58)
-
-                            MinimalHandsPair(leftX: 21, rightX: 99, y: 52)
                         }
                         .scaleEffect(pulled ? 0.96 : 1.0)
                         .rotationEffect(.degrees(pulled ? -5 : 0))
                         .opacity(pulled ? 0.92 : 1.0)
                         .offset(y: pulled ? 30 : 0)
+
+                        MinimalHandsPair(leftX: 21, rightX: 99, y: 52)
+                            .offset(y: pulled ? 26 : 0)
                     } else {
                         // Minimalist waist, hip flare & upper-thigh silhouette
                         Path { p in
@@ -3986,11 +3988,12 @@ private struct PantsPullLoadingView: View {
                                 p.addQuadCurve(to: CGPoint(x: 91, y: 73), control: CGPoint(x: 75, y: 69))
                             }
                             .stroke(Color.white.opacity(pulled ? 0.85 : 0.0), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
-
-                            MinimalHandsPair(leftX: 17, rightX: 103, y: 79)
                         }
                         .scaleEffect(x: pulled ? 1.06 : 1.0, y: pulled ? 0.62 : 1.0, anchor: .top)
                         .offset(y: pulled ? -26 : 0)
+
+                        MinimalHandsPair(leftX: 17, rightX: 103, y: 79)
+                            .offset(y: pulled ? -28 : 0)
                     }
                 }
                 .frame(width: 120, height: 132)
