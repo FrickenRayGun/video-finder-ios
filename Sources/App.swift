@@ -1832,10 +1832,10 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                 headers["Cookie"] = jsCookie
             }
 
-            let vw = (dict["videoWidth"] as? NSNumber)?.intValue ?? 0
-            let vh = (dict["videoHeight"] as? NSNumber)?.intValue ?? 0
-            let isPortrait = (dict["isPortrait"] as? Bool) ?? (vh > vw && vh > 0)
-            let rawMarkers = dict["markers"] as? [[String: Any]] ?? []
+            let vw = (body["videoWidth"] as? NSNumber)?.intValue ?? 0
+            let vh = (body["videoHeight"] as? NSNumber)?.intValue ?? 0
+            let isPortrait = (body["isPortrait"] as? Bool) ?? (vh > vw && vh > 0)
+            let rawMarkers = body["markers"] as? [[String: Any]] ?? []
             let markers: [VideoTimelineMarker] = rawMarkers.compactMap { m in
                 guard let t = (m["time"] as? NSNumber)?.doubleValue, t.isFinite, t >= 0 else { return nil }
                 let k = (m["kind"] as? String) ?? "underwear"
