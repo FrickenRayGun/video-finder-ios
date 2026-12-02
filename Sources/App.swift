@@ -1596,11 +1596,12 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             }
           }, true);
 
-          // Swipe UP on the inline watch video to enter fullscreen native player.
+          // Swipe UP fallback only when inline player doesn't provide its own expressive handler.
           let vfSwipeUp = null;
           document.addEventListener('touchstart', function(e) {
             if (!window.__vfNativePlayerEnabled || e.touches.length !== 1) return;
             const el = e.target instanceof Element ? e.target : null;
+            if (el && el.closest && el.closest('.vf-swipe-fs-stage')) return;
             const stage = el && el.closest ? el.closest('.preview-stage, .preview-panel') : null;
             const video = stage ? stage.querySelector('video.preview-player') : (el instanceof HTMLVideoElement && isMainPlayerVideo(el) ? el : null);
             if (!video || !isMainPlayerVideo(video)) return;
@@ -3692,63 +3693,87 @@ private struct MinimalHandsPair: View {
     let leftX: CGFloat
     let rightX: CGFloat
     let y: CGFloat
+    var leftOffset: CGSize = .zero
+    var rightOffset: CGSize = .zero
 
     var body: some View {
         let fill = Color(red: 18.0 / 255.0, green: 18.0 / 255.0, blue: 22.0 / 255.0).opacity(0.42)
         let stroke = Color.white.opacity(0.46)
         ZStack {
-            Path { p in
-                p.move(to: CGPoint(x: leftX, y: y - 4))
-                p.addCurve(to: CGPoint(x: leftX + 11, y: y - 2), control1: CGPoint(x: leftX + 2, y: y - 6), control2: CGPoint(x: leftX + 8, y: y - 5))
-                p.addLine(to: CGPoint(x: leftX + 12, y: y + 5))
-                p.addCurve(to: CGPoint(x: leftX, y: y + 4), control1: CGPoint(x: leftX + 9, y: y + 7), control2: CGPoint(x: leftX + 3, y: y + 7))
-                p.closeSubpath()
-
-                p.move(to: CGPoint(x: rightX, y: y - 4))
-                p.addCurve(to: CGPoint(x: rightX - 11, y: y - 2), control1: CGPoint(x: rightX - 2, y: y - 6), control2: CGPoint(x: rightX - 8, y: y - 5))
-                p.addLine(to: CGPoint(x: rightX - 12, y: y + 5))
-                p.addCurve(to: CGPoint(x: rightX, y: y + 4), control1: CGPoint(x: rightX - 9, y: y + 7), control2: CGPoint(x: rightX - 3, y: y + 7))
-                p.closeSubpath()
+            // Left gripping hand
+            ZStack {
+                Path { p in
+                    p.move(to: CGPoint(x: leftX, y: y - 4))
+                    p.addCurve(to: CGPoint(x: leftX + 11, y: y - 2), control1: CGPoint(x: leftX + 2, y: y - 6), control2: CGPoint(x: leftX + 8, y: y - 5))
+                    p.addLine(to: CGPoint(x: leftX + 12, y: y + 5))
+                    p.addCurve(to: CGPoint(x: leftX, y: y + 4), control1: CGPoint(x: leftX + 9, y: y + 7), control2: CGPoint(x: leftX + 3, y: y + 7))
+                    p.closeSubpath()
+                }
+                .fill(fill)
+                Path { p in
+                    p.move(to: CGPoint(x: leftX, y: y - 4))
+                    p.addCurve(to: CGPoint(x: leftX + 11, y: y - 2), control1: CGPoint(x: leftX + 2, y: y - 6), control2: CGPoint(x: leftX + 8, y: y - 5))
+                    p.addLine(to: CGPoint(x: leftX + 12, y: y + 5))
+                    p.addCurve(to: CGPoint(x: leftX, y: y + 4), control1: CGPoint(x: leftX + 9, y: y + 7), control2: CGPoint(x: leftX + 3, y: y + 7))
+                    p.closeSubpath()
+                    p.move(to: CGPoint(x: leftX + 5, y: y - 3))
+                    p.addLine(to: CGPoint(x: leftX + 10, y: y - 1))
+                    p.move(to: CGPoint(x: leftX + 5, y: y + 0.5))
+                    p.addLine(to: CGPoint(x: leftX + 10.5, y: y + 1.5))
+                    p.move(to: CGPoint(x: leftX + 5, y: y + 4))
+                    p.addLine(to: CGPoint(x: leftX + 10, y: y + 4))
+                }
+                .stroke(stroke, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
             }
-            .fill(fill)
+            .offset(leftOffset)
 
-            Path { p in
-                p.move(to: CGPoint(x: leftX, y: y - 4))
-                p.addCurve(to: CGPoint(x: leftX + 11, y: y - 2), control1: CGPoint(x: leftX + 2, y: y - 6), control2: CGPoint(x: leftX + 8, y: y - 5))
-                p.addLine(to: CGPoint(x: leftX + 12, y: y + 5))
-                p.addCurve(to: CGPoint(x: leftX, y: y + 4), control1: CGPoint(x: leftX + 9, y: y + 7), control2: CGPoint(x: leftX + 3, y: y + 7))
-                p.closeSubpath()
-                p.move(to: CGPoint(x: leftX + 5, y: y - 3))
-                p.addLine(to: CGPoint(x: leftX + 10, y: y - 1))
-                p.move(to: CGPoint(x: leftX + 5, y: y + 0.5))
-                p.addLine(to: CGPoint(x: leftX + 10.5, y: y + 1.5))
-                p.move(to: CGPoint(x: leftX + 5, y: y + 4))
-                p.addLine(to: CGPoint(x: leftX + 10, y: y + 4))
-
-                p.move(to: CGPoint(x: rightX, y: y - 4))
-                p.addCurve(to: CGPoint(x: rightX - 11, y: y - 2), control1: CGPoint(x: rightX - 2, y: y - 6), control2: CGPoint(x: rightX - 8, y: y - 5))
-                p.addLine(to: CGPoint(x: rightX - 12, y: y + 5))
-                p.addCurve(to: CGPoint(x: rightX, y: y + 4), control1: CGPoint(x: rightX - 9, y: y + 7), control2: CGPoint(x: rightX - 3, y: y + 7))
-                p.closeSubpath()
-                p.move(to: CGPoint(x: rightX - 5, y: y - 3))
-                p.addLine(to: CGPoint(x: rightX - 10, y: y - 1))
-                p.move(to: CGPoint(x: rightX - 5, y: y + 0.5))
-                p.addLine(to: CGPoint(x: rightX - 10.5, y: y + 1.5))
-                p.move(to: CGPoint(x: rightX - 5, y: y + 4))
-                p.addLine(to: CGPoint(x: rightX - 10, y: y + 4))
+            // Right gripping hand
+            ZStack {
+                Path { p in
+                    p.move(to: CGPoint(x: rightX, y: y - 4))
+                    p.addCurve(to: CGPoint(x: rightX - 11, y: y - 2), control1: CGPoint(x: rightX - 2, y: y - 6), control2: CGPoint(x: rightX - 8, y: y - 5))
+                    p.addLine(to: CGPoint(x: rightX - 12, y: y + 5))
+                    p.addCurve(to: CGPoint(x: rightX, y: y + 4), control1: CGPoint(x: rightX - 9, y: y + 7), control2: CGPoint(x: rightX - 3, y: y + 7))
+                    p.closeSubpath()
+                }
+                .fill(fill)
+                Path { p in
+                    p.move(to: CGPoint(x: rightX, y: y - 4))
+                    p.addCurve(to: CGPoint(x: rightX - 11, y: y - 2), control1: CGPoint(x: rightX - 2, y: y - 6), control2: CGPoint(x: rightX - 8, y: y - 5))
+                    p.addLine(to: CGPoint(x: rightX - 12, y: y + 5))
+                    p.addCurve(to: CGPoint(x: rightX, y: y + 4), control1: CGPoint(x: rightX - 9, y: y + 7), control2: CGPoint(x: rightX - 3, y: y + 7))
+                    p.closeSubpath()
+                    p.move(to: CGPoint(x: rightX - 5, y: y - 3))
+                    p.addLine(to: CGPoint(x: rightX - 10, y: y - 1))
+                    p.move(to: CGPoint(x: rightX - 5, y: y + 0.5))
+                    p.addLine(to: CGPoint(x: rightX - 10.5, y: y + 1.5))
+                    p.move(to: CGPoint(x: rightX - 5, y: y + 4))
+                    p.addLine(to: CGPoint(x: rightX - 10, y: y + 4))
+                }
+                .stroke(stroke, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
             }
-            .stroke(stroke, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+            .offset(rightOffset)
         }
     }
 }
 
 private struct PantsPullLoadingView: View {
-    private enum LoadingVariant: CaseIterable {
-        case panties, bra, dress
+    private enum LoadingVariant: Int, CaseIterable {
+        case panties = 0, bra = 1, dress = 2
+
+        static func nextRandom() -> LoadingVariant {
+            let defaults = UserDefaults.standard
+            let key = "vf_boot_variant"
+            let last = defaults.object(forKey: key) as? Int ?? -1
+            let choices = Self.allCases.filter { $0.rawValue != last }
+            let picked = choices.randomElement() ?? .panties
+            defaults.set(picked.rawValue, forKey: key)
+            return picked
+        }
     }
 
     @State private var pulled = false
-    @State private var variant: LoadingVariant = LoadingVariant.allCases.randomElement() ?? .panties
+    @State private var variant: LoadingVariant = LoadingVariant.nextRandom()
 
     private let bg = Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0)
     private let pink = Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0)
@@ -3844,8 +3869,13 @@ private struct PantsPullLoadingView: View {
                         .scaleEffect(x: pulled ? 1.07 : 1.0, y: pulled ? 0.54 : 1.0, anchor: .center)
                         .offset(y: pulled ? 30 : 0)
 
-                        MinimalHandsPair(leftX: 21, rightX: 99, y: 47)
-                            .offset(y: pulled ? 26 : 0)
+                        MinimalHandsPair(
+                            leftX: 21,
+                            rightX: 99,
+                            y: 47,
+                            leftOffset: CGSize(width: pulled ? -2.0 : 0, height: pulled ? 36.4 : 0),
+                            rightOffset: CGSize(width: pulled ? 2.0 : 0, height: pulled ? 36.4 : 0)
+                        )
                     } else if variant == .bra {
                         // Minimalist neck, shoulders, upper torso & waist silhouette
                         Path { p in
@@ -3917,8 +3947,13 @@ private struct PantsPullLoadingView: View {
                         .opacity(pulled ? 0.92 : 1.0)
                         .offset(y: pulled ? 30 : 0)
 
-                        MinimalHandsPair(leftX: 21, rightX: 99, y: 52)
-                            .offset(y: pulled ? 26 : 0)
+                        MinimalHandsPair(
+                            leftX: 21,
+                            rightX: 99,
+                            y: 52,
+                            leftOffset: CGSize(width: pulled ? 1.5 : 0, height: pulled ? 32.5 : 0),
+                            rightOffset: CGSize(width: pulled ? -1.5 : 0, height: pulled ? 27.5 : 0)
+                        )
                     } else {
                         // Minimalist waist, hip flare & upper-thigh silhouette
                         Path { p in
@@ -3992,8 +4027,13 @@ private struct PantsPullLoadingView: View {
                         .scaleEffect(x: pulled ? 1.06 : 1.0, y: pulled ? 0.62 : 1.0, anchor: .top)
                         .offset(y: pulled ? -26 : 0)
 
-                        MinimalHandsPair(leftX: 17, rightX: 103, y: 79)
-                            .offset(y: pulled ? -28 : 0)
+                        MinimalHandsPair(
+                            leftX: 17,
+                            rightX: 103,
+                            y: 79,
+                            leftOffset: CGSize(width: pulled ? -2.0 : 0, height: pulled ? -45.8 : 0),
+                            rightOffset: CGSize(width: pulled ? 2.0 : 0, height: pulled ? -45.8 : 0)
+                        )
                     }
                 }
                 .frame(width: 120, height: 132)
