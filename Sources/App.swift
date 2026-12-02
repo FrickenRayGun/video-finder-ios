@@ -3682,14 +3682,20 @@ private struct PantsPullLoadingView: View {
                     }
                     .stroke(Color.white.opacity(0.45), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
 
-                    // Minimalist hip crease & inner-thigh lines
+                    // Pronounced waist-to-pelvis V-line & inner-thigh contour
                     Path { p in
-                        p.move(to: CGPoint(x: 48, y: 76))
-                        p.addQuadCurve(to: CGPoint(x: 72, y: 76), control: CGPoint(x: 60, y: 72))
-                        p.move(to: CGPoint(x: 52, y: 80))
-                        p.addCurve(to: CGPoint(x: 51, y: 116), control1: CGPoint(x: 53, y: 93), control2: CGPoint(x: 52, y: 104))
-                        p.move(to: CGPoint(x: 68, y: 80))
-                        p.addCurve(to: CGPoint(x: 69, y: 116), control1: CGPoint(x: 67, y: 93), control2: CGPoint(x: 68, y: 104))
+                        p.move(to: CGPoint(x: 35, y: 39))
+                        p.addCurve(to: CGPoint(x: 56, y: 68), control1: CGPoint(x: 43, y: 49), control2: CGPoint(x: 50, y: 58))
+                        p.move(to: CGPoint(x: 85, y: 39))
+                        p.addCurve(to: CGPoint(x: 64, y: 68), control1: CGPoint(x: 77, y: 49), control2: CGPoint(x: 70, y: 58))
+                    }
+                    .stroke(Color.white.opacity(0.46), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+
+                    Path { p in
+                        p.move(to: CGPoint(x: 51, y: 78))
+                        p.addCurve(to: CGPoint(x: 50, y: 116), control1: CGPoint(x: 52, y: 92), control2: CGPoint(x: 51, y: 104))
+                        p.move(to: CGPoint(x: 69, y: 78))
+                        p.addCurve(to: CGPoint(x: 70, y: 116), control1: CGPoint(x: 68, y: 92), control2: CGPoint(x: 69, y: 104))
                     }
                     .stroke(Color.white.opacity(0.34), style: StrokeStyle(lineWidth: 2.1, lineCap: .round))
 
@@ -3708,7 +3714,7 @@ private struct PantsPullLoadingView: View {
                     .opacity(pulled ? 0.9 : 0.15)
                     .offset(y: pulled ? 10 : -10)
 
-                    // Sliding minimalist pink panties
+                    // Sliding minimalist pink panties with bunched scrunch folds
                     ZStack {
                         MinimalPantiesShape()
                             .fill(pink.opacity(0.22))
@@ -3721,13 +3727,23 @@ private struct PantsPullLoadingView: View {
                         }
                         .stroke(Color.white.opacity(0.75), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
 
+                        Path { p in
+                            p.move(to: CGPoint(x: 36, y: 55))
+                            p.addQuadCurve(to: CGPoint(x: 60, y: 55), control: CGPoint(x: 48, y: 58))
+                            p.addQuadCurve(to: CGPoint(x: 84, y: 55), control: CGPoint(x: 72, y: 58))
+                            p.move(to: CGPoint(x: 44, y: 61))
+                            p.addQuadCurve(to: CGPoint(x: 60, y: 61), control: CGPoint(x: 52, y: 64))
+                            p.addQuadCurve(to: CGPoint(x: 76, y: 61), control: CGPoint(x: 68, y: 64))
+                        }
+                        .stroke(Color.white.opacity(pulled ? 0.85 : 0.0), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+
                         Circle()
                             .fill(Color.white)
                             .frame(width: 4, height: 4)
                             .position(x: 60, y: 52)
                     }
-                    .scaleEffect(x: pulled ? 1.03 : 1.0, y: pulled ? 0.95 : 1.0, anchor: .center)
-                    .offset(y: pulled ? 28 : 0)
+                    .scaleEffect(x: pulled ? 1.07 : 1.0, y: pulled ? 0.54 : 1.0, anchor: .center)
+                    .offset(y: pulled ? 30 : 0)
                 }
                 .frame(width: 120, height: 132)
                 .shadow(color: pink.opacity(0.24), radius: 14, y: 6)
