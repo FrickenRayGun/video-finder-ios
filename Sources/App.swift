@@ -1611,31 +1611,50 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             }
           }, true);
 
-          // Swipe UP fallback only when inline player doesn't provide its own expressive handler.
+          // Swipe UP fallback: ONLY triggers when the touch starts directly on the video viewport (never page/panel/controls).
           let vfSwipeUp = null;
           document.addEventListener('touchstart', function(e) {
             if (!window.__vfNativePlayerEnabled || e.touches.length !== 1) return;
             const el = e.target instanceof Element ? e.target : null;
-            if (el && el.closest && el.closest('.vf-swipe-fs-stage')) return;
-            const stage = el && el.closest ? el.closest('.preview-stage, .preview-panel') : null;
-            const video = stage ? stage.querySelector('video.preview-player') : (el instanceof HTMLVideoElement && isMainPlayerVideo(el) ? el : null);
+            if (!el) return;
+            if (el.closest && el.closest('.vf-swipe-fs-stage, button, a, input, select, textarea, .preview-timeline, .preview-controls, .card-copy, .card-details, .fs-rail-toggle, .touch-skip-message')) return;
+            const picture = el.closest ? el.closest('.preview-picture') : null;
+            const video = (el instanceof HTMLVideoElement && el.classList.contains('preview-player'))
+              ? el
+              : (picture ? picture.querySelector('video.preview-player') : null);
             if (!video || !isMainPlayerVideo(video)) return;
             const t = e.touches[0];
-            vfSwipeUp = { id: t.identifier, x: t.clientX, y: t.clientY, video: video };
+            const rect = video.getBoundingClientRect();
+            if (!rect || rect.width < 120 || rect.height < 80) return;
+            if (t.clientX < rect.left || t.clientX > rect.right || t.clientY < rect.top || t.clientY > rect.bottom) return;
+            if (t.clientY > rect.bottom - 48) return;
+            vfSwipeUp = { id: t.identifier, x: t.clientX, y: t.clientY, at: performance.now(), video: video };
           }, { passive: true, capture: true });
           document.addEventListener('touchend', function(e) {
             if (!vfSwipeUp) return;
             const s = vfSwipeUp;
             vfSwipeUp = null;
+            if (!s.video.isConnected || performance.now() - s.at > 650) return;
             const t = Array.from(e.changedTouches).find(function(ct) { return ct.identifier === s.id; });
             if (!t) return;
             const dx = t.clientX - s.x;
             const dy = t.clientY - s.y;
-            if (dy < -42 && Math.abs(dy) > Math.abs(dx) * 1.35) {
+            if (dy < -48 && Math.abs(dy) > Math.abs(dx) * 1.5) {
               openNativeForVideo(s.video);
             }
           }, { passive: true, capture: true });
           document.addEventListener('touchcancel', function() { vfSwipeUp = null; }, { passive: true });
+
+          window.__vfNavigateHistory = function(direction) {
+            try {
+              if (typeof window.__vfSaveScrollBeforeHistoryNav === 'function') {
+                window.__vfSaveScrollBeforeHistoryNav();
+              }
+              window.__vfExpectScrollRestore = true;
+              if (direction < 0) history.back();
+              else if (direction > 0) history.forward();
+            } catch (_) {}
+          };
 
           document.addEventListener('webkitbeginfullscreen', function(e) {
             const target = e.target;
@@ -2029,10 +2048,12 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     @Published var isMuted = false
     @Published var isLandscape = false
     @Published var isTempFastSpeed = false
+    @Published var isSettingsMenuOpen = false
     @Published private(set) var isScrubbing = false
     @Published var errorMessage: String?
     @Published var seekFeedbackText: String?
     @Published var seekFeedbackIsForward = true
+    @Published var seekFeedbackPulseID: Int = 0
     @Published var aspectFeedbackText: String?
 
     static let availableRates: [Float] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
@@ -2211,6 +2232,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             self.isBuffering = !request.isLocalOfflineFile
             self.isPiPActive = false
             self.isTempFastSpeed = false
+            self.isSettingsMenuOpen = false
             self.aspectFeedbackText = nil
             self.currentTime = request.startTime
             self.duration = 0
@@ -2289,6 +2311,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             self.isBuffering = false
             self.isPiPActive = false
             self.isTempFastSpeed = false
+            self.isSettingsMenuOpen = false
             self.isScrubbing = false
             self.errorMessage = nil
             self.seekFeedbackText = nil
@@ -2326,8 +2349,18 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         scheduleAutoHideControls()
     }
 
+    func setSettingsMenuOpen(_ open: Bool) {
+        isSettingsMenuOpen = open
+        if open {
+            hideControlsWorkItem?.cancel()
+            showControls = true
+        } else {
+            scheduleAutoHideControls()
+        }
+    }
+
     func beginTemporaryFastSpeed() {
-        guard activeRequest != nil, errorMessage == nil, !isScrubbing, isPlaying, !isTempFastSpeed else { return }
+        guard activeRequest != nil, errorMessage == nil, !isScrubbing, !isSettingsMenuOpen, isPlaying, !isTempFastSpeed else { return }
         hideControlsWorkItem?.cancel()
         wasControlsVisibleBeforeFastSpeed = showControls
         showControls = false
@@ -2362,6 +2395,8 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             }
             seekFeedbackIsForward = step >= 0
             seekFeedbackText = "\(accumulatedSeekSeconds)s"
+            seekFeedbackPulseID &+= 1
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
 
             seekFeedbackWorkItem?.cancel()
             let item = DispatchWorkItem { [weak self] in
@@ -2369,7 +2404,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                 self?.accumulatedSeekSeconds = 0
             }
             seekFeedbackWorkItem = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.75, execute: item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.85, execute: item)
         } else {
             scheduleAutoHideControls()
         }
@@ -2426,9 +2461,9 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
 
     func scheduleAutoHideControls() {
         hideControlsWorkItem?.cancel()
-        guard isPlaying, !isScrubbing, !isTempFastSpeed, errorMessage == nil else { return }
+        guard isPlaying, !isScrubbing, !isTempFastSpeed, !isSettingsMenuOpen, errorMessage == nil else { return }
         let item = DispatchWorkItem { [weak self] in
-            guard let self = self, self.isPlaying, !self.isScrubbing, !self.isTempFastSpeed, self.errorMessage == nil else { return }
+            guard let self = self, self.isPlaying, !self.isScrubbing, !self.isTempFastSpeed, !self.isSettingsMenuOpen, self.errorMessage == nil else { return }
             self.showControls = false
         }
         hideControlsWorkItem = item
@@ -2715,6 +2750,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         DispatchQueue.main.async {
             self.pipSessionID = self.activeRequest?.id
             self.isRestoringFromPiP = false
+            self.isSettingsMenuOpen = false
             self.endTemporaryFastSpeed()
         }
     }
@@ -2781,17 +2817,66 @@ struct NativePlayerSurface: UIViewRepresentable {
     }
 }
 
-struct AirPlayRoutePickerView: UIViewRepresentable {
+struct AirPlayRoutePickerView: UIViewRepresentable, Equatable {
+    static func == (lhs: AirPlayRoutePickerView, rhs: AirPlayRoutePickerView) -> Bool {
+        true
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     func makeUIView(context: Context) -> AVRoutePickerView {
         let picker = AVRoutePickerView()
-        picker.tintColor = .white
-        picker.activeTintColor = UIColor(red: 1.0, green: 0.0, blue: 0.0, alpha: 1.0)
         picker.prioritizesVideoDevices = true
         picker.backgroundColor = .clear
+        picker.tintColor = .white
+        picker.activeTintColor = .white
+        context.coordinator.attach(to: picker)
         return picker
     }
 
-    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {
+    }
+
+    final class Coordinator: NSObject {
+        private weak var picker: AVRoutePickerView?
+        private var routeObserver: NSObjectProtocol?
+        private static let finderPink = UIColor(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0, alpha: 1.0)
+
+        func attach(to picker: AVRoutePickerView) {
+            self.picker = picker
+            applyRouteTint()
+            if routeObserver == nil {
+                routeObserver = NotificationCenter.default.addObserver(
+                    forName: AVAudioSession.routeChangeNotification,
+                    object: nil,
+                    queue: .main
+                ) { [weak self] _ in
+                    self?.applyRouteTint()
+                }
+            }
+        }
+
+        private func applyRouteTint() {
+            guard let picker else { return }
+            let isAirPlayVideoActive = AVAudioSession.sharedInstance().currentRoute.outputs.contains {
+                $0.portType == .airPlay
+            }
+            let targetActiveColor: UIColor = isAirPlayVideoActive ? Self.finderPink : .white
+            guard picker.activeTintColor != targetActiveColor else { return }
+            UIView.performWithoutAnimation {
+                picker.tintColor = .white
+                picker.activeTintColor = targetActiveColor
+            }
+        }
+
+        deinit {
+            if let routeObserver {
+                NotificationCenter.default.removeObserver(routeObserver)
+            }
+        }
+    }
 }
 
 struct PlayerGestureOverlay: UIViewRepresentable {
@@ -2937,11 +3022,16 @@ struct NativePlayerOverlayView: View {
                 )
                 .ignoresSafeArea()
 
-                // YouTube-style curved double-tap +/-10s seek ripple.
+                // Fluid YouTube-style expanding double-tap +/-10s seek ripple.
                 if let feedback = controller.seekFeedbackText {
-                    seekRippleOverlay(feedback: feedback, forward: controller.seekFeedbackIsForward, size: geo.size)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
+                    FluidSeekRippleView(
+                        feedback: feedback,
+                        forward: controller.seekFeedbackIsForward,
+                        pulseID: controller.seekFeedbackPulseID,
+                        size: geo.size
+                    )
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
                 }
 
                 // YouTube-style top pill for long-press "2x Speed >>" or pinch Fit/Fill feedback.
@@ -3031,6 +3121,23 @@ struct NativePlayerOverlayView: View {
                     .transition(.opacity)
                 }
 
+                // Playback Speed & Offline settings overlay (unaffected by 0.25s playback ticks).
+                if controller.isSettingsMenuOpen && controller.errorMessage == nil {
+                    ZStack(alignment: .bottom) {
+                        Color.black.opacity(0.45)
+                            .ignoresSafeArea()
+                            .onTapGesture {
+                                controller.setSettingsMenuOpen(false)
+                            }
+
+                        playerSettingsSheet
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 12)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    .zIndex(30)
+                }
+
                 // Error overlay with Retry & Web Player fallback.
                 if let err = controller.errorMessage {
                     VStack(spacing: 14) {
@@ -3076,7 +3183,7 @@ struct NativePlayerOverlayView: View {
             .simultaneousGesture(
                 DragGesture(minimumDistance: 24)
                     .onChanged { value in
-                        guard !controller.isScrubbing, !controller.isTempFastSpeed else { return }
+                        guard !controller.isScrubbing, !controller.isTempFastSpeed, !controller.isSettingsMenuOpen else { return }
                         let dy = value.translation.height
                         let dx = abs(value.translation.width)
                         if dy > 0 && dy > dx * 1.4 {
@@ -3103,34 +3210,151 @@ struct NativePlayerOverlayView: View {
         .animation(.easeInOut(duration: 0.15), value: controller.seekFeedbackText)
         .animation(.easeInOut(duration: 0.15), value: controller.isTempFastSpeed)
         .animation(.easeInOut(duration: 0.18), value: controller.aspectFeedbackText)
+        .animation(.easeInOut(duration: 0.2), value: controller.isSettingsMenuOpen)
         .animation(.easeInOut(duration: 0.2), value: offlineManager.statusBanner)
         .statusBarHidden(!controller.showControls && !controller.isPiPActive)
     }
 
-    private func seekRippleOverlay(feedback: String, forward: Bool, size: CGSize) -> some View {
-        let halfWidth = max(120, size.width * 0.48)
-        let circleDiameter = max(size.height * 1.15, halfWidth * 2.1)
-        return HStack(spacing: 0) {
-            if forward { Spacer(minLength: 0) }
-            ZStack {
-                Circle()
-                    .fill(Color.white.opacity(0.16))
-                    .frame(width: circleDiameter, height: circleDiameter)
-                    .offset(x: forward ? halfWidth * 0.35 : -halfWidth * 0.35)
+    private var playerSettingsSheet: some View {
+        let activeReq = controller.activeRequest
+        let currentDownload = activeReq.flatMap { offlineManager.activeDownload(for: $0.url) }
+        let savedOffline = activeReq.flatMap { offlineManager.savedItem(for: $0.url) }
+        let finderPink = Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0)
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Playback Settings")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.white)
+                Spacer()
+                Button {
+                    controller.setSettingsMenuOpen(false)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .frame(width: 28, height: 28)
+                        .background(Color.white.opacity(0.1), in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("PLAYBACK SPEED")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white.opacity(0.6))
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(NativePlayerController.availableRates, id: \.self) { rate in
+                            let selected = abs(controller.playbackRate - rate) < 0.01
+                            Button {
+                                controller.setPlaybackRate(rate)
+                                controller.setSettingsMenuOpen(false)
+                            } label: {
+                                Text(formatRate(rate))
+                                    .font(.footnote.weight(.bold).monospacedDigit())
+                                    .foregroundStyle(selected ? .black : .white)
+                                    .padding(.horizontal, 14)
+                                    .frame(height: 34)
+                                    .background(selected ? finderPink : Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            if let req = activeReq {
+                Divider().overlay(Color.white.opacity(0.12))
 
                 VStack(spacing: 6) {
-                    Image(systemName: forward ? "forward.fill" : "backward.fill")
-                        .font(.system(size: 24, weight: .bold))
-                    Text(forward ? "+\(feedback)" : "-\(feedback)")
-                        .font(.subheadline.weight(.bold).monospacedDigit())
+                    if req.isLocalOfflineFile {
+                        HStack(spacing: 10) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                            Text("Playing Offline Copy")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.white)
+                            Spacer()
+                        }
+                        .padding(.vertical, 6)
+                    } else if let dl = currentDownload {
+                        Button {
+                            offlineManager.cancelDownload(for: dl.url)
+                            controller.setSettingsMenuOpen(false)
+                        } label: {
+                            let pct = dl.expectedBytes > 0 ? " \(Int((dl.fractionCompleted * 100).rounded()))%" : ""
+                            HStack(spacing: 10) {
+                                Image(systemName: "xmark.circle")
+                                Text("Cancel Offline Save\(pct)")
+                                Spacer()
+                            }
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(finderPink)
+                            .padding(.vertical, 8)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    } else if savedOffline != nil {
+                        Button {
+                            offlineManager.delete(for: req.url)
+                            controller.setSettingsMenuOpen(false)
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "trash")
+                                Text("Remove Offline Copy")
+                                Spacer()
+                            }
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(finderPink)
+                            .padding(.vertical, 8)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Button {
+                            offlineManager.download(request: req)
+                            controller.setSettingsMenuOpen(false)
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "arrow.down.circle")
+                                Text("Save Offline")
+                                Spacer()
+                            }
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.white)
+                            .padding(.vertical, 8)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if !req.isLocalOfflineFile {
+                        Button {
+                            controller.setSettingsMenuOpen(false)
+                            controller.close(resumeInWeb: true)
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "safari")
+                                Text("Play in Web Player")
+                                Spacer()
+                            }
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.white)
+                            .padding(.vertical, 8)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
-                .foregroundStyle(.white)
             }
-            .frame(width: halfWidth, height: size.height)
-            .clipped()
-            if !forward { Spacer(minLength: 0) }
         }
-        .ignoresSafeArea()
+        .padding(16)
+        .frame(maxWidth: 420)
+        .background(Color(red: 22.0 / 255.0, green: 22.0 / 255.0, blue: 28.0 / 255.0).opacity(0.97), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.14), lineWidth: 1))
+        .shadow(color: .black.opacity(0.55), radius: 22, y: 8)
     }
 
     private var topBar: some View {
@@ -3191,60 +3415,12 @@ struct NativePlayerOverlayView: View {
             }
 
             AirPlayRoutePickerView()
+                .equatable()
                 .frame(width: 34, height: 34)
 
-            // Playback speed & Save Offline settings menu.
-            Menu {
-                Section("Playback Speed") {
-                    ForEach(NativePlayerController.availableRates, id: \.self) { rate in
-                        Button {
-                            controller.setPlaybackRate(rate)
-                        } label: {
-                            HStack {
-                                Text(formatRate(rate))
-                                if abs(controller.playbackRate - rate) < 0.01 {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if let req = activeReq {
-                    Divider()
-                    if req.isLocalOfflineFile {
-                        Label("Playing Offline Copy", systemImage: "checkmark.circle.fill")
-                    } else if let dl = currentDownload {
-                        Button(role: .destructive) {
-                            offlineManager.cancelDownload(for: dl.url)
-                        } label: {
-                            let pct = dl.expectedBytes > 0 ? " \(Int((dl.fractionCompleted * 100).rounded()))%" : ""
-                            Label("Cancel Offline Save\(pct)", systemImage: "xmark.circle")
-                        }
-                    } else if savedOffline != nil {
-                        Label("Saved Offline", systemImage: "checkmark.circle.fill")
-                        Button(role: .destructive) {
-                            offlineManager.delete(for: req.url)
-                        } label: {
-                            Label("Remove Offline Copy", systemImage: "trash")
-                        }
-                    } else {
-                        Button {
-                            offlineManager.download(request: req)
-                        } label: {
-                            Label("Save Offline", systemImage: "arrow.down.circle")
-                        }
-                    }
-
-                    if !req.isLocalOfflineFile {
-                        Divider()
-                        Button {
-                            controller.close(resumeInWeb: true)
-                        } label: {
-                            Label("Play in Web Player", systemImage: "safari")
-                        }
-                    }
-                }
+            // Dedicated button -> opens stable YouTube-style settings sheet (immune to 0.25s time updates).
+            Button {
+                controller.setSettingsMenuOpen(!controller.isSettingsMenuOpen)
             } label: {
                 HStack(spacing: 5) {
                     if abs(controller.playbackRate - 1.0) >= 0.01 {
@@ -3254,11 +3430,17 @@ struct NativePlayerOverlayView: View {
                     Image(systemName: savedOffline != nil ? "checkmark.circle.fill" : "gearshape")
                         .font(.system(size: 16, weight: .semibold))
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(controller.isSettingsMenuOpen ? Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0) : .white)
                 .padding(.horizontal, abs(controller.playbackRate - 1.0) >= 0.01 ? 10 : 8)
                 .frame(height: 34)
-                .background(Color.white.opacity(0.14), in: Capsule())
+                .background(
+                    controller.isSettingsMenuOpen
+                        ? Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0).opacity(0.22)
+                        : Color.white.opacity(0.14),
+                    in: Capsule()
+                )
             }
+            .buttonStyle(.plain)
         }
     }
 
@@ -3421,6 +3603,128 @@ struct NativePlayerOverlayView: View {
             return String(format: "%d:%02d:%02d", h, m, s)
         }
         return String(format: "%d:%02d", m, s)
+    }
+}
+
+struct FluidSeekRippleView: View {
+    let feedback: String
+    let forward: Bool
+    let pulseID: Int
+    let size: CGSize
+
+    @State private var waveScale: CGFloat = 0.25
+    @State private var waveOpacity: Double = 0.0
+    @State private var activeChevron: Int = -1
+    @State private var badgeScale: CGFloat = 0.92
+    @State private var chevronWorkItems: [DispatchWorkItem] = []
+
+    private let finderPink = Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0)
+
+    var body: some View {
+        let halfWidth = max(128, size.width * 0.48)
+        let arcDiameter = max(size.height * 1.18, halfWidth * 2.15)
+        let waveDiameter = max(size.height * 0.92, halfWidth * 1.55)
+
+        HStack(spacing: 0) {
+            if forward { Spacer(minLength: 0) }
+
+            ZStack {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [
+                                finderPink.opacity(0.22),
+                                Color.white.opacity(0.14),
+                                Color.black.opacity(0.18)
+                            ],
+                            center: forward ? .trailing : .leading,
+                            startRadius: 16,
+                            endRadius: arcDiameter * 0.52
+                        )
+                    )
+                    .frame(width: arcDiameter, height: arcDiameter)
+                    .offset(x: forward ? halfWidth * 0.34 : -halfWidth * 0.34)
+
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [
+                                finderPink.opacity(0.32),
+                                Color.white.opacity(0.18),
+                                Color.clear
+                            ],
+                            center: .center,
+                            startRadius: 4,
+                            endRadius: waveDiameter * 0.5
+                        )
+                    )
+                    .frame(width: waveDiameter, height: waveDiameter)
+                    .scaleEffect(waveScale)
+                    .opacity(waveOpacity)
+
+                VStack(spacing: 7) {
+                    HStack(spacing: 2) {
+                        ForEach(0..<3, id: \.self) { idx in
+                            let stepIndex = forward ? idx : (2 - idx)
+                            let isLit = activeChevron == stepIndex
+                            Image(systemName: forward ? "chevron.right" : "chevron.left")
+                                .font(.system(size: 18, weight: .heavy))
+                                .foregroundStyle(isLit ? finderPink : .white)
+                                .opacity(isLit ? 1.0 : 0.38)
+                                .scaleEffect(isLit ? 1.18 : 0.94)
+                                .animation(.easeOut(duration: 0.16), value: activeChevron)
+                        }
+                    }
+
+                    Text(forward ? "+\(feedback)" : "-\(feedback)")
+                        .font(.subheadline.weight(.bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.65), radius: 4, y: 1)
+                        .scaleEffect(badgeScale)
+                }
+            }
+            .frame(width: halfWidth, height: size.height)
+            .clipped()
+
+            if !forward { Spacer(minLength: 0) }
+        }
+        .ignoresSafeArea()
+        .onAppear { triggerPulse() }
+        .onChange(of: pulseID) { _ in triggerPulse() }
+        .onDisappear { cancelChevronWork() }
+    }
+
+    private func cancelChevronWork() {
+        chevronWorkItems.forEach { $0.cancel() }
+        chevronWorkItems.removeAll()
+    }
+
+    private func triggerPulse() {
+        cancelChevronWork()
+
+        waveScale = 0.22
+        waveOpacity = 0.85
+        badgeScale = 1.12
+        withAnimation(.easeOut(duration: 0.46)) {
+            waveScale = 1.38
+            waveOpacity = 0.0
+        }
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.72)) {
+            badgeScale = 1.0
+        }
+
+        for step in 0..<3 {
+            let item = DispatchWorkItem {
+                activeChevron = step
+            }
+            chevronWorkItems.append(item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(step) * 0.085, execute: item)
+        }
+        let reset = DispatchWorkItem {
+            activeChevron = -1
+        }
+        chevronWorkItems.append(reset)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.38, execute: reset)
     }
 }
 
