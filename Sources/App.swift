@@ -4307,12 +4307,14 @@ private struct PantsPullLoadingView: View {
                                 .stroke(Color(white: 0.75), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
 
                                 Path { p in
-                                    p.move(to: CGPoint(x: 57, y: 53))
-                                    p.addCurve(to: CGPoint(x: 57, y: 66), control1: CGPoint(x: 59, y: 59), control2: CGPoint(x: 59, y: 63))
-                                    p.move(to: CGPoint(x: 63, y: 53))
-                                    p.addCurve(to: CGPoint(x: 63, y: 66), control1: CGPoint(x: 61, y: 59), control2: CGPoint(x: 61, y: 63))
+                                    p.move(to: CGPoint(x: 54, y: 50))
+                                    p.addCurve(to: CGPoint(x: 60, y: 64), control1: CGPoint(x: 57, y: 55), control2: CGPoint(x: 59, y: 60))
+                                    p.move(to: CGPoint(x: 66, y: 50))
+                                    p.addCurve(to: CGPoint(x: 60, y: 64), control1: CGPoint(x: 63, y: 55), control2: CGPoint(x: 61, y: 60))
+                                    p.move(to: CGPoint(x: 60, y: 64))
+                                    p.addLine(to: CGPoint(x: 60, y: 67))
                                 }
-                                .stroke(Color.white, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+                                .stroke(Color(white: 0.90), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
 
                                 Circle()
                                     .fill(pink)
