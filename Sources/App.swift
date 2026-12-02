@@ -11,7 +11,7 @@ import UIKit
 // MARK: - App Entry, Orientation & Background URLSession Delegate
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
-    static var orientationLock: UIInterfaceOrientationMask = .allButUpsideDown
+    static var orientationLock: UIInterfaceOrientationMask = .portrait
 
     func application(
         _ application: UIApplication,
@@ -1541,6 +1541,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             if (!window.__vfNativePlayerEnabled) return false;
             const v = document.querySelector('video.preview-player') || window.__vfLastVideoEl;
             if (!(v instanceof HTMLVideoElement) || !v.isConnected) return false;
+            if (v.paused || v.ended) return false;
             if (isPreviewOrInlineVideo(v)) return false;
             const rect = v.getBoundingClientRect ? v.getBoundingClientRect() : null;
             if (!rect || rect.width < 80 || rect.height < 60) return false;
@@ -2233,10 +2234,8 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         player.replaceCurrentItem(with: nil)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
 
-        if isLandscape {
-            requestOrientation(.portrait)
-        }
-        AppDelegate.orientationLock = .allButUpsideDown
+        AppDelegate.orientationLock = .portrait
+        requestOrientation(.portrait)
 
         DispatchQueue.main.async {
             self.activeRequest = nil
@@ -2467,7 +2466,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
             guard let self = self else { return }
             if self.activeRequest == nil {
-                AppDelegate.orientationLock = .allButUpsideDown
+                AppDelegate.orientationLock = .portrait
             }
             self.refreshOrientationState()
         }
