@@ -1128,17 +1128,47 @@ final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
 
 // MARK: - WebView Store & JS Bridge
 
+private final class ClosureScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    private let handler: (WKScriptMessage) -> Void
+
+    init(_ handler: @escaping (WKScriptMessage) -> Void) {
+        self.handler = handler
+    }
+
+    func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage
+    ) {
+        handler(message)
+    }
+}
+
 final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UIGestureRecognizerDelegate {
-    @Published var isLoading = false
+    @Published var isLoading = false {
+        didSet {
+            if !isLoading && (isPullRefreshing || pullRefreshProgress > 0) {
+                isPullRefreshing = false
+                pullRefreshProgress = 0
+                pullThresholdReached = false
+            }
+        }
+    }
     @Published var errorMessage: String?
     @Published var showSettings = false
     @Published var capturedFinderToken: String = UserDefaults.standard.string(forKey: "capturedFinderToken") ?? ""
+    @Published var pullRefreshProgress: CGFloat = 0
+    @Published var isPullRefreshing = false
 
     let webView: WKWebView
     var onOpenNativePlayer: ((NativeVideoRequest) -> Void)?
     var onJSRequestBackgroundUpload: ((String?, String?) -> Void)?
 
+    // Kept unattached so WKWebView's fixed topbar never shifts from UIRefreshControl contentInset mutations.
     private let refreshControl = UIRefreshControl()
+    private var scrollOffsetObservation: NSKeyValueObservation?
+    private var pullThresholdReached = false
+    private var isPullToRefreshAllowed = true
+    private var isScrollLocked = false
     private var lastRequestedURL: String = ""
     private var nativePlayerEnabled: Bool
     private var activePickerCoordinator: NativeMediaPickerCoordinator?
@@ -1146,6 +1176,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     private static let openPlayerHandler = "openNativePlayer"
     private static let syncAuthHandler = "syncAuth"
     private static let backgroundUploadHandler = "openBackgroundUpload"
+    private static let uiStateHandler = "uiState"
 
     init(initialURL: String, matchFirefoxUA: Bool, useNativePlayer: Bool) {
         self.nativePlayerEnabled = useNativePlayer
@@ -1178,20 +1209,27 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         userContentController.add(weakProxy, name: Self.openPlayerHandler)
         userContentController.add(weakProxy, name: Self.syncAuthHandler)
         userContentController.add(weakProxy, name: Self.backgroundUploadHandler)
+        let uiStateProxy = ClosureScriptMessageHandler { [weak self] message in
+            self?.handleUIStateMessage(message.body)
+        }
+        userContentController.add(uiStateProxy, name: Self.uiStateHandler)
 
-        let bgColor = UIColor(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 20.0 / 255.0, alpha: 1.0)
+        let bgColor = UIColor(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0, alpha: 1.0)
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
         webView.isOpaque = false
         webView.backgroundColor = bgColor
         webView.scrollView.backgroundColor = bgColor
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.scrollView.automaticallyAdjustsScrollIndicatorInsets = false
         webView.scrollView.bounces = true
         webView.scrollView.alwaysBounceVertical = true
 
-        refreshControl.tintColor = .white
-        refreshControl.addTarget(self, action: #selector(handlePullToRefresh(_:)), for: .valueChanged)
-        webView.scrollView.refreshControl = refreshControl
+        // Overlay-driven pull-to-refresh via KVO keeps fixed top/bottom docks rock-solid with zero contentInset shift.
+        scrollOffsetObservation = webView.scrollView.observe(\.contentOffset, options: [.new]) { [weak self] scrollView, _ in
+            self?.handleScrollOffsetChange(scrollView)
+        }
 
         // 3-finger double-tap opens Settings anytime, even when connected.
         let settingsTap = UITapGestureRecognizer(target: self, action: #selector(openSettingsFromGesture))
@@ -1205,10 +1243,66 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     }
 
     deinit {
+        scrollOffsetObservation?.invalidate()
         let controller = webView.configuration.userContentController
         controller.removeScriptMessageHandler(forName: Self.openPlayerHandler)
         controller.removeScriptMessageHandler(forName: Self.syncAuthHandler)
         controller.removeScriptMessageHandler(forName: Self.backgroundUploadHandler)
+        controller.removeScriptMessageHandler(forName: Self.uiStateHandler)
+    }
+
+    private func handleUIStateMessage(_ body: Any) {
+        guard let dict = body as? [String: Any] else { return }
+        let guideOpen = dict["guideOpen"] as? Bool ?? false
+        let disablePullRefresh = dict["disablePullRefresh"] as? Bool ?? false
+        DispatchQueue.main.async {
+            self.isScrollLocked = guideOpen
+            self.isPullToRefreshAllowed = !guideOpen && !disablePullRefresh
+            self.webView.scrollView.isScrollEnabled = !guideOpen
+            self.webView.scrollView.bounces = !guideOpen && !disablePullRefresh
+            if !self.isPullToRefreshAllowed {
+                self.pullThresholdReached = false
+                if !self.isPullRefreshing {
+                    self.pullRefreshProgress = 0
+                }
+            }
+        }
+    }
+
+    private func handleScrollOffsetChange(_ scrollView: UIScrollView) {
+        guard isPullToRefreshAllowed, !isScrollLocked, !isPullRefreshing else { return }
+        let pull = -scrollView.contentOffset.y
+        if scrollView.isDragging {
+            if pull > 10 {
+                let progress = min(1.0, max(0.0, (pull - 10.0) / 68.0))
+                if abs(progress - pullRefreshProgress) > 0.01 {
+                    pullRefreshProgress = progress
+                }
+                if progress >= 1.0 && !pullThresholdReached {
+                    pullThresholdReached = true
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                } else if progress < 0.92 && pullThresholdReached {
+                    pullThresholdReached = false
+                }
+            } else if pullRefreshProgress > 0 {
+                pullRefreshProgress = 0
+                pullThresholdReached = false
+            }
+        } else if pullThresholdReached {
+            pullThresholdReached = false
+            isPullRefreshing = true
+            pullRefreshProgress = 1.0
+            handlePullToRefresh(refreshControl)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self = self else { return }
+                if !self.isLoading && self.isPullRefreshing {
+                    self.isPullRefreshing = false
+                    self.pullRefreshProgress = 0
+                }
+            }
+        } else if pullRefreshProgress > 0 {
+            pullRefreshProgress = 0
+        }
     }
 
     private static func makeBridgeScript(enabled: Bool) -> String {
@@ -1351,15 +1445,47 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             return 'Video';
           }
 
-          function isMainPlayerVideo(video) {
-            if (!(video instanceof HTMLVideoElement)) return false;
-            if (video.dataset && video.dataset.vfBypassNative === '1') return false;
-            // Skip tiny muted card hover previews.
-            if (!video.controls && video.muted) {
-              const rect = video.getBoundingClientRect ? video.getBoundingClientRect() : null;
-              if (!rect || (rect.width < 280 && rect.height < 180)) return false;
+          function isPreviewOrInlineVideo(video) {
+            if (!(video instanceof HTMLVideoElement)) return true;
+            if ((video.dataset && video.dataset.vfBypassNative === '1') || video.getAttribute('data-vf-bypass-native') === '1') {
+              return true;
             }
-            return true;
+            if (video.classList.contains('hover-video') || video.classList.contains('yt-short-video')) {
+              return true;
+            }
+            if (video.closest && video.closest('.thumb, .yt-thumb, .yt-home-short-poster, .peek-media, .nested-peek, .highlight-card, .yt-short-frame, .preview-card')) {
+              return true;
+            }
+            if (!video.controls && (video.muted || video.defaultMuted || video.getAttribute('aria-hidden') === 'true')) {
+              return true;
+            }
+            return false;
+          }
+
+          function isMainPlayerVideo(video) {
+            if (isPreviewOrInlineVideo(video)) return false;
+            return Boolean(video.controls || video.classList.contains('preview-player'));
+          }
+
+          function pushUIState() {
+            try {
+              if (!window.webkit || !window.webkit.messageHandlers || !window.webkit.messageHandlers.uiState || !document.body) return;
+              const guideOpen = document.body.classList.contains('yt-guide-open');
+              const page = document.body.dataset ? document.body.dataset.youtubePage : '';
+              const modalOpen = Boolean(document.querySelector('dialog[open]'));
+              window.webkit.messageHandlers.uiState.postMessage({
+                guideOpen: guideOpen,
+                disablePullRefresh: guideOpen || page === 'shorts' || modalOpen
+              });
+            } catch (_) {}
+          }
+
+          function installUIStateObserver() {
+            if (!document.body || window.__vfUIStateObserver) return;
+            pushUIState();
+            const obs = new MutationObserver(pushUIState);
+            obs.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-youtube-page'] });
+            window.__vfUIStateObserver = obs;
           }
 
           function openNativeForVideo(video) {
@@ -1421,9 +1547,11 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
           };
 
           document.addEventListener('DOMContentLoaded', function() {
+            installUIStateObserver();
             setTimeout(probeAuthToken, 400);
           });
           window.addEventListener('load', function() {
+            installUIStateObserver();
             setTimeout(probeAuthToken, 600);
           });
 
@@ -1437,6 +1565,10 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
           document.addEventListener('webkitbeginfullscreen', function(e) {
             const target = e.target;
             if (target instanceof HTMLVideoElement) {
+              if (isPreviewOrInlineVideo(target)) {
+                try { target.webkitExitFullscreen && target.webkitExitFullscreen(); } catch (_) {}
+                return;
+              }
               if (openNativeForVideo(target)) {
                 try { target.webkitExitFullscreen && target.webkitExitFullscreen(); } catch (_) {}
               }
@@ -1807,11 +1939,14 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     @Published var isPiPPossible = false
     @Published var isAspectFill = false
     @Published var isLandscape = false
+    @Published var isTempFastSpeed = false
+    @Published private(set) var isScrubbing = false
     @Published var errorMessage: String?
     @Published var seekFeedbackText: String?
     @Published var seekFeedbackIsForward = true
+    @Published var aspectFeedbackText: String?
 
-    static let availableRates: [Float] = [1.0, 1.25, 1.5, 2.0]
+    static let availableRates: [Float] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
 
     let player = AVPlayer()
     var onTimeSync: ((Double) -> Void)?
@@ -1820,14 +1955,17 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     private weak var attachedLayer: AVPlayerLayer?
     private var pipController: AVPictureInPictureController?
     private var pipPossibleObservation: NSKeyValueObservation?
+    private var pipSessionID: UUID?
+    private var isRestoringFromPiP = false
     private var playerObservations: [NSKeyValueObservation] = []
     private var itemObservations: [NSKeyValueObservation] = []
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var hideControlsWorkItem: DispatchWorkItem?
     private var seekFeedbackWorkItem: DispatchWorkItem?
+    private var aspectFeedbackWorkItem: DispatchWorkItem?
     private var accumulatedSeekSeconds: Int = 0
-    private var isScrubbing = false
+    private var wasControlsVisibleBeforeFastSpeed = false
     private var remoteCommandsConfigured = false
     private var lastSyncedWebTime: Double = -10
 
@@ -1847,35 +1985,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         }
     }
 
-    func attach(playerLayer: AVPlayerLayer) {
-        playerLayer.player = player
-        playerLayer.videoGravity = isAspectFill ? .resizeAspectFill : .resizeAspect
-
-        guard attachedLayer !== playerLayer else { return }
-        attachedLayer = playerLayer
-
-        pipPossibleObservation?.invalidate()
-        pipPossibleObservation = nil
-        pipController = nil
-
-        if AVPictureInPictureController.isPictureInPictureSupported(),
-           let pip = AVPictureInPictureController(playerLayer: playerLayer) {
-            pip.delegate = self
-            pip.canStartPictureInPictureAutomaticallyFromInline = true
-            pipController = pip
-            pipPossibleObservation = pip.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] ctrl, _ in
-                DispatchQueue.main.async {
-                    self?.isPiPPossible = ctrl.isPictureInPicturePossible
-                }
-            }
-        } else {
-            DispatchQueue.main.async {
-                self.isPiPPossible = false
-            }
-        }
-    }
-
-    func open(_ request: NativeVideoRequest) {
+    private func activatePlaybackAudioSession() {
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .moviePlayback, options: [])
@@ -1883,16 +1993,62 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         } catch {
             // Continue playback even if session activation logs an error.
         }
+    }
 
+    func attach(playerLayer: AVPlayerLayer) {
+        playerLayer.player = player
+        playerLayer.videoGravity = isAspectFill ? .resizeAspectFill : .resizeAspect
+
+        guard attachedLayer !== playerLayer else { return }
+        if pipController?.isPictureInPictureActive == true {
+            return
+        }
+        attachedLayer = playerLayer
+
+        pipPossibleObservation?.invalidate()
+        pipPossibleObservation = nil
+        pipController = nil
+
+        configurePiPController(for: playerLayer)
+    }
+
+    private func configurePiPController(for playerLayer: AVPlayerLayer) {
+        guard AVPictureInPictureController.isPictureInPictureSupported(),
+              let pip = AVPictureInPictureController(playerLayer: playerLayer) else {
+            DispatchQueue.main.async {
+                self.isPiPPossible = false
+            }
+            return
+        }
+        pip.delegate = self
+        pip.canStartPictureInPictureAutomaticallyFromInline = true
+        pip.requiresLinearPlayback = false
+        pipController = pip
+        pipPossibleObservation = pip.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] ctrl, _ in
+            DispatchQueue.main.async {
+                self?.isPiPPossible = ctrl.isPictureInPicturePossible
+            }
+        }
+    }
+
+    func open(_ request: NativeVideoRequest) {
+        activatePlaybackAudioSession()
         configureRemoteCommandsIfNeeded()
         clearItemObservers()
         lastSyncedWebTime = -10
+
+        if pipController?.isPictureInPictureActive == true {
+            isRestoringFromPiP = true
+            pipController?.stopPictureInPicture()
+        }
 
         DispatchQueue.main.async {
             self.activeRequest = request
             self.errorMessage = nil
             self.isBuffering = !request.isLocalOfflineFile
             self.isPiPActive = false
+            self.isTempFastSpeed = false
+            self.aspectFeedbackText = nil
             self.currentTime = request.startTime
             self.duration = 0
             self.bufferedDuration = 0
@@ -1936,7 +2092,10 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         let wasLocalOffline = activeRequest?.isLocalOfflineFile ?? false
         hideControlsWorkItem?.cancel()
         seekFeedbackWorkItem?.cancel()
+        aspectFeedbackWorkItem?.cancel()
 
+        isRestoringFromPiP = false
+        pipSessionID = nil
         if pipController?.isPictureInPictureActive == true {
             pipController?.stopPictureInPicture()
         }
@@ -1956,8 +2115,11 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             self.isPlaying = false
             self.isBuffering = false
             self.isPiPActive = false
+            self.isTempFastSpeed = false
+            self.isScrubbing = false
             self.errorMessage = nil
             self.seekFeedbackText = nil
+            self.aspectFeedbackText = nil
             if !wasLocalOffline {
                 self.onDismiss?(finalTime, resumeInWeb)
             }
@@ -1969,6 +2131,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             player.pause()
             showControlsTemporarily(autoHide: false)
         } else {
+            activatePlaybackAudioSession()
             if duration > 0 && currentTime >= duration - 0.5 {
                 player.seek(to: .zero) { [weak self] _ in
                     guard let self = self else { return }
@@ -1983,11 +2146,32 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
 
     func setPlaybackRate(_ rate: Float) {
         playbackRate = rate
-        if isPlaying {
+        if isPlaying && !isTempFastSpeed {
             player.rate = rate
         }
         updateNowPlayingInfo()
         scheduleAutoHideControls()
+    }
+
+    func beginTemporaryFastSpeed() {
+        guard activeRequest != nil, errorMessage == nil, !isScrubbing, isPlaying, !isTempFastSpeed else { return }
+        hideControlsWorkItem?.cancel()
+        wasControlsVisibleBeforeFastSpeed = showControls
+        showControls = false
+        isTempFastSpeed = true
+        player.rate = 2.0
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    func endTemporaryFastSpeed() {
+        guard isTempFastSpeed else { return }
+        isTempFastSpeed = false
+        if isPlaying {
+            player.rate = playbackRate
+        }
+        if wasControlsVisibleBeforeFastSpeed {
+            showControlsTemporarily(autoHide: true)
+        }
     }
 
     func seek(by delta: Double, showBadge: Bool = false) {
@@ -2069,26 +2253,48 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
 
     func scheduleAutoHideControls() {
         hideControlsWorkItem?.cancel()
-        guard isPlaying, !isScrubbing, errorMessage == nil else { return }
+        guard isPlaying, !isScrubbing, !isTempFastSpeed, errorMessage == nil else { return }
         let item = DispatchWorkItem { [weak self] in
-            guard let self = self, self.isPlaying, !self.isScrubbing, self.errorMessage == nil else { return }
+            guard let self = self, self.isPlaying, !self.isScrubbing, !self.isTempFastSpeed, self.errorMessage == nil else { return }
             self.showControls = false
         }
         hideControlsWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: item)
     }
 
-    func toggleAspectFill() {
-        isAspectFill.toggle()
-        attachedLayer?.videoGravity = isAspectFill ? .resizeAspectFill : .resizeAspect
+    func setAspectFill(_ fill: Bool, showBadge: Bool = false) {
+        guard isAspectFill != fill || !showBadge else { return }
+        isAspectFill = fill
+        attachedLayer?.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+        if showBadge {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            aspectFeedbackText = fill ? "Zoomed to fill" : "Original"
+            aspectFeedbackWorkItem?.cancel()
+            let item = DispatchWorkItem { [weak self] in
+                self?.aspectFeedbackText = nil
+            }
+            aspectFeedbackWorkItem = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.1, execute: item)
+        }
         scheduleAutoHideControls()
     }
 
+    func toggleAspectFill() {
+        setAspectFill(!isAspectFill, showBadge: true)
+    }
+
     func togglePictureInPicture() {
+        activatePlaybackAudioSession()
+        if pipController == nil, let layer = attachedLayer {
+            configurePiPController(for: layer)
+        }
         guard let pip = pipController else { return }
         if pip.isPictureInPictureActive {
+            isRestoringFromPiP = true
             pip.stopPictureInPicture()
         } else if pip.isPictureInPicturePossible {
+            pipSessionID = activeRequest?.id
+            isRestoringFromPiP = false
             pip.startPictureInPicture()
         }
     }
@@ -2162,6 +2368,9 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                 case .paused:
                     self.isPlaying = false
                     self.isBuffering = false
+                    if self.isTempFastSpeed {
+                        self.isTempFastSpeed = false
+                    }
                 @unknown default:
                     break
                 }
@@ -2222,6 +2431,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             queue: .main
         ) { [weak self] _ in
             self?.isPlaying = false
+            self?.isTempFastSpeed = false
             self?.showControls = true
         }
     }
@@ -2243,6 +2453,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         center.playCommand.isEnabled = true
         center.playCommand.addTarget { [weak self] _ in
             guard let self = self, self.activeRequest != nil else { return .noActionableNowPlayingItem }
+            self.activatePlaybackAudioSession()
             self.player.playImmediately(atRate: self.playbackRate)
             return .success
         }
@@ -2287,7 +2498,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: req.title,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? playbackRate : 0.0
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? (isTempFastSpeed ? 2.0 : playbackRate) : 0.0
         ]
         if duration > 0 {
             info[MPMediaItemPropertyPlaybackDuration] = duration
@@ -2297,6 +2508,14 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
 
     // MARK: - AVPictureInPictureControllerDelegate
 
+    func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+        DispatchQueue.main.async {
+            self.pipSessionID = self.activeRequest?.id
+            self.isRestoringFromPiP = false
+            self.endTemporaryFastSpeed()
+        }
+    }
+
     func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         DispatchQueue.main.async {
             self.isPiPActive = true
@@ -2305,7 +2524,14 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
 
     func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         DispatchQueue.main.async {
+            let wasRestoring = self.isRestoringFromPiP
+            let stoppedSession = self.pipSessionID
+            self.isRestoringFromPiP = false
+            self.pipSessionID = nil
             self.isPiPActive = false
+            if !wasRestoring, let stoppedSession, self.activeRequest?.id == stoppedSession {
+                self.close(resumeInWeb: false)
+            }
         }
     }
 
@@ -2315,6 +2541,8 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     ) {
         DispatchQueue.main.async {
             self.isPiPActive = false
+            self.isRestoringFromPiP = false
+            self.pipSessionID = nil
         }
     }
 
@@ -2323,14 +2551,17 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
     ) {
         DispatchQueue.main.async {
+            self.isRestoringFromPiP = true
             self.isPiPActive = false
             self.showControlsTemporarily(autoHide: true)
-            completionHandler(true)
+            DispatchQueue.main.async {
+                completionHandler(true)
+            }
         }
     }
 }
 
-// MARK: - Native Player Surface & YouTube-Style Overlay UI
+// MARK: - Native Player Surface, AirPlay, Gesture Layer & YouTube-Style Overlay UI
 
 struct NativePlayerSurface: UIViewRepresentable {
     @ObservedObject var controller: NativePlayerController
@@ -2347,6 +2578,121 @@ struct NativePlayerSurface: UIViewRepresentable {
     }
 }
 
+struct AirPlayRoutePickerView: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.tintColor = .white
+        picker.activeTintColor = UIColor(red: 1.0, green: 0.0, blue: 0.0, alpha: 1.0)
+        picker.prioritizesVideoDevices = true
+        picker.backgroundColor = .clear
+        return picker
+    }
+
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}
+
+struct PlayerGestureOverlay: UIViewRepresentable {
+    var onTap: (CGPoint, CGSize) -> Void
+    var onLongPressChanged: (Bool) -> Void
+    var onPinchZoom: (Bool) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onTap: onTap, onLongPressChanged: onLongPressChanged, onPinchZoom: onPinchZoom)
+    }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        view.isMultipleTouchEnabled = true
+
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
+        tap.numberOfTapsRequired = 1
+        tap.cancelsTouchesInView = false
+        tap.delegate = context.coordinator
+
+        let longPress = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleLongPress(_:)))
+        longPress.minimumPressDuration = 0.35
+        longPress.allowableMovement = 22
+        longPress.cancelsTouchesInView = false
+        longPress.delegate = context.coordinator
+
+        let pinch = UIPinchGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePinch(_:)))
+        pinch.cancelsTouchesInView = false
+        pinch.delegate = context.coordinator
+
+        view.addGestureRecognizer(tap)
+        view.addGestureRecognizer(longPress)
+        view.addGestureRecognizer(pinch)
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.onTap = onTap
+        context.coordinator.onLongPressChanged = onLongPressChanged
+        context.coordinator.onPinchZoom = onPinchZoom
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var onTap: (CGPoint, CGSize) -> Void
+        var onLongPressChanged: (Bool) -> Void
+        var onPinchZoom: (Bool) -> Void
+        private var pinchHandled = false
+
+        init(
+            onTap: @escaping (CGPoint, CGSize) -> Void,
+            onLongPressChanged: @escaping (Bool) -> Void,
+            onPinchZoom: @escaping (Bool) -> Void
+        ) {
+            self.onTap = onTap
+            self.onLongPressChanged = onLongPressChanged
+            self.onPinchZoom = onPinchZoom
+        }
+
+        @objc func handleTap(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended, let view = recognizer.view else { return }
+            onTap(recognizer.location(in: view), view.bounds.size)
+        }
+
+        @objc func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+            switch recognizer.state {
+            case .began:
+                onLongPressChanged(true)
+            case .ended, .cancelled, .failed:
+                onLongPressChanged(false)
+            default:
+                break
+            }
+        }
+
+        @objc func handlePinch(_ recognizer: UIPinchGestureRecognizer) {
+            switch recognizer.state {
+            case .began:
+                pinchHandled = false
+            case .changed:
+                guard !pinchHandled else { return }
+                if recognizer.scale > 1.14 {
+                    pinchHandled = true
+                    onPinchZoom(true)
+                } else if recognizer.scale < 0.88 {
+                    pinchHandled = true
+                    onPinchZoom(false)
+                }
+            case .ended, .cancelled, .failed:
+                pinchHandled = false
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            otherGestureRecognizer is UIPanGestureRecognizer
+        }
+    }
+}
+
 struct NativePlayerOverlayView: View {
     @ObservedObject var controller: NativePlayerController
     @ObservedObject var offlineManager: OfflineVideoManager
@@ -2358,45 +2704,70 @@ struct NativePlayerOverlayView: View {
 
     var body: some View {
         GeometryReader { geo in
+            let dismissProgress = min(1.0, max(0.0, dragOffset / 300.0))
+
             ZStack {
                 Color.black
                     .ignoresSafeArea()
-                    .opacity(Double(max(0.25, 1.0 - (dragOffset / 320.0))))
+                    .opacity(Double(max(0.2, 1.0 - (dismissProgress * 0.75))))
 
                 NativePlayerSurface(controller: controller)
                     .ignoresSafeArea()
 
-                // Tap layer: single-tap toggles controls; double-tap left/right seeks -10s/+10s.
-                Color.clear
-                    .contentShape(Rectangle())
-                    .gesture(
-                        SpatialTapGesture(count: 1)
-                            .onEnded { value in
-                                handleSurfaceTap(at: value.location, in: geo.size)
-                            }
-                    )
+                // Native UIKit gesture surface: tap/double-tap seek, hold-for-2x speed, pinch-to-zoom Fit/Fill.
+                PlayerGestureOverlay(
+                    onTap: { location, size in
+                        handleSurfaceTap(at: location, in: size)
+                    },
+                    onLongPressChanged: { active in
+                        if active {
+                            pendingSingleTap?.cancel()
+                            pendingSingleTap = nil
+                            controller.beginTemporaryFastSpeed()
+                        } else {
+                            controller.endTemporaryFastSpeed()
+                        }
+                    },
+                    onPinchZoom: { fill in
+                        controller.setAspectFill(fill, showBadge: true)
+                    }
+                )
+                .ignoresSafeArea()
 
-                // Double-tap seek visual indicator (YouTube-style left/right badge).
+                // YouTube-style curved double-tap +/-10s seek ripple.
                 if let feedback = controller.seekFeedbackText {
-                    HStack {
-                        if controller.seekFeedbackIsForward { Spacer() }
-                        VStack(spacing: 6) {
-                            Image(systemName: controller.seekFeedbackIsForward ? "goforward.10" : "gobackward.10")
-                                .font(.system(size: 28, weight: .semibold))
-                            Text(controller.seekFeedbackIsForward ? "+\(feedback)" : "-\(feedback)")
-                                .font(.footnote.weight(.bold).monospacedDigit())
+                    seekRippleOverlay(feedback: feedback, forward: controller.seekFeedbackIsForward, size: geo.size)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+
+                // YouTube-style top pill for long-press "2x Speed >>" or pinch Fit/Fill feedback.
+                if controller.isTempFastSpeed || controller.aspectFeedbackText != nil {
+                    VStack {
+                        HStack(spacing: 6) {
+                            if controller.isTempFastSpeed {
+                                Text("2x Speed")
+                                    .font(.caption.weight(.bold))
+                                Image(systemName: "forward.fill")
+                                    .font(.system(size: 10, weight: .bold))
+                            } else if let aspectText = controller.aspectFeedbackText {
+                                Text(aspectText)
+                                    .font(.caption.weight(.bold))
+                            }
                         }
                         .foregroundStyle(.white)
-                        .frame(width: 96, height: 96)
-                        .background(Color.black.opacity(0.55), in: Circle())
-                        .padding(.horizontal, 36)
-                        if !controller.seekFeedbackIsForward { Spacer() }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(Color.black.opacity(0.72), in: Capsule())
+                        .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.5))
+                        .padding(.top, 16)
+                        Spacer()
                     }
                     .allowsHitTesting(false)
                     .transition(.opacity)
                 }
 
-                // Buffering spinner when overlay is hidden.
+                // Buffering spinner when controls are hidden.
                 if controller.isBuffering && !controller.showControls && controller.errorMessage == nil {
                     ProgressView()
                         .scaleEffect(1.3)
@@ -2404,28 +2775,32 @@ struct NativePlayerOverlayView: View {
                         .allowsHitTesting(false)
                 }
 
-                // Main YouTube-style overlay controls.
-                if controller.showControls && controller.errorMessage == nil {
+                // Main YouTube iOS-style translucent scrim + controls.
+                if controller.showControls && controller.errorMessage == nil && !controller.isTempFastSpeed {
                     ZStack {
+                        Color.black.opacity(0.36)
+                            .ignoresSafeArea()
+                            .allowsHitTesting(false)
+
                         VStack(spacing: 0) {
                             LinearGradient(
-                                colors: [Color.black.opacity(0.72), Color.clear],
+                                colors: [Color.black.opacity(0.65), Color.clear],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
-                            .frame(height: 110)
+                            .frame(height: 100)
                             Spacer()
                             LinearGradient(
-                                colors: [Color.clear, Color.black.opacity(0.8)],
+                                colors: [Color.clear, Color.black.opacity(0.78)],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
-                            .frame(height: 130)
+                            .frame(height: 140)
                         }
                         .ignoresSafeArea()
                         .allowsHitTesting(false)
 
-                        VStack {
+                        VStack(spacing: 0) {
                             topBar
                             Spacer()
                             centerControls
@@ -2433,8 +2808,8 @@ struct NativePlayerOverlayView: View {
                             bottomBar
                         }
                         .padding(.horizontal, 16)
-                        .padding(.top, 10)
-                        .padding(.bottom, 14)
+                        .padding(.top, 8)
+                        .padding(.bottom, 12)
                     }
                     .transition(.opacity)
                 }
@@ -2449,7 +2824,7 @@ struct NativePlayerOverlayView: View {
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
                             .background(.ultraThinMaterial, in: Capsule())
-                            .padding(.bottom, controller.showControls ? 86 : 28)
+                            .padding(.bottom, controller.showControls ? 96 : 28)
                     }
                     .allowsHitTesting(false)
                     .transition(.opacity)
@@ -2495,23 +2870,26 @@ struct NativePlayerOverlayView: View {
                     .padding(24)
                 }
             }
+            .scaleEffect(1.0 - (dismissProgress * 0.06))
             .offset(y: dragOffset)
             .simultaneousGesture(
                 DragGesture(minimumDistance: 24)
                     .onChanged { value in
+                        guard !controller.isScrubbing, !controller.isTempFastSpeed else { return }
                         let dy = value.translation.height
                         let dx = abs(value.translation.width)
-                        if dy > 0 && dy > dx * 1.3 {
+                        if dy > 0 && dy > dx * 1.4 {
                             dragOffset = dy
                         }
                     }
                     .onEnded { value in
+                        guard dragOffset > 0 else { return }
                         let dy = value.translation.height
                         let predicted = value.predictedEndTranslation.height
-                        if dragOffset > 120 || (dy > 60 && predicted > 260) {
+                        if dragOffset > 115 || (dy > 55 && predicted > 250) {
                             controller.close(resumeInWeb: false)
                         }
-                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.86)) {
                             dragOffset = 0
                         }
                     }
@@ -2520,10 +2898,38 @@ struct NativePlayerOverlayView: View {
                 controller.refreshOrientationState()
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: controller.showControls)
+        .animation(.easeInOut(duration: 0.18), value: controller.showControls)
         .animation(.easeInOut(duration: 0.15), value: controller.seekFeedbackText)
+        .animation(.easeInOut(duration: 0.15), value: controller.isTempFastSpeed)
+        .animation(.easeInOut(duration: 0.18), value: controller.aspectFeedbackText)
         .animation(.easeInOut(duration: 0.2), value: offlineManager.statusBanner)
-        .statusBarHidden(!controller.showControls)
+        .statusBarHidden(!controller.showControls && !controller.isPiPActive)
+    }
+
+    private func seekRippleOverlay(feedback: String, forward: Bool, size: CGSize) -> some View {
+        let halfWidth = max(120, size.width * 0.48)
+        let circleDiameter = max(size.height * 1.15, halfWidth * 2.1)
+        return HStack(spacing: 0) {
+            if forward { Spacer(minLength: 0) }
+            ZStack {
+                Circle()
+                    .fill(Color.white.opacity(0.16))
+                    .frame(width: circleDiameter, height: circleDiameter)
+                    .offset(x: forward ? halfWidth * 0.35 : -halfWidth * 0.35)
+
+                VStack(spacing: 6) {
+                    Image(systemName: forward ? "forward.fill" : "backward.fill")
+                        .font(.system(size: 24, weight: .bold))
+                    Text(forward ? "+\(feedback)" : "-\(feedback)")
+                        .font(.subheadline.weight(.bold).monospacedDigit())
+                }
+                .foregroundStyle(.white)
+            }
+            .frame(width: halfWidth, height: size.height)
+            .clipped()
+            if !forward { Spacer(minLength: 0) }
+        }
+        .ignoresSafeArea()
     }
 
     private var topBar: some View {
@@ -2531,15 +2937,15 @@ struct NativePlayerOverlayView: View {
         let currentDownload = activeReq.flatMap { offlineManager.activeDownload(for: $0.url) }
         let savedOffline = activeReq.flatMap { offlineManager.savedItem(for: $0.url) }
 
-        return HStack(spacing: 10) {
+        return HStack(spacing: 8) {
             Button {
                 controller.close(resumeInWeb: false)
             } label: {
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 18, weight: .bold))
+                    .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 38, height: 38)
-                    .background(Color.black.opacity(0.35), in: Circle())
+                    .contentShape(Circle())
             }
 
             VStack(alignment: .leading, spacing: 2) {
@@ -2558,7 +2964,7 @@ struct NativePlayerOverlayView: View {
 
             Spacer(minLength: 8)
 
-            // Live offline download progress pill right in the top bar.
+            // Live offline download progress pill.
             if let dl = currentDownload {
                 HStack(spacing: 5) {
                     ProgressView()
@@ -2570,19 +2976,24 @@ struct NativePlayerOverlayView: View {
                 }
                 .padding(.horizontal, 9)
                 .frame(height: 30)
-                .background(Color.black.opacity(0.5), in: Capsule())
+                .background(Color.black.opacity(0.55), in: Capsule())
             }
 
-            // Playback speed & Save Offline menu.
+            AirPlayRoutePickerView()
+                .frame(width: 34, height: 34)
+
+            // Playback speed & Save Offline settings menu.
             Menu {
-                ForEach(NativePlayerController.availableRates, id: \.self) { rate in
-                    Button {
-                        controller.setPlaybackRate(rate)
-                    } label: {
-                        HStack {
-                            Text(formatRate(rate))
-                            if abs(controller.playbackRate - rate) < 0.01 {
-                                Image(systemName: "checkmark")
+                Section("Playback Speed") {
+                    ForEach(NativePlayerController.availableRates, id: \.self) { rate in
+                        Button {
+                            controller.setPlaybackRate(rate)
+                        } label: {
+                            HStack {
+                                Text(formatRate(rate))
+                                if abs(controller.playbackRate - rate) < 0.01 {
+                                    Image(systemName: "checkmark")
+                                }
                             }
                         }
                     }
@@ -2624,42 +3035,37 @@ struct NativePlayerOverlayView: View {
                     }
                 }
             } label: {
-                HStack(spacing: 4) {
-                    Text(formatRate(controller.playbackRate))
-                        .font(.caption.weight(.bold).monospacedDigit())
-                    Image(systemName: savedOffline != nil ? "checkmark.circle.fill" : "ellipsis.circle")
-                        .font(.caption.weight(.semibold))
+                HStack(spacing: 5) {
+                    if abs(controller.playbackRate - 1.0) >= 0.01 {
+                        Text(formatRate(controller.playbackRate))
+                            .font(.caption.weight(.bold).monospacedDigit())
+                    }
+                    Image(systemName: savedOffline != nil ? "checkmark.circle.fill" : "gearshape")
+                        .font(.system(size: 16, weight: .semibold))
                 }
                 .foregroundStyle(.white)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, abs(controller.playbackRate - 1.0) >= 0.01 ? 10 : 8)
                 .frame(height: 34)
-                .background(Color.black.opacity(0.45), in: Capsule())
+                .background(Color.white.opacity(0.14), in: Capsule())
             }
-
-            if controller.isPiPPossible {
-                Button {
-                    controller.togglePictureInPicture()
-                } label: {
-                    Image(systemName: "pip.enter")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
-                        .background(Color.black.opacity(0.35), in: Circle())
+            .simultaneousGesture(
+                TapGesture().onEnded {
+                    controller.showControlsTemporarily(autoHide: false)
                 }
-            }
+            )
         }
     }
 
     private var centerControls: some View {
-        HStack(spacing: 44) {
+        HStack(spacing: 48) {
             Button {
                 controller.seek(by: -10, showBadge: true)
             } label: {
                 Image(systemName: "gobackward.10")
-                    .font(.system(size: 30, weight: .semibold))
+                    .font(.system(size: 26, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 52, height: 52)
-                    .background(Color.black.opacity(0.35), in: Circle())
+                    .frame(width: 50, height: 50)
+                    .background(Color.black.opacity(0.42), in: Circle())
             }
 
             Button {
@@ -2667,15 +3073,15 @@ struct NativePlayerOverlayView: View {
             } label: {
                 ZStack {
                     Circle()
-                        .fill(Color.black.opacity(0.5))
-                        .frame(width: 68, height: 68)
+                        .fill(Color.black.opacity(0.55))
+                        .frame(width: 66, height: 66)
                     if controller.isBuffering {
                         ProgressView()
                             .scaleEffect(1.2)
                             .tint(.white)
                     } else {
                         Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 30, weight: .bold))
+                            .font(.system(size: 28, weight: .bold))
                             .foregroundStyle(.white)
                             .offset(x: controller.isPlaying ? 0 : 2)
                     }
@@ -2686,22 +3092,41 @@ struct NativePlayerOverlayView: View {
                 controller.seek(by: 10, showBadge: true)
             } label: {
                 Image(systemName: "goforward.10")
-                    .font(.system(size: 30, weight: .semibold))
+                    .font(.system(size: 26, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 52, height: 52)
-                    .background(Color.black.opacity(0.35), in: Circle())
+                    .frame(width: 50, height: 50)
+                    .background(Color.black.opacity(0.42), in: Circle())
             }
         }
     }
 
     private var bottomBar: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 12) {
-                Text("\(formatTime(controller.currentTime)) / \(formatTime(controller.duration))")
-                    .font(.caption.weight(.medium).monospacedDigit())
-                    .foregroundStyle(.white)
+        VStack(spacing: 6) {
+            HStack(spacing: 10) {
+                HStack(spacing: 3) {
+                    Text(formatTime(controller.currentTime))
+                        .foregroundStyle(.white)
+                    Text("/")
+                        .foregroundStyle(.white.opacity(0.55))
+                    Text(formatTime(controller.duration))
+                        .foregroundStyle(.white.opacity(0.75))
+                }
+                .font(.caption.weight(.semibold).monospacedDigit())
 
                 Spacer()
+
+                if AVPictureInPictureController.isPictureInPictureSupported() {
+                    Button {
+                        controller.togglePictureInPicture()
+                    } label: {
+                        Image(systemName: "pip.enter")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                            .opacity(controller.isPiPPossible ? 1.0 : 0.4)
+                    }
+                    .disabled(!controller.isPiPPossible)
+                }
 
                 Button {
                     controller.toggleAspectFill()
@@ -2730,6 +3155,7 @@ struct NativePlayerOverlayView: View {
                 currentTime: controller.currentTime,
                 bufferedTime: controller.bufferedDuration,
                 duration: controller.duration,
+                formatTime: formatTime,
                 onScrubStart: { controller.beginScrubbing() },
                 onScrubChange: { controller.updateScrubbing(to: $0) },
                 onScrubEnd: { controller.endScrubbing(at: $0) }
@@ -2797,11 +3223,14 @@ struct ScrubProgressBar: View {
     let currentTime: Double
     let bufferedTime: Double
     let duration: Double
+    let formatTime: (Double) -> String
     let onScrubStart: () -> Void
     let onScrubChange: (Double) -> Void
     let onScrubEnd: (Double) -> Void
 
     @State private var isDragging = false
+
+    private let youtubeRed = Color(red: 1.0, green: 0.0, blue: 0.0)
 
     var body: some View {
         GeometryReader { geo in
@@ -2809,25 +3238,41 @@ struct ScrubProgressBar: View {
             let safeDuration = duration > 0 ? duration : 1
             let progress = CGFloat(min(1, max(0, currentTime / safeDuration)))
             let buffered = CGFloat(min(1, max(0, bufferedTime / safeDuration)))
-            let thumbSize: CGFloat = isDragging ? 18 : 13
+            let thumbSize: CGFloat = isDragging ? 18 : 12
+            let trackHeight: CGFloat = isDragging ? 6 : 3.5
+            let thumbX = max(0, min(width - thumbSize, (width * progress) - (thumbSize / 2)))
+            let pillCenterX = min(max(34, width * progress), max(34, width - 34))
 
             ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.white.opacity(0.24))
-                    .frame(height: isDragging ? 6 : 4)
+                if isDragging && duration > 0 {
+                    Text(formatTime(currentTime))
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.black.opacity(0.85), in: Capsule())
+                        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.5))
+                        .position(x: pillCenterX, y: -18)
+                        .allowsHitTesting(false)
+                }
 
                 Capsule()
-                    .fill(Color.white.opacity(0.45))
-                    .frame(width: width * buffered, height: isDragging ? 6 : 4)
+                    .fill(Color.white.opacity(0.26))
+                    .frame(height: trackHeight)
 
                 Capsule()
-                    .fill(Color(red: 1.0, green: 0.22, blue: 0.34))
-                    .frame(width: width * progress, height: isDragging ? 6 : 4)
+                    .fill(Color.white.opacity(0.48))
+                    .frame(width: width * buffered, height: trackHeight)
+
+                Capsule()
+                    .fill(youtubeRed)
+                    .frame(width: width * progress, height: trackHeight)
 
                 Circle()
-                    .fill(Color(red: 1.0, green: 0.22, blue: 0.34))
+                    .fill(youtubeRed)
+                    .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
                     .frame(width: thumbSize, height: thumbSize)
-                    .offset(x: max(0, min(width - thumbSize, (width * progress) - (thumbSize / 2))))
+                    .offset(x: thumbX)
             }
             .frame(maxHeight: .infinity, alignment: .center)
             .contentShape(Rectangle())
@@ -2852,6 +3297,7 @@ struct ScrubProgressBar: View {
                         onScrubEnd(Double(ratio) * duration)
                     }
             )
+            .animation(.easeOut(duration: 0.12), value: isDragging)
         }
     }
 }
@@ -3044,23 +3490,49 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 20.0 / 255.0)
+            Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0)
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
                 // Discreet top strip: long-press (0.6s) opens Settings without adding browser chrome.
-                Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 20.0 / 255.0)
+                Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0)
                     .frame(height: 10)
                     .contentShape(Rectangle())
                     .onLongPressGesture(minimumDuration: 0.6) {
                         store.showSettings = true
                     }
 
-                WebViewContainer(webView: store.webView)
-                    .ignoresSafeArea(.container, edges: .bottom)
+                ZStack(alignment: .top) {
+                    WebViewContainer(webView: store.webView)
+                        .ignoresSafeArea(.container, edges: .bottom)
+
+                    if store.pullRefreshProgress > 0.05 || store.isPullRefreshing {
+                        HStack(spacing: 0) {
+                            if store.isPullRefreshing {
+                                ProgressView()
+                                    .scaleEffect(0.85)
+                                    .tint(.white)
+                            } else {
+                                Image(systemName: store.pullRefreshProgress >= 1.0 ? "arrow.clockwise" : "arrow.down")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .rotationEffect(.degrees(store.pullRefreshProgress >= 1.0 ? 180 : 0))
+                            }
+                        }
+                        .frame(width: 34, height: 34)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.15), lineWidth: 0.5))
+                        .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+                        .scaleEffect(store.isPullRefreshing ? 1.0 : max(0.55, store.pullRefreshProgress))
+                        .opacity(store.isPullRefreshing ? 1.0 : Double(min(1.0, store.pullRefreshProgress * 1.25)))
+                        .padding(.top, 60)
+                        .allowsHitTesting(false)
+                        .animation(.easeOut(duration: 0.15), value: store.isPullRefreshing)
+                    }
+                }
             }
 
-            if store.isLoading && store.errorMessage == nil && nativePlayer.activeRequest == nil {
+            if store.isLoading && !store.isPullRefreshing && store.errorMessage == nil && nativePlayer.activeRequest == nil {
                 VStack {
                     ProgressView()
                         .tint(.white)
@@ -3116,21 +3588,16 @@ struct ContentView: View {
                 .background(Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 20.0 / 255.0))
             }
 
-            // Native YouTube-style player mounted above WKWebView; stays live at 1x1 during PiP so browsing continues.
+            // Keep a single persistent NativePlayerOverlayView/AVPlayerLayer alive across PiP so AVPictureInPictureController is never torn down.
             if nativePlayer.activeRequest != nil {
-                if nativePlayer.isPiPActive {
-                    NativePlayerSurface(controller: nativePlayer)
-                        .frame(width: 1, height: 1)
-                        .opacity(0.01)
-                        .allowsHitTesting(false)
-                } else {
-                    NativePlayerOverlayView(
-                        controller: nativePlayer,
-                        offlineManager: offlineManager
-                    )
-                    .transition(.move(edge: .bottom))
-                    .zIndex(20)
-                }
+                NativePlayerOverlayView(
+                    controller: nativePlayer,
+                    offlineManager: offlineManager
+                )
+                .opacity(nativePlayer.isPiPActive ? 0.01 : 1.0)
+                .allowsHitTesting(!nativePlayer.isPiPActive)
+                .transition(.move(edge: .bottom))
+                .zIndex(20)
             }
 
             // App-switcher privacy blur & optional Face ID lock cover (instant, un-animated on backgrounding).
