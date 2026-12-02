@@ -1938,6 +1938,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     @Published var isPiPActive = false
     @Published var isPiPPossible = false
     @Published var isAspectFill = false
+    @Published var isMuted = false
     @Published var isLandscape = false
     @Published var isTempFastSpeed = false
     @Published private(set) var isScrubbing = false
@@ -2260,6 +2261,12 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         }
         hideControlsWorkItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: item)
+    }
+
+    func toggleMute() {
+        isMuted.toggle()
+        player.isMuted = isMuted
+        scheduleAutoHideControls()
     }
 
     func setAspectFill(_ fill: Bool, showBadge: Bool = false) {
@@ -2977,6 +2984,16 @@ struct NativePlayerOverlayView: View {
                 .padding(.horizontal, 9)
                 .frame(height: 30)
                 .background(Color.black.opacity(0.55), in: Capsule())
+            }
+
+            Button {
+                controller.toggleMute()
+            } label: {
+                Image(systemName: controller.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(controller.isMuted ? Color.red : Color.white)
+                    .frame(width: 34, height: 34)
+                    .contentShape(Circle())
             }
 
             AirPlayRoutePickerView()
