@@ -3651,22 +3651,33 @@ private struct MinimalPantiesShape: Shape {
     }
 }
 
-private struct PantsPullLoadingView: View {
-    private enum LoadingMotif: CaseIterable {
-        case star, heart, cloud, none
-
-        var symbolName: String? {
-            switch self {
-            case .star: return "star"
-            case .heart: return "heart"
-            case .cloud: return "cloud"
-            case .none: return nil
-            }
+private struct MinimalBraShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 120.0
+        let sy = rect.height / 132.0
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy)
         }
+        var p = Path()
+        p.move(to: pt(31, 54))
+        p.addCurve(to: pt(56, 54), control1: pt(32, 45), control2: pt(45, 43))
+        p.addLine(to: pt(64, 54))
+        p.addCurve(to: pt(89, 54), control1: pt(75, 43), control2: pt(88, 45))
+        p.addCurve(to: pt(64, 64), control1: pt(88, 67), control2: pt(74, 71))
+        p.addLine(to: pt(56, 64))
+        p.addCurve(to: pt(31, 54), control1: pt(46, 71), control2: pt(32, 67))
+        p.closeSubpath()
+        return p
+    }
+}
+
+private struct PantsPullLoadingView: View {
+    private enum LoadingVariant: CaseIterable {
+        case panties, bra
     }
 
     @State private var pulled = false
-    @State private var motif: LoadingMotif = LoadingMotif.allCases.randomElement() ?? .none
+    @State private var variant: LoadingVariant = LoadingVariant.allCases.randomElement() ?? .panties
 
     private let bg = Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0)
     private let pink = Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0)
@@ -3684,89 +3695,154 @@ private struct PantsPullLoadingView: View {
 
             VStack(spacing: 14) {
                 ZStack {
-                    // Minimalist waist, hip flare & upper-thigh outer contour
-                    Path { p in
-                        p.move(to: CGPoint(x: 40, y: 12))
-                        p.addCurve(to: CGPoint(x: 31, y: 44), control1: CGPoint(x: 42, y: 24), control2: CGPoint(x: 38, y: 32))
-                        p.addCurve(to: CGPoint(x: 33, y: 116), control1: CGPoint(x: 24, y: 56), control2: CGPoint(x: 26, y: 78))
+                    if variant == .panties {
+                        // Minimalist waist, hip flare & upper-thigh outer contour
+                        Path { p in
+                            p.move(to: CGPoint(x: 40, y: 12))
+                            p.addCurve(to: CGPoint(x: 31, y: 44), control1: CGPoint(x: 42, y: 24), control2: CGPoint(x: 38, y: 32))
+                            p.addCurve(to: CGPoint(x: 33, y: 116), control1: CGPoint(x: 24, y: 56), control2: CGPoint(x: 26, y: 78))
 
-                        p.move(to: CGPoint(x: 80, y: 12))
-                        p.addCurve(to: CGPoint(x: 89, y: 44), control1: CGPoint(x: 78, y: 24), control2: CGPoint(x: 82, y: 32))
-                        p.addCurve(to: CGPoint(x: 87, y: 116), control1: CGPoint(x: 96, y: 56), control2: CGPoint(x: 94, y: 78))
-                    }
-                    .stroke(Color.white.opacity(0.45), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+                            p.move(to: CGPoint(x: 80, y: 12))
+                            p.addCurve(to: CGPoint(x: 89, y: 44), control1: CGPoint(x: 78, y: 24), control2: CGPoint(x: 82, y: 32))
+                            p.addCurve(to: CGPoint(x: 87, y: 116), control1: CGPoint(x: 96, y: 56), control2: CGPoint(x: 94, y: 78))
+                        }
+                        .stroke(Color.white.opacity(0.45), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
 
-                    // Shorter, subtle V-line connected cleanly into the inner thighs
-                    Path { p in
-                        p.move(to: CGPoint(x: 45, y: 55))
-                        p.addCurve(to: CGPoint(x: 57, y: 71), control1: CGPoint(x: 49, y: 61), control2: CGPoint(x: 54, y: 66))
-                        p.move(to: CGPoint(x: 75, y: 55))
-                        p.addCurve(to: CGPoint(x: 63, y: 71), control1: CGPoint(x: 71, y: 61), control2: CGPoint(x: 66, y: 66))
-                    }
-                    .stroke(Color.white.opacity(0.4), style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
-
-                    Path { p in
-                        p.move(to: CGPoint(x: 57, y: 71))
-                        p.addQuadCurve(to: CGPoint(x: 63, y: 71), control: CGPoint(x: 60, y: 73))
-                        p.move(to: CGPoint(x: 57, y: 71))
-                        p.addCurve(to: CGPoint(x: 50, y: 116), control1: CGPoint(x: 55, y: 86), control2: CGPoint(x: 52, y: 100))
-                        p.move(to: CGPoint(x: 63, y: 71))
-                        p.addCurve(to: CGPoint(x: 70, y: 116), control1: CGPoint(x: 65, y: 86), control2: CGPoint(x: 68, y: 100))
-                    }
-                    .stroke(Color.white.opacity(0.34), style: StrokeStyle(lineWidth: 2.1, lineCap: .round))
-
-                    Circle()
-                        .fill(Color.white.opacity(0.42))
-                        .frame(width: 2.8, height: 2.8)
-                        .position(x: 60, y: 30)
-
-                    if let symbol = motif.symbolName {
-                        Image(systemName: symbol)
-                            .font(.system(size: 9.5, weight: .regular))
-                            .foregroundStyle(Color.white.opacity(0.44))
-                            .position(x: 60, y: 62)
-                    }
-
-                    HStack(spacing: 82) {
-                        Image(systemName: "arrow.down")
-                            .font(.system(size: 13, weight: .bold))
-                        Image(systemName: "arrow.down")
-                            .font(.system(size: 13, weight: .bold))
-                    }
-                    .foregroundStyle(pink)
-                    .opacity(pulled ? 0.9 : 0.15)
-                    .offset(y: pulled ? 10 : -10)
-
-                    // Sliding minimalist pink panties with bunched scrunch folds
-                    ZStack {
-                        MinimalPantiesShape()
-                            .fill(pink.opacity(0.22))
-                        MinimalPantiesShape()
-                            .stroke(pink, style: StrokeStyle(lineWidth: 2.7, lineJoin: .round))
+                        // Shorter, subtle V-line connected cleanly into the inner thighs
+                        Path { p in
+                            p.move(to: CGPoint(x: 45, y: 55))
+                            p.addCurve(to: CGPoint(x: 57, y: 71), control1: CGPoint(x: 49, y: 61), control2: CGPoint(x: 54, y: 66))
+                            p.move(to: CGPoint(x: 75, y: 55))
+                            p.addCurve(to: CGPoint(x: 63, y: 71), control1: CGPoint(x: 71, y: 61), control2: CGPoint(x: 66, y: 66))
+                        }
+                        .stroke(Color.white.opacity(0.4), style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
 
                         Path { p in
-                            p.move(to: CGPoint(x: 31, y: 50))
-                            p.addQuadCurve(to: CGPoint(x: 89, y: 50), control: CGPoint(x: 60, y: 57))
+                            p.move(to: CGPoint(x: 57, y: 71))
+                            p.addQuadCurve(to: CGPoint(x: 63, y: 71), control: CGPoint(x: 60, y: 73))
+                            p.move(to: CGPoint(x: 57, y: 71))
+                            p.addCurve(to: CGPoint(x: 50, y: 116), control1: CGPoint(x: 55, y: 86), control2: CGPoint(x: 52, y: 100))
+                            p.move(to: CGPoint(x: 63, y: 71))
+                            p.addCurve(to: CGPoint(x: 70, y: 116), control1: CGPoint(x: 65, y: 86), control2: CGPoint(x: 68, y: 100))
                         }
-                        .stroke(Color.white.opacity(0.75), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-
-                        Path { p in
-                            p.move(to: CGPoint(x: 36, y: 55))
-                            p.addQuadCurve(to: CGPoint(x: 60, y: 55), control: CGPoint(x: 48, y: 58))
-                            p.addQuadCurve(to: CGPoint(x: 84, y: 55), control: CGPoint(x: 72, y: 58))
-                            p.move(to: CGPoint(x: 44, y: 61))
-                            p.addQuadCurve(to: CGPoint(x: 60, y: 61), control: CGPoint(x: 52, y: 64))
-                            p.addQuadCurve(to: CGPoint(x: 76, y: 61), control: CGPoint(x: 68, y: 64))
-                        }
-                        .stroke(Color.white.opacity(pulled ? 0.85 : 0.0), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+                        .stroke(Color.white.opacity(0.34), style: StrokeStyle(lineWidth: 2.1, lineCap: .round))
 
                         Circle()
-                            .fill(Color.white)
-                            .frame(width: 4, height: 4)
-                            .position(x: 60, y: 52)
+                            .fill(Color.white.opacity(0.42))
+                            .frame(width: 2.8, height: 2.8)
+                            .position(x: 60, y: 30)
+
+                        HStack(spacing: 82) {
+                            Image(systemName: "arrow.down")
+                                .font(.system(size: 13, weight: .bold))
+                            Image(systemName: "arrow.down")
+                                .font(.system(size: 13, weight: .bold))
+                        }
+                        .foregroundStyle(pink)
+                        .opacity(pulled ? 0.9 : 0.15)
+                        .offset(y: pulled ? 10 : -10)
+
+                        // Sliding minimalist pink panties with bunched scrunch folds
+                        ZStack {
+                            MinimalPantiesShape()
+                                .fill(pink.opacity(0.22))
+                            MinimalPantiesShape()
+                                .stroke(pink, style: StrokeStyle(lineWidth: 2.7, lineJoin: .round))
+
+                            Path { p in
+                                p.move(to: CGPoint(x: 31, y: 50))
+                                p.addQuadCurve(to: CGPoint(x: 89, y: 50), control: CGPoint(x: 60, y: 57))
+                            }
+                            .stroke(Color.white.opacity(0.75), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+
+                            Path { p in
+                                p.move(to: CGPoint(x: 36, y: 55))
+                                p.addQuadCurve(to: CGPoint(x: 60, y: 55), control: CGPoint(x: 48, y: 58))
+                                p.addQuadCurve(to: CGPoint(x: 84, y: 55), control: CGPoint(x: 72, y: 58))
+                                p.move(to: CGPoint(x: 44, y: 61))
+                                p.addQuadCurve(to: CGPoint(x: 60, y: 61), control: CGPoint(x: 52, y: 64))
+                                p.addQuadCurve(to: CGPoint(x: 76, y: 61), control: CGPoint(x: 68, y: 64))
+                            }
+                            .stroke(Color.white.opacity(pulled ? 0.85 : 0.0), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+
+                            Circle()
+                                .fill(Color.white)
+                                .frame(width: 4, height: 4)
+                                .position(x: 60, y: 52)
+                        }
+                        .scaleEffect(x: pulled ? 1.07 : 1.0, y: pulled ? 0.54 : 1.0, anchor: .center)
+                        .offset(y: pulled ? 30 : 0)
+                    } else {
+                        // Minimalist neck, shoulders, upper torso & waist silhouette
+                        Path { p in
+                            p.move(to: CGPoint(x: 51, y: 10))
+                            p.addLine(to: CGPoint(x: 50, y: 22))
+                            p.addCurve(to: CGPoint(x: 22, y: 40), control1: CGPoint(x: 43, y: 26), control2: CGPoint(x: 28, y: 29))
+                            p.addLine(to: CGPoint(x: 18, y: 76))
+
+                            p.move(to: CGPoint(x: 69, y: 10))
+                            p.addLine(to: CGPoint(x: 70, y: 22))
+                            p.addCurve(to: CGPoint(x: 98, y: 40), control1: CGPoint(x: 77, y: 26), control2: CGPoint(x: 92, y: 29))
+                            p.addLine(to: CGPoint(x: 102, y: 76))
+
+                            p.move(to: CGPoint(x: 31, y: 54))
+                            p.addCurve(to: CGPoint(x: 36, y: 116), control1: CGPoint(x: 33, y: 74), control2: CGPoint(x: 37, y: 90))
+                            p.move(to: CGPoint(x: 89, y: 54))
+                            p.addCurve(to: CGPoint(x: 84, y: 116), control1: CGPoint(x: 87, y: 74), control2: CGPoint(x: 83, y: 90))
+                        }
+                        .stroke(Color.white.opacity(0.45), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+
+                        Path { p in
+                            p.move(to: CGPoint(x: 42, y: 29))
+                            p.addQuadCurve(to: CGPoint(x: 58, y: 32), control: CGPoint(x: 51, y: 33))
+                            p.move(to: CGPoint(x: 78, y: 29))
+                            p.addQuadCurve(to: CGPoint(x: 62, y: 32), control: CGPoint(x: 69, y: 33))
+                        }
+                        .stroke(Color.white.opacity(0.34), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+
+                        HStack(spacing: 84) {
+                            Image(systemName: "arrow.down")
+                                .font(.system(size: 13, weight: .bold))
+                            Image(systemName: "arrow.down")
+                                .font(.system(size: 13, weight: .bold))
+                        }
+                        .foregroundStyle(pink)
+                        .opacity(pulled ? 0.9 : 0.15)
+                        .offset(y: pulled ? 10 : -10)
+
+                        // Minimalist pink bra slipping off shoulders & falling
+                        ZStack {
+                            Path { p in
+                                p.move(to: CGPoint(x: 38, y: 28))
+                                p.addCurve(to: CGPoint(x: 38, y: 48), control1: CGPoint(x: 37, y: 36), control2: CGPoint(x: 37, y: 42))
+                                p.move(to: CGPoint(x: 82, y: 28))
+                                p.addCurve(to: CGPoint(x: 82, y: 48), control1: CGPoint(x: 83, y: 36), control2: CGPoint(x: 83, y: 42))
+                            }
+                            .stroke(pink, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+
+                            MinimalBraShape()
+                                .fill(pink.opacity(0.22))
+                            MinimalBraShape()
+                                .stroke(pink, style: StrokeStyle(lineWidth: 2.7, lineJoin: .round))
+
+                            Path { p in
+                                p.move(to: CGPoint(x: 34, y: 55))
+                                p.addQuadCurve(to: CGPoint(x: 56, y: 59), control: CGPoint(x: 45, y: 64))
+                                p.move(to: CGPoint(x: 86, y: 55))
+                                p.addQuadCurve(to: CGPoint(x: 64, y: 59), control: CGPoint(x: 75, y: 64))
+                            }
+                            .stroke(Color.white.opacity(0.68), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+
+                            Circle()
+                                .fill(Color.white)
+                                .frame(width: 3.8, height: 3.8)
+                                .position(x: 60, y: 58)
+                        }
+                        .scaleEffect(pulled ? 0.96 : 1.0)
+                        .rotationEffect(.degrees(pulled ? -5 : 0))
+                        .opacity(pulled ? 0.92 : 1.0)
+                        .offset(y: pulled ? 30 : 0)
                     }
-                    .scaleEffect(x: pulled ? 1.07 : 1.0, y: pulled ? 0.54 : 1.0, anchor: .center)
-                    .offset(y: pulled ? 30 : 0)
                 }
                 .frame(width: 120, height: 132)
                 .shadow(color: pink.opacity(0.24), radius: 14, y: 6)
