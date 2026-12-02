@@ -250,6 +250,11 @@ struct PrivacyCoverOverlayView: View {
 
 // MARK: - Native Player Request & Offline Video Cache Manager
 
+struct VideoTimelineMarker: Equatable {
+    let time: Double
+    let kind: String
+}
+
 struct NativeVideoRequest: Equatable {
     let id = UUID()
     let url: URL
@@ -259,6 +264,7 @@ struct NativeVideoRequest: Equatable {
     var videoWidth: Int = 0
     var videoHeight: Int = 0
     var isPortraitVideo: Bool = false
+    var markers: [VideoTimelineMarker] = []
 
     var isLocalOfflineFile: Bool {
         url.isFileURL
@@ -1513,6 +1519,8 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             const isPortrait = vh > vw && vh > 0;
             try { video.pause(); } catch (_) {}
 
+            const markers = typeof video.__vfMarkers === 'function' ? video.__vfMarkers() : [];
+
             window.webkit.messageHandlers.openNativePlayer.postMessage({
               url: url,
               title: resolveVideoTitle(video, url),
@@ -1520,11 +1528,14 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
               videoWidth: vw,
               videoHeight: vh,
               isPortrait: isPortrait,
+              markers: markers,
               cookie: document.cookie || '',
               headers: collectHeaders()
             });
             return true;
           }
+
+          window.__vfOpenNativeForVideo = openNativeForVideo;
 
           window.__vfTryEnterFullscreenFromLandscape = function() {
             if (!window.__vfNativePlayerEnabled) return false;
@@ -1824,6 +1835,12 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             let vw = (dict["videoWidth"] as? NSNumber)?.intValue ?? 0
             let vh = (dict["videoHeight"] as? NSNumber)?.intValue ?? 0
             let isPortrait = (dict["isPortrait"] as? Bool) ?? (vh > vw && vh > 0)
+            let rawMarkers = dict["markers"] as? [[String: Any]] ?? []
+            let markers: [VideoTimelineMarker] = rawMarkers.compactMap { m in
+                guard let t = (m["time"] as? NSNumber)?.doubleValue, t.isFinite, t >= 0 else { return nil }
+                let k = (m["kind"] as? String) ?? "underwear"
+                return VideoTimelineMarker(time: t, kind: k)
+            }
             let request = NativeVideoRequest(
                 url: url,
                 title: resolvedTitle,
@@ -1831,7 +1848,8 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                 headers: headers,
                 videoWidth: vw,
                 videoHeight: vh,
-                isPortraitVideo: isPortrait
+                isPortraitVideo: isPortrait,
+                markers: markers
             )
             self.onOpenNativePlayer?(request)
         }
@@ -3290,6 +3308,7 @@ struct NativePlayerOverlayView: View {
                 currentTime: controller.currentTime,
                 bufferedTime: controller.bufferedDuration,
                 duration: controller.duration,
+                markers: controller.activeRequest?.markers ?? [],
                 formatTime: formatTime,
                 onScrubStart: { controller.beginScrubbing() },
                 onScrubChange: { controller.updateScrubbing(to: $0) },
@@ -3358,14 +3377,18 @@ struct ScrubProgressBar: View {
     let currentTime: Double
     let bufferedTime: Double
     let duration: Double
+    let markers: [VideoTimelineMarker]
     let formatTime: (Double) -> String
     let onScrubStart: () -> Void
     let onScrubChange: (Double) -> Void
     let onScrubEnd: (Double) -> Void
 
     @State private var isDragging = false
+    @State private var scrubStartTime: Double = 0
 
     private let youtubeRed = Color(red: 1.0, green: 0.0, blue: 0.0)
+    private let exposureColor = Color(red: 0.945, green: 0.725, blue: 0.98)
+    private let underwearColor = Color(red: 0.533, green: 0.867, blue: 0.776)
 
     var body: some View {
         GeometryReader { geo in
@@ -3403,6 +3426,21 @@ struct ScrubProgressBar: View {
                     .fill(youtubeRed)
                     .frame(width: width * progress, height: trackHeight)
 
+                if duration > 0 && !markers.isEmpty {
+                    ForEach(Array(markers.enumerated()), id: \.offset) { _, marker in
+                        let ratio = CGFloat(min(1, max(0, marker.time / safeDuration)))
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(marker.kind == "exposure" ? exposureColor : underwearColor)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 1.5)
+                                    .stroke(Color.black.opacity(0.7), lineWidth: 0.75)
+                            )
+                            .frame(width: 3, height: isDragging ? 13 : 10)
+                            .offset(x: max(0, min(width - 3, (width * ratio) - 1.5)))
+                            .allowsHitTesting(false)
+                    }
+                }
+
                 Circle()
                     .fill(youtubeRed)
                     .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
@@ -3417,19 +3455,22 @@ struct ScrubProgressBar: View {
                         guard duration > 0 else { return }
                         if !isDragging {
                             isDragging = true
+                            scrubStartTime = currentTime
                             onScrubStart()
                         }
-                        let ratio = min(1, max(0, value.location.x / width))
-                        onScrubChange(Double(ratio) * duration)
+                        let delta = (Double(value.translation.width) / Double(width)) * duration
+                        let target = min(duration, max(0, scrubStartTime + delta))
+                        onScrubChange(target)
                     }
                     .onEnded { value in
                         guard duration > 0 else {
                             isDragging = false
                             return
                         }
-                        let ratio = min(1, max(0, value.location.x / width))
+                        let delta = (Double(value.translation.width) / Double(width)) * duration
+                        let target = min(duration, max(0, scrubStartTime + delta))
                         isDragging = false
-                        onScrubEnd(Double(ratio) * duration)
+                        onScrubEnd(target)
                     }
             )
             .animation(.easeOut(duration: 0.12), value: isDragging)
