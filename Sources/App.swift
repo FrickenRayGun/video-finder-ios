@@ -1491,7 +1491,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             if (video.classList.contains('hover-video') || video.classList.contains('yt-short-video')) {
               return true;
             }
-            if (video.closest && video.closest('.thumb, .yt-thumb, .yt-home-short-poster, .peek-media, .nested-peek, .highlight-card, .yt-short-frame, .preview-card')) {
+            if (video.closest && video.closest('.thumb, .yt-thumb, .yt-home-short-poster, .peek-media, .nested-peek, .highlight-card, .yt-short-frame, .preview-card, .duplicate-card')) {
               return true;
             }
             if (video.classList.contains('preview-player')) {
@@ -1516,7 +1516,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
               const modalOpen = Boolean(document.querySelector('dialog[open]'));
               window.webkit.messageHandlers.uiState.postMessage({
                 guideOpen: guideOpen,
-                disablePullRefresh: guideOpen || page === 'shorts' || modalOpen
+                disablePullRefresh: guideOpen || page === 'shorts' || page === 'duplicates' || modalOpen
               });
             } catch (_) {}
           }
