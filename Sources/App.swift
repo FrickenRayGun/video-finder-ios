@@ -4148,11 +4148,24 @@ private struct MinimalTowelShape: Shape {
 
 private struct LoadingAnimationSettingsSection: View {
     @AppStorage(PantsPullLoadingView.LoadingVariant.prefKey) private var selectedRaw: Int = -1
+    @AppStorage(PantsPullLoadingView.LoadingVariant.favsKey) private var favsCsv: String = ""
     @State private var previewVariant: PantsPullLoadingView.LoadingVariant = PantsPullLoadingView.LoadingVariant.preferredOrDefault()
     @State private var showFullPreview = false
 
     private let pink = Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0)
     private let stageBg = Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0)
+
+    private var favSet: Set<Int> {
+        PantsPullLoadingView.LoadingVariant.parseFavorites(favsCsv)
+    }
+
+    private var activeSummary: String {
+        if selectedRaw == -2 { return "Favorites (\(favSet.count))" }
+        if selectedRaw >= 0, let v = PantsPullLoadingView.LoadingVariant(rawValue: selectedRaw) {
+            return v.displayName
+        }
+        return "Random (\(PantsPullLoadingView.LoadingVariant.allCases.count))"
+    }
 
     private func stepPreview(_ delta: Int) {
         let all = PantsPullLoadingView.LoadingVariant.allCases
@@ -4160,82 +4173,289 @@ private struct LoadingAnimationSettingsSection: View {
         previewVariant = all[(idx + delta + all.count) % all.count]
     }
 
+    private func toggleFav(_ variant: PantsPullLoadingView.LoadingVariant) {
+        var next = favSet
+        if next.contains(variant.rawValue) { next.remove(variant.rawValue) }
+        else { next.insert(variant.rawValue) }
+        favsCsv = PantsPullLoadingView.LoadingVariant.encodeFavorites(next)
+    }
+
     var body: some View {
         Section {
-            Picker("Animation", selection: $selectedRaw) {
-                Text("Random (Rotate All)").tag(-1)
-                ForEach(PantsPullLoadingView.LoadingVariant.allCases) { item in
-                    Text(item.displayName).tag(item.rawValue)
+            NavigationLink {
+                LoadingAnimationBrowserView()
+            } label: {
+                HStack {
+                    Label("Browse All \(PantsPullLoadingView.LoadingVariant.allCases.count) Animations", systemImage: "sparkles.rectangle.stack")
+                    Spacer()
+                    Text(activeSummary)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(pink)
+                        .lineLimit(1)
                 }
             }
 
             VStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 14)
-                        .fill(stageBg)
-                    RadialGradient(
-                        colors: [pink.opacity(0.18), .clear],
-                        center: .center,
-                        startRadius: 6,
-                        endRadius: 96
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                    RoundedRectangle(cornerRadius: 14)
-                        .stroke(pink.opacity(0.32), lineWidth: 1)
+                ZStack(alignment: .topTrailing) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 14)
+                            .fill(stageBg)
+                        RadialGradient(
+                            colors: [pink.opacity(0.20), .clear],
+                            center: .center,
+                            startRadius: 6,
+                            endRadius: 96
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        RoundedRectangle(cornerRadius: 14)
+                            .stroke(pink.opacity(0.32), lineWidth: 1)
 
-                    PantsPullLoadingView(forcedVariant: previewVariant, previewMode: true)
+                        PantsPullLoadingView(forcedVariant: previewVariant, previewMode: true)
+                            .scaleEffect(0.92)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 186)
+
+                    Button {
+                        toggleFav(previewVariant)
+                    } label: {
+                        Image(systemName: favSet.contains(previewVariant.rawValue) ? "star.fill" : "star")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(favSet.contains(previewVariant.rawValue) ? pink : .white.opacity(0.75))
+                            .frame(width: 32, height: 32)
+                            .background(Color.black.opacity(0.45), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(8)
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: 176)
 
-                Text("Previewing: \(previewVariant.displayName)")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                VStack(spacing: 2) {
+                    Text(previewVariant.displayName)
+                        .font(.subheadline.weight(.semibold))
+                    Text("\(previewVariant.category) • \(previewVariant.isTall ? "Full-Body" : "Close-Up")")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
 
                 HStack(spacing: 8) {
-                    Button {
-                        stepPreview(-1)
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .frame(width: 30, height: 28)
+                    Button { stepPreview(-1) } label: {
+                        Image(systemName: "chevron.left").frame(width: 30, height: 28)
                     }
                     .buttonStyle(.bordered)
 
-                    Button {
-                        stepPreview(1)
-                    } label: {
-                        Image(systemName: "chevron.right")
-                            .frame(width: 30, height: 28)
+                    Button { stepPreview(1) } label: {
+                        Image(systemName: "chevron.right").frame(width: 30, height: 28)
                     }
                     .buttonStyle(.bordered)
 
                     Spacer()
 
-                    Button(selectedRaw == previewVariant.rawValue ? "Use Random" : "Use This") {
+                    Button(selectedRaw == previewVariant.rawValue ? "Use Random" : "Lock This") {
                         selectedRaw = (selectedRaw == previewVariant.rawValue) ? -1 : previewVariant.rawValue
                     }
                     .font(.caption.weight(.bold))
                     .buttonStyle(.borderedProminent)
                     .tint(pink)
 
-                    Button("Fullscreen") {
-                        showFullPreview = true
-                    }
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.bordered)
+                    Button("Fullscreen") { showFullPreview = true }
+                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.bordered)
                 }
             }
             .padding(.vertical, 6)
         } header: {
             Text("Loading Animation")
         } footer: {
-            Text("Pick a favorite loading animation or leave it on Random to rotate across all variants.")
+            Text("Browse by category, star favorites for custom random rotation, or lock a single animation.")
         }
         .onChange(of: selectedRaw) { newVal in
             if newVal >= 0, let picked = PantsPullLoadingView.LoadingVariant(rawValue: newVal) {
                 previewVariant = picked
             }
         }
+        .fullScreenCover(isPresented: $showFullPreview) {
+            ZStack(alignment: .bottom) {
+                PantsPullLoadingView(forcedVariant: previewVariant)
+                VStack(spacing: 8) {
+                    Text(previewVariant.displayName)
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(.white)
+                    Text("Tap anywhere to close preview")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.72))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(Color.white.opacity(0.1), in: Capsule())
+                }
+                .padding(.bottom, 34)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { showFullPreview = false }
+        }
+    }
+}
+
+private struct LoadingAnimationBrowserView: View {
+    @AppStorage(PantsPullLoadingView.LoadingVariant.prefKey) private var selectedRaw: Int = -1
+    @AppStorage(PantsPullLoadingView.LoadingVariant.favsKey) private var favsCsv: String = ""
+    @State private var previewVariant: PantsPullLoadingView.LoadingVariant = PantsPullLoadingView.LoadingVariant.preferredOrDefault()
+    @State private var selectedCategory: String = "All"
+    @State private var searchText: String = ""
+    @State private var showFullPreview = false
+
+    private let pink = Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0)
+    private let stageBg = Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0)
+    private let categories = ["All", "Original", "Close-Ups", "Stage & Prank", "Restraint", "Humiliation", "Favorites"]
+
+    private var favSet: Set<Int> {
+        PantsPullLoadingView.LoadingVariant.parseFavorites(favsCsv)
+    }
+
+    private var filteredVariants: [PantsPullLoadingView.LoadingVariant] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return PantsPullLoadingView.LoadingVariant.allCases.filter { item in
+            if selectedCategory == "Favorites" && !favSet.contains(item.rawValue) { return false }
+            if selectedCategory != "All" && selectedCategory != "Favorites" && item.category != selectedCategory { return false }
+            if !q.isEmpty && !item.displayName.lowercased().contains(q) && !item.category.lowercased().contains(q) { return false }
+            return true
+        }
+    }
+
+    private func toggleFav(_ variant: PantsPullLoadingView.LoadingVariant) {
+        var next = favSet
+        if next.contains(variant.rawValue) { next.remove(variant.rawValue) }
+        else { next.insert(variant.rawValue) }
+        favsCsv = PantsPullLoadingView.LoadingVariant.encodeFavorites(next)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16)
+                        .fill(stageBg)
+                    RadialGradient(colors: [pink.opacity(0.20), .clear], center: .center, startRadius: 6, endRadius: 100)
+                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                    RoundedRectangle(cornerRadius: 16)
+                        .stroke(pink.opacity(0.35), lineWidth: 1)
+
+                    PantsPullLoadingView(forcedVariant: previewVariant, previewMode: true)
+                        .scaleEffect(0.92)
+                }
+                .frame(height: 184)
+
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(previewVariant.displayName)
+                            .font(.subheadline.weight(.bold))
+                            .lineLimit(1)
+                        Text("\(previewVariant.category) • \(previewVariant.isTall ? "Full-Body" : "Close-Up")")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button {
+                        toggleFav(previewVariant)
+                    } label: {
+                        Image(systemName: favSet.contains(previewVariant.rawValue) ? "star.fill" : "star")
+                            .foregroundStyle(favSet.contains(previewVariant.rawValue) ? pink : .secondary)
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button(selectedRaw == previewVariant.rawValue ? "Locked" : "Lock") {
+                        selectedRaw = (selectedRaw == previewVariant.rawValue) ? -1 : previewVariant.rawValue
+                    }
+                    .font(.caption.weight(.bold))
+                    .buttonStyle(.borderedProminent)
+                    .tint(pink)
+
+                    Button {
+                        showFullPreview = true
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    }
+                    .buttonStyle(.bordered)
+                }
+
+                HStack(spacing: 6) {
+                    modeChip("Random All", isSelected: selectedRaw == -1) { selectedRaw = -1 }
+                    modeChip("Favs (\(favSet.count))", isSelected: selectedRaw == -2) {
+                        if !favSet.isEmpty { selectedRaw = -2 }
+                    }
+                }
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(categories, id: \.self) { cat in
+                            let on = selectedCategory == cat
+                            Button {
+                                selectedCategory = cat
+                            } label: {
+                                Text(cat == "Favorites" ? "Favorites (\(favSet.count))" : cat)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(on ? .black : .primary)
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 6)
+                                    .background(on ? pink : Color.white.opacity(0.08), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color(uiColor: .secondarySystemGroupedBackground))
+
+            List {
+                if filteredVariants.isEmpty {
+                    Text(selectedCategory == "Favorites" ? "Star any animation to build your Favorites pool." : "No matching animations.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(filteredVariants) { item in
+                        HStack(spacing: 10) {
+                            Button {
+                                previewVariant = item
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Circle()
+                                        .fill(previewVariant == item ? pink : Color.white.opacity(0.18))
+                                        .frame(width: 8, height: 8)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.displayName)
+                                            .font(.subheadline.weight(previewVariant == item ? .bold : .medium))
+                                            .foregroundStyle(.primary)
+                                        Text(item.category)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if selectedRaw == item.rawValue {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundStyle(pink)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                toggleFav(item)
+                            } label: {
+                                Image(systemName: favSet.contains(item.rawValue) ? "star.fill" : "star")
+                                    .foregroundStyle(favSet.contains(item.rawValue) ? pink : .secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .listStyle(.plain)
+        }
+        .navigationTitle("Loading Animations")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $searchText, prompt: "Search 57 animations")
         .fullScreenCover(isPresented: $showFullPreview) {
             ZStack(alignment: .bottom) {
                 PantsPullLoadingView(forcedVariant: previewVariant)
@@ -4248,10 +4468,22 @@ private struct LoadingAnimationSettingsSection: View {
                     .padding(.bottom, 36)
             }
             .contentShape(Rectangle())
-            .onTapGesture {
-                showFullPreview = false
-            }
+            .onTapGesture { showFullPreview = false }
         }
+    }
+
+    @ViewBuilder
+    private func modeChip(_ title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(isSelected ? .white : .secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 7)
+                .background(isSelected ? pink.opacity(0.28) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(isSelected ? pink : Color.white.opacity(0.12), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -4262,7 +4494,7 @@ private struct ExtraLoaderSceneView: View {
 
     private enum BasePose {
         case hipClose, bustClose, torsoClose, rearClose
-        case standTall, armsUpTall, behindBackTall, xFrameTall, tPoseSpreadTall, pilloryTall, kneelTall, seatedTall, rearArchTall, limboTall
+        case standTall, armsUpTall, armsUpSpreadTall, behindBackTall, xFrameTall, tPoseSpreadTall, pilloryTall, kneelTall, seatedTall, rearArchTall, limboTall
     }
 
     private enum GarmentKind {
@@ -4309,9 +4541,9 @@ private struct ExtraLoaderSceneView: View {
         case .poleBalance:      return .init(base: .armsUpTall,      back: [.overheadBar],                           garment: .skirtTallLift,    front: [],                           sway: .center)
         case .limboLean:        return .init(base: .limboTall,       back: [.limboPole],                             garment: .topTallLift,      front: [],                           sway: .none)
         case .dunkPerch:        return .init(base: .kneelTall,       back: [.dunkTarget, .waterRipples],             garment: .wrapWhipTall,     front: [],                           sway: .none)
-        case .spreaderCuffs:    return .init(base: .tPoseSpreadTall, back: [.overheadBar, .spreaderBar],             garment: .skirtTallLift,    front: [],                           sway: .top)
-        case .stockadeTease:    return .init(base: .pilloryTall,     back: [],                                       garment: .skirtTallLift,    front: [.pilloryFrame],              sway: .none)
-        case .shibariReveal:    return .init(base: .bustClose,       back: [],                                       garment: .tubeTop,          front: [.shibari],                   sway: .none)
+        case .spreaderCuffs:    return .init(base: .armsUpSpreadTall, back: [.overheadBar, .spreaderBar],            garment: .skirtTallLift,    front: [],                           sway: .top)
+        case .stockadeTease:    return .init(base: .pilloryTall,      back: [],                                      garment: .skirtTallLift,    front: [.pilloryFrame],              sway: .none)
+        case .shibariReveal:    return .init(base: .bustClose,        back: [.shibari],                              garment: .tubeTop,          front: [],                           sway: .none)
         case .poleCuffed:       return .init(base: .armsUpTall,      back: [.centerPole],                            garment: .dressTallLift,    front: [],                           sway: .center)
         case .blindfoldLeash:   return .init(base: .behindBackTall,  back: [.cuffsBehind],                           garment: .dressTallDrop,    front: [.blindfoldLeash],            sway: .center)
         case .kneelBound:       return .init(base: .kneelTall,       back: [.cuffsBehind],                           garment: .dressTallDrop,    front: [],                           sway: .none)
@@ -4355,11 +4587,14 @@ private struct ExtraLoaderSceneView: View {
 
         ZStack {
             ForEach(Array(s.back.enumerated()), id: \.offset) { _, prop in
-                propView(prop)
+                if prop != .shibari { propView(prop) }
             }
 
             ZStack {
                 baseSilhouetteView(s.base)
+                if s.back.contains(.shibari) {
+                    propView(.shibari)
+                }
                 garmentView(s.garment)
             }
             .rotationEffect(.degrees(swayDeg), anchor: swayAnchor)
@@ -4569,6 +4804,23 @@ private struct ExtraLoaderSceneView: View {
                     p.addCurve(to: CGPoint(x: 53.6, y: 144), control1: CGPoint(x: 56, y: 108), control2: CGPoint(x: 55, y: 128))
                     p.move(to: CGPoint(x: 61.8, y: 87))
                     p.addCurve(to: CGPoint(x: 66.4, y: 144), control1: CGPoint(x: 64, y: 108), control2: CGPoint(x: 65, y: 128))
+                }
+                .stroke(Color.white, style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
+                vLineView(y: 76)
+
+            case .armsUpSpreadTall:
+                fullBodyHeadAndBust(headY: 25, bustY: 42)
+                Path { p in
+                    p.move(to: CGPoint(x: 47, y: 14))
+                    p.addCurve(to: CGPoint(x: 45, y: 38), control1: CGPoint(x: 45.5, y: 22), control2: CGPoint(x: 45, y: 31))
+                    p.addCurve(to: CGPoint(x: 48.5, y: 66), control1: CGPoint(x: 45, y: 48), control2: CGPoint(x: 47.5, y: 58))
+                    p.addCurve(to: CGPoint(x: 31, y: 145), control1: CGPoint(x: 40, y: 80), control2: CGPoint(x: 36, y: 112))
+                    p.move(to: CGPoint(x: 73, y: 14))
+                    p.addCurve(to: CGPoint(x: 75, y: 38), control1: CGPoint(x: 74.5, y: 22), control2: CGPoint(x: 75, y: 31))
+                    p.addCurve(to: CGPoint(x: 71.5, y: 66), control1: CGPoint(x: 75, y: 48), control2: CGPoint(x: 72.5, y: 58))
+                    p.addCurve(to: CGPoint(x: 89, y: 145), control1: CGPoint(x: 80, y: 80), control2: CGPoint(x: 84, y: 112))
+                    p.move(to: CGPoint(x: 58.2, y: 87)); p.addLine(to: CGPoint(x: 40, y: 145))
+                    p.move(to: CGPoint(x: 61.8, y: 87)); p.addLine(to: CGPoint(x: 80, y: 145))
                 }
                 .stroke(Color.white, style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
                 vLineView(y: 76)
@@ -4793,16 +5045,109 @@ private struct ExtraLoaderSceneView: View {
             .scaleEffect(x: pulled ? 0.94 : 1.0, y: pulled ? 0.48 : 1.0, anchor: .top)
             .offset(y: pulled ? -10 : 0)
 
-        case .shortsTallDrop, .swimDropTall, .dressTallDrop, .pantiesDropClose, .snipBikini, .garterPeel:
-            let topY: CGFloat = (kind == .dressTallDrop) ? 42 : ((kind == .shortsTallDrop || kind == .swimDropTall) ? 74 : 48)
-            let h: CGFloat = (kind == .dressTallDrop) ? 62 : 28
-            RoundedRectangle(cornerRadius: 6)
+        case .shortsTallDrop:
+            ZStack {
+                Path { p in
+                    p.move(to: CGPoint(x: 44, y: 74)); p.addQuadCurve(to: CGPoint(x: 76, y: 74), control: CGPoint(x: 60, y: 79))
+                    p.addLine(to: CGPoint(x: 80, y: 100)); p.addLine(to: CGPoint(x: 64, y: 100)); p.addLine(to: CGPoint(x: 60, y: 90))
+                    p.addLine(to: CGPoint(x: 56, y: 100)); p.addLine(to: CGPoint(x: 40, y: 100)); p.closeSubpath()
+                }
                 .fill(pink.opacity(0.26))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(pink, lineWidth: 2.4))
-                .frame(width: (kind == .pantiesDropClose || kind == .garterPeel) ? 62 : 36, height: h)
-                .position(x: 60, y: topY + h / 2)
-                .scaleEffect(x: pulled ? 1.06 : 1.0, y: pulled ? 0.54 : 1.0)
-                .offset(y: pulled ? 32 : 0)
+                .overlay(
+                    Path { p in
+                        p.move(to: CGPoint(x: 44, y: 74)); p.addQuadCurve(to: CGPoint(x: 76, y: 74), control: CGPoint(x: 60, y: 79))
+                        p.addLine(to: CGPoint(x: 80, y: 100)); p.addLine(to: CGPoint(x: 64, y: 100)); p.addLine(to: CGPoint(x: 60, y: 90))
+                        p.addLine(to: CGPoint(x: 56, y: 100)); p.addLine(to: CGPoint(x: 40, y: 100)); p.closeSubpath()
+                    }
+                    .stroke(pink, style: StrokeStyle(lineWidth: 2.4, lineJoin: .round))
+                )
+                Path { p in p.move(to: CGPoint(x: 45, y: 78)); p.addQuadCurve(to: CGPoint(x: 75, y: 78), control: CGPoint(x: 60, y: 82)) }
+                    .stroke(Color.white.opacity(0.72), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+            }
+            .scaleEffect(x: pulled ? 1.06 : 1.0, y: pulled ? 0.52 : 1.0)
+            .offset(y: pulled ? 33 : 0)
+
+        case .swimDropTall, .snipBikini:
+            let y0: CGFloat = (kind == .swimDropTall) ? 76 : 50
+            Path { p in
+                p.move(to: CGPoint(x: 40, y: y0)); p.addQuadCurve(to: CGPoint(x: 80, y: y0), control: CGPoint(x: 60, y: y0 + 6))
+                p.addCurve(to: CGPoint(x: 60, y: y0 + 24), control1: CGPoint(x: 72, y: y0 + 11), control2: CGPoint(x: 65, y: y0 + 18))
+                p.addCurve(to: CGPoint(x: 40, y: y0), control1: CGPoint(x: 55, y: y0 + 18), control2: CGPoint(x: 48, y: y0 + 11))
+                p.closeSubpath()
+            }
+            .fill(pink.opacity(0.28))
+            .overlay(
+                Path { p in
+                    p.move(to: CGPoint(x: 40, y: y0)); p.addQuadCurve(to: CGPoint(x: 80, y: y0), control: CGPoint(x: 60, y: y0 + 6))
+                    p.addCurve(to: CGPoint(x: 60, y: y0 + 24), control1: CGPoint(x: 72, y: y0 + 11), control2: CGPoint(x: 65, y: y0 + 18))
+                    p.addCurve(to: CGPoint(x: 40, y: y0), control1: CGPoint(x: 55, y: y0 + 18), control2: CGPoint(x: 48, y: y0 + 11))
+                    p.closeSubpath()
+                }
+                .stroke(pink, style: StrokeStyle(lineWidth: 2.4, lineJoin: .round))
+            )
+            .scaleEffect(x: pulled ? 1.05 : 1.0, y: pulled ? 0.58 : 1.0)
+            .offset(y: pulled ? 32 : 0)
+
+        case .dressTallDrop:
+            Path { p in
+                p.move(to: CGPoint(x: 45, y: 42)); p.addQuadCurve(to: CGPoint(x: 75, y: 42), control: CGPoint(x: 60, y: 46))
+                p.addCurve(to: CGPoint(x: 72, y: 68), control1: CGPoint(x: 77, y: 54), control2: CGPoint(x: 74, y: 62))
+                p.addCurve(to: CGPoint(x: 80, y: 108), control1: CGPoint(x: 78, y: 76), control2: CGPoint(x: 82, y: 86))
+                p.addQuadCurve(to: CGPoint(x: 40, y: 108), control: CGPoint(x: 60, y: 114))
+                p.addCurve(to: CGPoint(x: 48, y: 68), control1: CGPoint(x: 38, y: 86), control2: CGPoint(x: 42, y: 76))
+                p.addCurve(to: CGPoint(x: 45, y: 42), control1: CGPoint(x: 46, y: 62), control2: CGPoint(x: 43, y: 54))
+                p.closeSubpath()
+            }
+            .fill(pink.opacity(0.26))
+            .overlay(
+                Path { p in
+                    p.move(to: CGPoint(x: 45, y: 42)); p.addQuadCurve(to: CGPoint(x: 75, y: 42), control: CGPoint(x: 60, y: 46))
+                    p.addCurve(to: CGPoint(x: 72, y: 68), control1: CGPoint(x: 77, y: 54), control2: CGPoint(x: 74, y: 62))
+                    p.addCurve(to: CGPoint(x: 80, y: 108), control1: CGPoint(x: 78, y: 76), control2: CGPoint(x: 82, y: 86))
+                    p.addQuadCurve(to: CGPoint(x: 40, y: 108), control: CGPoint(x: 60, y: 114))
+                    p.addCurve(to: CGPoint(x: 48, y: 68), control1: CGPoint(x: 38, y: 86), control2: CGPoint(x: 42, y: 76))
+                    p.addCurve(to: CGPoint(x: 45, y: 42), control1: CGPoint(x: 46, y: 62), control2: CGPoint(x: 43, y: 54))
+                    p.closeSubpath()
+                }
+                .stroke(pink, style: StrokeStyle(lineWidth: 2.4, lineJoin: .round))
+            )
+            .scaleEffect(x: pulled ? 1.05 : 1.0, y: pulled ? 0.52 : 1.0)
+            .offset(y: pulled ? 34 : 0)
+
+        case .pantiesDropClose:
+            MinimalPantiesShape()
+                .fill(pink.opacity(0.26))
+                .overlay(MinimalPantiesShape().stroke(pink, style: StrokeStyle(lineWidth: 2.6, lineJoin: .round)))
+                .scaleEffect(x: pulled ? 1.07 : 1.0, y: pulled ? 0.54 : 1.0)
+                .offset(y: pulled ? 30 : 0)
+
+        case .garterPeel:
+            ZStack {
+                Path { p in
+                    p.move(to: CGPoint(x: 28, y: 46)); p.addQuadCurve(to: CGPoint(x: 92, y: 46), control: CGPoint(x: 60, y: 53))
+                    p.move(to: CGPoint(x: 38, y: 49)); p.addLine(to: CGPoint(x: 36, y: 66))
+                    p.move(to: CGPoint(x: 82, y: 49)); p.addLine(to: CGPoint(x: 84, y: 66))
+                }
+                .stroke(pink, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                Path { p in
+                    p.move(to: CGPoint(x: 28, y: 70)); p.addQuadCurve(to: CGPoint(x: 54, y: 70), control: CGPoint(x: 41, y: 73))
+                    p.addLine(to: CGPoint(x: 50, y: 116)); p.addLine(to: CGPoint(x: 31, y: 116)); p.closeSubpath()
+                    p.move(to: CGPoint(x: 66, y: 70)); p.addQuadCurve(to: CGPoint(x: 92, y: 70), control: CGPoint(x: 79, y: 73))
+                    p.addLine(to: CGPoint(x: 89, y: 116)); p.addLine(to: CGPoint(x: 70, y: 116)); p.closeSubpath()
+                }
+                .fill(pink.opacity(0.24))
+                .overlay(
+                    Path { p in
+                        p.move(to: CGPoint(x: 28, y: 70)); p.addQuadCurve(to: CGPoint(x: 54, y: 70), control: CGPoint(x: 41, y: 73))
+                        p.addLine(to: CGPoint(x: 50, y: 116)); p.addLine(to: CGPoint(x: 31, y: 116)); p.closeSubpath()
+                        p.move(to: CGPoint(x: 66, y: 70)); p.addQuadCurve(to: CGPoint(x: 92, y: 70), control: CGPoint(x: 79, y: 73))
+                        p.addLine(to: CGPoint(x: 89, y: 116)); p.addLine(to: CGPoint(x: 70, y: 116)); p.closeSubpath()
+                    }
+                    .stroke(pink, style: StrokeStyle(lineWidth: 2.2, lineJoin: .round))
+                )
+                .scaleEffect(y: pulled ? 0.62 : 1.0)
+                .offset(y: pulled ? 26 : 0)
+            }
 
         case .hulaSkirt:
             ZStack {
@@ -5032,7 +5377,39 @@ private struct PantsPullLoadingView: View {
         case panties = 0, bra = 1, dress = 2, towel = 3, dressHead = 4, bikini = 5, stageDangle = 6, airplane = 7
 
         static let prefKey = "vf_boot_pref_raw"
+        static let favsKey = "vf_boot_favs_csv"
         var id: Int { rawValue }
+
+        var category: String {
+            switch self {
+            case .panties, .bra, .dress, .towel, .dressHead, .bikini, .stageDangle, .airplane:
+                return "Original"
+            case .halterTop, .tubeTop, .hoodieUnzip, .curtainYank, .overallsUnclip,
+                 .pantiesSidePull, .corsetBurst, .shirtRip, .pastiesPeel, .garterPeel,
+                 .spankBlush, .doubleYank, .scissorsSnip, .skirtRipHalves, .wedgieSnap,
+                 .heartStamp, .dressTuckPantsed:
+                return "Close-Ups"
+            case .subwayWind, .pullUpBar, .hulaHoop, .snaggedSkirt, .poolLadder,
+                 .spotlightCape, .poleBalance, .limboLean, .dunkPerch:
+                return "Stage & Prank"
+            case .spreaderCuffs, .stockadeTease, .shibariReveal, .poleCuffed, .blindfoldLeash,
+                 .kneelBound, .xFrameStrip, .doubleBarStar, .strappadoHoist, .chairTied,
+                 .pulleyDrop, .modestySash:
+                return "Restraint"
+            case .peepBooth, .catwalkSnap, .stuckFrame, .poleSpinDrop, .turntableDisplay,
+                 .auctionPedestal, .glassCage, .runwaySnag, .boardPantsing, .ringLightLive,
+                 .stageStocks:
+                return "Humiliation"
+            }
+        }
+
+        static func parseFavorites(_ csv: String) -> Set<Int> {
+            Set(csv.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) })
+        }
+
+        static func encodeFavorites(_ set: Set<Int>) -> String {
+            set.sorted().map(String.init).joined(separator: ",")
+        }
 
         var displayName: String {
             switch self {
@@ -5044,14 +5421,69 @@ private struct PantsPullLoadingView: View {
             case .bikini: return "String Bikini Untie"
             case .stageDangle: return "Stage Dangle Dress Lift"
             case .airplane: return "Airplane Challenge Pantsing"
-
+            case .halterTop: return "Halter Bikini Top Untie"
+            case .tubeTop: return "Tube Top Tug"
+            case .hoodieUnzip: return "Crop Jacket Unzip"
+            case .curtainYank: return "Changing Room Curtain Yank"
+            case .overallsUnclip: return "Overalls Strap Unclip"
+            case .subwayWind: return "Subway Grate Updraft"
+            case .pullUpBar: return "Pull-Up Bar Shorts Yank"
+            case .hulaHoop: return "Hula Hoop Skirt Drop"
+            case .snaggedSkirt: return "Snagged Skirt Hook Catch"
+            case .poolLadder: return "Pool Ladder Swimsuit Tug"
+            case .spotlightCape: return "Spotlight Stage Wrap Whip"
+            case .poleBalance: return "Overhead Pole Balance Strip"
+            case .limboLean: return "Limbo Bar Top Lift"
+            case .dunkPerch: return "Dunk Tank Perch Reveal"
+            case .spreaderCuffs: return "Spreader Bar & Overhead Cuffs"
+            case .stockadeTease: return "Stockade Pillory Tease"
+            case .shibariReveal: return "Shibari Chest Harness Reveal"
+            case .poleCuffed: return "Cuffed to Center Pole"
+            case .blindfoldLeash: return "Blindfold & Collar Leash Tug"
+            case .kneelBound: return "Kneeling Wrists-Behind-Back"
+            case .peepBooth: return "Peep-Show Glass Shutter"
+            case .catwalkSnap: return "Catwalk Strap Snap"
+            case .stuckFrame: return "Stuck in Frame Rear Strip"
+            case .poleSpinDrop: return "Stripper Pole Wrap Drop"
+            case .turntableDisplay: return "Spotlight Turntable Display"
+            case .pantiesSidePull: return "Panties Side-Pull Shift"
+            case .corsetBurst: return "Corset Unlace & Burst"
+            case .shirtRip: return "Shirt Rip Torn Seam"
+            case .pastiesPeel: return "X-Tape Pasties Peel"
+            case .garterPeel: return "Garter Clips & Stocking Peel"
+            case .spankBlush: return "Spank Blush Rear Tease"
+            case .auctionPedestal: return "Auction Pedestal Strip"
+            case .glassCage: return "Glass Display Cage Strip"
+            case .runwaySnag: return "Runway Stanchion Snag"
+            case .boardPantsing: return "Front-of-Room Board Pantsing"
+            case .ringLightLive: return "Live-Stream Ring-Light Reveal"
+            case .stageStocks: return "Stage Stocks Kneeling Display"
+            case .xFrameStrip: return "X-Frame Cross Strip"
+            case .doubleBarStar: return "Double-Bar Immobilized Star"
+            case .strappadoHoist: return "Strappado High Hoist Strip"
+            case .chairTied: return "Chair-Tied Wide-Open Reveal"
+            case .pulleyDrop: return "Pulley Hoist Dress-Drop"
+            case .modestySash: return "Overhead Bar Sash Rip"
+            case .doubleYank: return "Double-Yank Top & Panties"
+            case .scissorsSnip: return "Scissors Bikini Snip-Off"
+            case .skirtRipHalves: return "Tear-Away Skirt Rip"
+            case .wedgieSnap: return "Thong Snap-Up Rear View"
+            case .heartStamp: return "Body-Mark Heart Stamp Flash"
+            case .dressTuckPantsed: return "Dress-Tucked & Pantsed Rear"
             }
         }
 
         static func preferredOrDefault() -> LoadingVariant {
-            let pref = UserDefaults.standard.object(forKey: prefKey) as? Int ?? -1
+            let defaults = UserDefaults.standard
+            let pref = defaults.object(forKey: prefKey) as? Int ?? -1
             if pref >= 0, let chosen = LoadingVariant(rawValue: pref) {
                 return chosen
+            }
+            if pref == -2 {
+                let favs = parseFavorites(defaults.string(forKey: favsKey) ?? "")
+                if let firstFav = Self.allCases.first(where: { favs.contains($0.rawValue) }) {
+                    return firstFav
+                }
             }
             return Self.allCases.first ?? .panties
         }
@@ -5062,10 +5494,16 @@ private struct PantsPullLoadingView: View {
             if pref >= 0, let chosen = LoadingVariant(rawValue: pref) {
                 return chosen
             }
+            var pool = Array(Self.allCases)
+            if pref == -2 {
+                let favs = parseFavorites(defaults.string(forKey: favsKey) ?? "")
+                let favPool = pool.filter { favs.contains($0.rawValue) }
+                if !favPool.isEmpty { pool = favPool }
+            }
             let key = "vf_boot_variant"
             let last = defaults.object(forKey: key) as? Int ?? -1
-            let choices = Self.allCases.filter { $0.rawValue != last }
-            let picked = choices.randomElement() ?? .panties
+            let choices = pool.count > 1 ? pool.filter { $0.rawValue != last } : pool
+            let picked = choices.randomElement() ?? pool.first ?? .panties
             defaults.set(picked.rawValue, forKey: key)
             return picked
         }
@@ -6423,7 +6861,7 @@ private struct PantsPullLoadingView: View {
                         Image(systemName: "sparkle")
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(.white)
-                            .position(x: 20, y: 92)
+                            .position(x: 20, y: isTallVariant ? 118 : 92)
                             .scaleEffect(pulled ? 1.05 : 0.25)
                             .opacity(pulled ? 0.85 : 0.0)
                     }
