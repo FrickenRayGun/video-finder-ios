@@ -4500,7 +4500,7 @@ private struct ExtraLoaderSceneView: View {
     private enum GarmentKind {
         case halterTop, tubeTop, hoodieUnzip, curtain, overalls, skirtWind
         case shortsTallDrop, hulaSkirt, snagSkirt, swimDropTall, wrapWhipTall, stageCapeWhip, perchWrapDrop, poleBalanceSkirt
-        case skirtTallLift, topTallLift, dressTallDrop, kneelDressDrop, blindfoldDressDrop, pulleyDressDrop, dressTallLift, peepShutter, catwalkStrapSnap, stuckRearStrip, poleWrapSlide, turntableWrapOpen, auctionSlipDrop, runwaySnagDress, boardSkirtPanties
+        case skirtTallLift, skirtLowLift, topTallLift, dressTallDrop, kneelDressDrop, blindfoldDressDrop, pulleyDressDrop, dressTallLift, peepShutter, catwalkStrapSnap, stuckRearStrip, poleWrapSlide, turntableWrapOpen, auctionSlipDrop, runwaySnagDress, boardSkirtPanties
         case dualStripTall, strappadoDualStrip, sashRipTall, sidePullPanties, corsetBurst, shirtRip
         case pasties, garterPeel, doubleYank, snipBikini, skirtRip, wedgie
         case pantiesDropClose, rearDoubleStrip
@@ -5275,9 +5275,9 @@ private struct ExtraLoaderSceneView: View {
                 )
             }
 
-        case .skirtWind, .skirtTallLift, .dressTallLift, .topTallLift:
-            let topY: CGFloat = (kind == .dressTallLift) ? 42 : (kind == .topTallLift ? 58 : (kind == .skirtWind ? 42 : 68))
-            let botY: CGFloat = (kind == .topTallLift) ? 82 : (kind == .skirtWind ? 86 : 104)
+        case .skirtWind, .skirtTallLift, .skirtLowLift, .dressTallLift, .topTallLift:
+            let topY: CGFloat = (kind == .dressTallLift) ? 42 : (kind == .topTallLift ? 58 : (kind == .skirtWind ? 42 : (kind == .skirtLowLift ? 75 : 68)))
+            let botY: CGFloat = (kind == .topTallLift) ? 82 : (kind == .skirtWind ? 86 : (kind == .skirtLowLift ? 110 : 104))
             Path { p in
                 p.move(to: CGPoint(x: 44, y: topY)); p.addQuadCurve(to: CGPoint(x: 76, y: topY), control: CGPoint(x: 60, y: topY + 4))
                 p.addLine(to: CGPoint(x: 84, y: botY)); p.addQuadCurve(to: CGPoint(x: 36, y: botY), control: CGPoint(x: 60, y: botY + 6)); p.closeSubpath()
@@ -6123,8 +6123,20 @@ private struct ExtraLoaderSceneView: View {
             Path { p in p.move(to: CGPoint(x: 6, y: 37.5)); p.addLine(to: CGPoint(x: 102, y: 37.5)) }
                 .stroke(Color.white.opacity(0.62), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
         case .pilloryFrame, .lowStocks:
-            RoundedRectangle(cornerRadius: 3).fill(pink.opacity(0.24)).overlay(RoundedRectangle(cornerRadius: 3).stroke(pink, lineWidth: 2.0))
-                .frame(width: 90, height: 11).position(x: 60, y: prop == .lowStocks ? 47 : 40)
+            let barY: CGFloat = (prop == .lowStocks) ? 45 : 40
+            let footY: CGFloat = (prop == .lowStocks) ? 140 : 152
+            ZStack {
+                Path { p in
+                    p.move(to: CGPoint(x: 20, y: barY + 6)); p.addLine(to: CGPoint(x: 20, y: footY))
+                    p.move(to: CGPoint(x: 100, y: barY + 6)); p.addLine(to: CGPoint(x: 100, y: footY))
+                }
+                .stroke(Color.white.opacity(0.34), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                RoundedRectangle(cornerRadius: 3).fill(pink.opacity(0.26)).overlay(RoundedRectangle(cornerRadius: 3).stroke(pink, lineWidth: 2.0))
+                    .frame(width: 92, height: 12).position(x: 60, y: barY)
+                Circle().fill(Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0)).overlay(Circle().stroke(pink, lineWidth: 1.5)).frame(width: 8.2, height: 8.2).position(x: 38, y: barY)
+                Circle().fill(Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0)).overlay(Circle().stroke(pink, lineWidth: 1.5)).frame(width: 11.0, height: 11.0).position(x: 60, y: barY)
+                Circle().fill(Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0)).overlay(Circle().stroke(pink, lineWidth: 1.5)).frame(width: 8.2, height: 8.2).position(x: 82, y: barY)
+            }
         case .chair:
             RoundedRectangle(cornerRadius: 2).stroke(Color.white.opacity(0.42), lineWidth: 2.0)
                 .frame(width: 60, height: 7).position(x: 60, y: 92)
@@ -6427,10 +6439,14 @@ private struct PantsPullLoadingView: View {
                                 .stroke(pink, style: StrokeStyle(lineWidth: 2.7, lineJoin: .round))
 
                             Path { p in
-                                p.move(to: CGPoint(x: 31, y: 50))
-                                p.addQuadCurve(to: CGPoint(x: 89, y: 50), control: CGPoint(x: 60, y: 57))
+                                p.move(to: CGPoint(x: 27, y: 50))
+                                p.addQuadCurve(to: CGPoint(x: 93, y: 50), control: CGPoint(x: 60, y: 58))
+                                p.move(to: CGPoint(x: 59.5, y: 53))
+                                p.addLine(to: CGPoint(x: 57.5, y: 57))
+                                p.move(to: CGPoint(x: 60.5, y: 53))
+                                p.addLine(to: CGPoint(x: 62.5, y: 57))
                             }
-                            .stroke(Color.white.opacity(0.75), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+                            .stroke(Color.white.opacity(0.78), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
 
                             Path { p in
                                 p.move(to: CGPoint(x: 36, y: 55))
@@ -6555,6 +6571,25 @@ private struct PantsPullLoadingView: View {
                                 p.addQuadCurve(to: CGPoint(x: 63, y: 64), control: CGPoint(x: 76, y: 71))
                             }
                             .stroke(Color.white.opacity(0.68), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+
+                            Circle()
+                                .fill(Color(red: 18.0 / 255.0, green: 18.0 / 255.0, blue: 22.0 / 255.0))
+                                .overlay(Circle().stroke(Color.white, lineWidth: 1.15))
+                                .frame(width: 4.2, height: 4.2)
+                                .position(x: 35.4, y: 36.5)
+                            Circle()
+                                .fill(Color(red: 18.0 / 255.0, green: 18.0 / 255.0, blue: 22.0 / 255.0))
+                                .overlay(Circle().stroke(Color.white, lineWidth: 1.15))
+                                .frame(width: 4.2, height: 4.2)
+                                .position(x: 84.6, y: 36.5)
+
+                            Path { p in
+                                p.move(to: CGPoint(x: 59.5, y: 62))
+                                p.addLine(to: CGPoint(x: 57.5, y: 66))
+                                p.move(to: CGPoint(x: 60.5, y: 62))
+                                p.addLine(to: CGPoint(x: 62.5, y: 66))
+                            }
+                            .stroke(Color.white, style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
 
                             Circle()
                                 .fill(Color.white)
@@ -6778,10 +6813,16 @@ private struct PantsPullLoadingView: View {
                                 .stroke(pink, style: StrokeStyle(lineWidth: 2.4, lineJoin: .round))
 
                             Path { p in
-                                p.move(to: CGPoint(x: 40, y: 43))
-                                p.addQuadCurve(to: CGPoint(x: 80, y: 43), control: CGPoint(x: 60, y: 48))
+                                p.move(to: CGPoint(x: 36, y: 40.5))
+                                p.addQuadCurve(to: CGPoint(x: 84, y: 40.5), control: CGPoint(x: 60, y: 45.5))
                             }
-                            .stroke(Color.white.opacity(0.72), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+                            .stroke(Color.white.opacity(0.74), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+
+                            Path { p in
+                                p.move(to: CGPoint(x: 36.5, y: 43.8))
+                                p.addQuadCurve(to: CGPoint(x: 83.5, y: 43.8), control: CGPoint(x: 60, y: 48.6))
+                            }
+                            .stroke(Color.white.opacity(0.38), style: StrokeStyle(lineWidth: 1.05, lineCap: .round))
 
                             Path { p in
                                 p.move(to: CGPoint(x: 62, y: 45))
