@@ -4146,14 +4146,153 @@ private struct MinimalTowelShape: Shape {
     }
 }
 
+private struct LoadingAnimationSettingsSection: View {
+    @AppStorage(PantsPullLoadingView.LoadingVariant.prefKey) private var selectedRaw: Int = -1
+    @State private var previewVariant: PantsPullLoadingView.LoadingVariant = PantsPullLoadingView.LoadingVariant.preferredOrDefault()
+    @State private var showFullPreview = false
+
+    private let pink = Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0)
+    private let stageBg = Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0)
+
+    private func stepPreview(_ delta: Int) {
+        let all = PantsPullLoadingView.LoadingVariant.allCases
+        guard let idx = all.firstIndex(of: previewVariant), !all.isEmpty else { return }
+        previewVariant = all[(idx + delta + all.count) % all.count]
+    }
+
+    var body: some View {
+        Section {
+            Picker("Animation", selection: $selectedRaw) {
+                Text("Random (Rotate All)").tag(-1)
+                ForEach(PantsPullLoadingView.LoadingVariant.allCases) { item in
+                    Text(item.displayName).tag(item.rawValue)
+                }
+            }
+
+            VStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14)
+                        .fill(stageBg)
+                    RadialGradient(
+                        colors: [pink.opacity(0.18), .clear],
+                        center: .center,
+                        startRadius: 6,
+                        endRadius: 96
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    RoundedRectangle(cornerRadius: 14)
+                        .stroke(pink.opacity(0.32), lineWidth: 1)
+
+                    PantsPullLoadingView(forcedVariant: previewVariant, previewMode: true)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 156)
+
+                Text("Previewing: \(previewVariant.displayName)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 8) {
+                    Button {
+                        stepPreview(-1)
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .frame(width: 30, height: 28)
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button {
+                        stepPreview(1)
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .frame(width: 30, height: 28)
+                    }
+                    .buttonStyle(.bordered)
+
+                    Spacer()
+
+                    Button(selectedRaw == previewVariant.rawValue ? "Use Random" : "Use This") {
+                        selectedRaw = (selectedRaw == previewVariant.rawValue) ? -1 : previewVariant.rawValue
+                    }
+                    .font(.caption.weight(.bold))
+                    .buttonStyle(.borderedProminent)
+                    .tint(pink)
+
+                    Button("Fullscreen") {
+                        showFullPreview = true
+                    }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.bordered)
+                }
+            }
+            .padding(.vertical, 6)
+        } header: {
+            Text("Loading Animation")
+        } footer: {
+            Text("Pick a favorite loading animation or leave it on Random to rotate across all variants.")
+        }
+        .onChange(of: selectedRaw) { newVal in
+            if newVal >= 0, let picked = PantsPullLoadingView.LoadingVariant(rawValue: newVal) {
+                previewVariant = picked
+            }
+        }
+        .fullScreenCover(isPresented: $showFullPreview) {
+            ZStack(alignment: .bottom) {
+                PantsPullLoadingView(forcedVariant: previewVariant)
+                Text("Tap anywhere to close preview")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.72))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Color.white.opacity(0.1), in: Capsule())
+                    .padding(.bottom, 36)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                showFullPreview = false
+            }
+        }
+    }
+}
+
 private struct PantsPullLoadingView: View {
     var compact: Bool = false
+    var forcedVariant: LoadingVariant? = nil
+    var previewMode: Bool = false
 
-    private enum LoadingVariant: Int, CaseIterable {
+    enum LoadingVariant: Int, CaseIterable, Identifiable {
         case panties = 0, bra = 1, dress = 2, towel = 3, dressHead = 4, bikini = 5, stageDangle = 6, airplane = 7
+
+        static let prefKey = "vf_boot_pref_raw"
+        var id: Int { rawValue }
+
+        var displayName: String {
+            switch self {
+            case .panties: return "Panties Pull-Down"
+            case .bra: return "Bra Pull-Off"
+            case .dress: return "Dress Lift"
+            case .towel: return "Towel Yank"
+            case .dressHead: return "Dress Over Head"
+            case .bikini: return "String Bikini Untie"
+            case .stageDangle: return "Stage Dangle Dress Lift"
+            case .airplane: return "Airplane Challenge Pantsing"
+            }
+        }
+
+        static func preferredOrDefault() -> LoadingVariant {
+            let pref = UserDefaults.standard.object(forKey: prefKey) as? Int ?? -1
+            if pref >= 0, let chosen = LoadingVariant(rawValue: pref) {
+                return chosen
+            }
+            return Self.allCases.first ?? .panties
+        }
 
         static func nextRandom() -> LoadingVariant {
             let defaults = UserDefaults.standard
+            let pref = defaults.object(forKey: prefKey) as? Int ?? -1
+            if pref >= 0, let chosen = LoadingVariant(rawValue: pref) {
+                return chosen
+            }
             let key = "vf_boot_variant"
             let last = defaults.object(forKey: key) as? Int ?? -1
             let choices = Self.allCases.filter { $0.rawValue != last }
@@ -4165,13 +4304,14 @@ private struct PantsPullLoadingView: View {
 
     @State private var pulled = false
     @State private var variant: LoadingVariant = LoadingVariant.nextRandom()
+    private var activeVariant: LoadingVariant { forcedVariant ?? variant }
 
     private let bg = Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0)
     private let pink = Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0)
 
     var body: some View {
         ZStack {
-            if !compact {
+            if !compact && !previewMode {
                 bg.ignoresSafeArea()
                 RadialGradient(
                     colors: [pink.opacity(0.16), .clear],
@@ -4184,7 +4324,7 @@ private struct PantsPullLoadingView: View {
 
             VStack(spacing: compact ? 0 : 14) {
                 ZStack {
-                    if variant == .panties {
+                    if activeVariant == .panties {
                         // Unified compositingGroup prevents overlapping strokes from multiplying/brightening
                         Group {
                             Path { p in
@@ -4274,7 +4414,7 @@ private struct PantsPullLoadingView: View {
                             leftOffset: CGSize(width: pulled ? -2.0 : 0, height: pulled ? 36.4 : 0),
                             rightOffset: CGSize(width: pulled ? 2.0 : 0, height: pulled ? 36.4 : 0)
                         )
-                    } else if variant == .bra {
+                    } else if activeVariant == .bra {
                         // Unified compositingGroup prevents overlapping strokes from multiplying/brightening
                         Group {
                             Path { p in
@@ -4390,7 +4530,7 @@ private struct PantsPullLoadingView: View {
                             leftOffset: CGSize(width: pulled ? 1.5 : 0, height: pulled ? 44.5 : 0),
                             rightOffset: CGSize(width: pulled ? -1.5 : 0, height: pulled ? 39.5 : 0)
                         )
-                    } else if variant == .dress {
+                    } else if activeVariant == .dress {
                         // Unified compositingGroup prevents overlapping strokes from multiplying/brightening
                         Group {
                             Path { p in
@@ -4481,7 +4621,7 @@ private struct PantsPullLoadingView: View {
                             leftOffset: CGSize(width: pulled ? 2.6 : 0, height: pulled ? -36.9 : 0),
                             rightOffset: CGSize(width: pulled ? -2.6 : 0, height: pulled ? -36.9 : 0)
                         )
-                    } else if variant == .towel {
+                    } else if activeVariant == .towel {
                         // Unified compositingGroup prevents overlapping strokes from multiplying/brightening
                         Group {
                             Path { p in
@@ -4641,7 +4781,7 @@ private struct PantsPullLoadingView: View {
                         .compositingGroup()
                         .opacity(pulled ? 0.22 : 0.46)
                         .offset(x: pulled ? 34 : 0, y: pulled ? 16 : 0)
-                    } else if variant == .dressHead {
+                    } else if activeVariant == .dressHead {
                         // Taller woman silhouette with visible shoulders, jiggling breasts, V-line & thighs
                         Group {
                             Path { p in
@@ -4773,7 +4913,7 @@ private struct PantsPullLoadingView: View {
                         .rotationEffect(.degrees(pulled ? 3.5 : -3.5))
                         .scaleEffect(x: pulled ? 1.04 : 0.97, y: 1.0)
                         .offset(x: pulled ? 2.5 : -2.5)
-                    } else if variant == .bikini {
+                    } else if activeVariant == .bikini {
                         // Unified compositingGroup matching Panties/Dress silhouette seams (abdomen, navel, V-line, hips, thighs)
                         Group {
                             Path { p in
@@ -4932,7 +5072,7 @@ private struct PantsPullLoadingView: View {
                             leftOffset: CGSize(width: pulled ? -11.5 : 0, height: pulled ? 7.5 : 0),
                             rightOffset: CGSize(width: pulled ? 11.5 : 0, height: pulled ? 7.5 : 0)
                         )
-                    } else if variant == .stageDangle {
+                    } else if activeVariant == .stageDangle {
                         // Stage rigging overhead & stage lip
                         Group {
                             Path { p in
@@ -5220,7 +5360,7 @@ private struct PantsPullLoadingView: View {
                             }
                             .stroke(pink.opacity(0.58), style: StrokeStyle(lineWidth: 1.0, lineCap: .round))
                         }
-                    } else if variant == .airplane {
+                    } else if activeVariant == .airplane {
                         // Subtle downward pull arrows below outstretched T-pose arms
                         HStack(spacing: 80) {
                             Image(systemName: "arrow.down")
@@ -5514,7 +5654,7 @@ private struct PantsPullLoadingView: View {
                 )
                 .shadow(color: pink.opacity(0.24), radius: compact ? 8 : 14, y: compact ? 3 : 6)
 
-                if !compact {
+                if !compact && !previewMode {
                     Text("VIDEO FINDER")
                         .font(.system(size: 12, weight: .bold, design: .rounded))
                         .tracking(2.2)
@@ -5835,6 +5975,8 @@ struct SettingsSheet: View {
                         dismiss()
                     }
                 }
+
+                LoadingAnimationSettingsSection()
 
                 Section {
                     NavigationLink {
