@@ -1355,6 +1355,13 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
 
           function probeAuthToken() {
             try {
+              const metaPhone = document.querySelector('meta[name="finder-phone-token"]')?.content || '';
+              const metaLocal = document.querySelector('meta[name="finder-token"]')?.content || '';
+              const metaToken = (metaPhone || metaLocal).trim();
+              if (metaToken) {
+                capturedToken = metaToken;
+                pushAuthToNative(capturedToken);
+              }
               if (typeof window.authHeaders === 'function') {
                 const ah = window.authHeaders({});
                 if (ah && typeof ah === 'object') {
@@ -1411,9 +1418,19 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             return false;
           };
 
-          function collectHeaders() {
-            probeAuthToken();
+          function isSameOriginURL(targetUrl) {
+            try {
+              if (!targetUrl || !location.origin || location.origin === 'null') return false;
+              return new URL(targetUrl, location.href).origin === location.origin;
+            } catch (_) {
+              return false;
+            }
+          }
+
+          function collectHeaders(targetUrl) {
             const out = {};
+            if (!isSameOriginURL(targetUrl)) return out;
+            probeAuthToken();
             try {
               if (typeof window.authHeaders === 'function') {
                 const ah = window.authHeaders({});
