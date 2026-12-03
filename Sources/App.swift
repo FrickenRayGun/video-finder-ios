@@ -6382,6 +6382,612 @@ private struct ExtraLoaderSceneView: View {
     }
 }
 
+private struct LockerHallwaySceneView: View {
+    let pulled: Bool
+    let pink: Color
+
+    private let darkFill = Color(red: 17.0 / 255.0, green: 17.0 / 255.0, blue: 22.0 / 255.0)
+    private var motionAnim: Animation {
+        .spring(response: 0.46, dampingFraction: 0.70)
+    }
+
+    var body: some View {
+        ZStack {
+            lockersBackdrop
+            bystanderStudents
+            pullArrows
+
+            ZStack {
+                womanSilhouette
+                pigtailScrunchies
+                knottedLongSleeveShirt
+                animatedPants
+                grippingHands
+            }
+            .frame(width: 120, height: 164)
+            .offset(y: pulled ? -2.2 : 0)
+            .rotationEffect(.degrees(pulled ? -1.1 : 0), anchor: UnitPoint(x: 0.5, y: 148.0 / 164.0))
+            .animation(motionAnim, value: pulled)
+        }
+        .frame(width: 120, height: 164)
+    }
+
+    private var lockersBackdrop: some View {
+        ZStack {
+            Path { p in
+                p.move(to: CGPoint(x: 46, y: 6.5))
+                p.addLine(to: CGPoint(x: 74, y: 6.5))
+            }
+            .stroke(pink.opacity(0.75), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+
+            Path { p in
+                p.move(to: CGPoint(x: 2, y: 148)); p.addLine(to: CGPoint(x: 118, y: 148))
+                p.move(to: CGPoint(x: 37, y: 142)); p.addLine(to: CGPoint(x: 83, y: 142))
+                // Left lockers cornice & base
+                p.move(to: CGPoint(x: 3, y: 16)); p.addLine(to: CGPoint(x: 37, y: 26))
+                p.move(to: CGPoint(x: 3, y: 148)); p.addLine(to: CGPoint(x: 37, y: 142))
+                // Left verticals
+                p.move(to: CGPoint(x: 3, y: 16)); p.addLine(to: CGPoint(x: 3, y: 148))
+                p.move(to: CGPoint(x: 15, y: 19.5)); p.addLine(to: CGPoint(x: 15, y: 146))
+                p.move(to: CGPoint(x: 27, y: 23)); p.addLine(to: CGPoint(x: 27, y: 144))
+                p.move(to: CGPoint(x: 37, y: 26)); p.addLine(to: CGPoint(x: 37, y: 142))
+                // Right lockers cornice & base
+                p.move(to: CGPoint(x: 117, y: 16)); p.addLine(to: CGPoint(x: 83, y: 26))
+                p.move(to: CGPoint(x: 117, y: 148)); p.addLine(to: CGPoint(x: 83, y: 142))
+                // Right verticals
+                p.move(to: CGPoint(x: 117, y: 16)); p.addLine(to: CGPoint(x: 117, y: 148))
+                p.move(to: CGPoint(x: 105, y: 19.5)); p.addLine(to: CGPoint(x: 105, y: 146))
+                p.move(to: CGPoint(x: 93, y: 23)); p.addLine(to: CGPoint(x: 93, y: 144))
+                p.move(to: CGPoint(x: 83, y: 26)); p.addLine(to: CGPoint(x: 83, y: 142))
+            }
+            .stroke(Color.white, style: StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round))
+
+            Path { p in
+                // Floor perspective tiles
+                p.move(to: CGPoint(x: 37, y: 142)); p.addLine(to: CGPoint(x: 10, y: 162))
+                p.move(to: CGPoint(x: 50, y: 142)); p.addLine(to: CGPoint(x: 38, y: 162))
+                p.move(to: CGPoint(x: 70, y: 142)); p.addLine(to: CGPoint(x: 82, y: 162))
+                p.move(to: CGPoint(x: 83, y: 142)); p.addLine(to: CGPoint(x: 110, y: 162))
+                // Locker vents
+                for (x1, y1, x2, y2) in [
+                    (5.5, 23.0, 12.5, 24.8), (5.5, 26.5, 12.5, 28.3), (5.5, 30.0, 12.5, 31.8),
+                    (17.5, 26.5, 24.5, 28.2), (17.5, 29.8, 24.5, 31.5), (17.5, 33.1, 24.5, 34.8),
+                    (29.2, 30.2, 35.0, 31.6), (29.2, 33.2, 35.0, 34.6),
+                    (114.5, 23.0, 107.5, 24.8), (114.5, 26.5, 107.5, 28.3), (114.5, 30.0, 107.5, 31.8),
+                    (102.5, 26.5, 95.5, 28.2), (102.5, 29.8, 95.5, 31.5), (102.5, 33.1, 95.5, 34.8),
+                    (90.8, 30.2, 85.0, 31.6), (90.8, 33.2, 85.0, 34.6)
+                ] {
+                    p.move(to: CGPoint(x: x1, y: y1))
+                    p.addLine(to: CGPoint(x: x2, y: y2))
+                }
+            }
+            .stroke(Color.white.opacity(0.68), style: StrokeStyle(lineWidth: 0.95, lineCap: .round))
+
+            Path { p in
+                for (x, y1, y2) in [
+                    (12.6, 74.0, 81.0), (24.6, 76.0, 82.0), (35.0, 78.0, 83.0),
+                    (107.4, 74.0, 81.0), (95.4, 76.0, 82.0), (85.0, 78.0, 83.0)
+                ] {
+                    p.move(to: CGPoint(x: x, y: y1))
+                    p.addLine(to: CGPoint(x: x, y: y2))
+                }
+            }
+            .stroke(pink, style: StrokeStyle(lineWidth: 1.45, lineCap: .round))
+        }
+        .compositingGroup()
+        .opacity(0.30)
+    }
+
+    private var bystanderStudents: some View {
+        ZStack {
+            // Left students
+            ZStack {
+                Circle()
+                    .fill(darkFill)
+                    .overlay(Circle().stroke(Color(white: 0.85), lineWidth: 1.25))
+                    .frame(width: 7.2, height: 7.2)
+                    .position(x: 31.5, y: 52)
+                Path { p in
+                    p.move(to: CGPoint(x: 26.5, y: 58))
+                    p.addCurve(to: CGPoint(x: 36.2, y: 59.0), control1: CGPoint(x: 27.8, y: 56.2), control2: CGPoint(x: 35.2, y: 56.2))
+                    p.addLine(to: CGPoint(x: 37.2, y: 76))
+                    p.addLine(to: CGPoint(x: 35.2, y: 104))
+                    p.addLine(to: CGPoint(x: 34.6, y: 138))
+                    p.move(to: CGPoint(x: 26.5, y: 58))
+                    p.addLine(to: CGPoint(x: 25.5, y: 84))
+                    p.addLine(to: CGPoint(x: 27.5, y: 138))
+                    p.move(to: CGPoint(x: 35.8, y: 62))
+                    p.addLine(to: CGPoint(x: 40.5, y: 67))
+                }
+                .stroke(Color(white: 0.85), style: StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round))
+
+                Circle()
+                    .fill(darkFill)
+                    .overlay(Circle().stroke(Color.white, lineWidth: 1.45))
+                    .frame(width: 9.0, height: 9.0)
+                    .position(x: 15.5, y: 45.5)
+                leftStudentPath.fill(darkFill.opacity(0.76))
+                leftStudentPath.stroke(Color.white, style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+
+                RoundedRectangle(cornerRadius: 1.0)
+                    .fill(pink.opacity(0.35))
+                    .overlay(RoundedRectangle(cornerRadius: 1.0).stroke(pink, lineWidth: 1.2))
+                    .frame(width: 4.4, height: 7.4)
+                    .rotationEffect(.degrees(14))
+                    .position(x: 29.8, y: 56.1)
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 3.6, height: 3.6)
+                    .position(x: 31.0, y: 53.6)
+                    .opacity(pulled ? 1.0 : 0.22)
+            }
+            .frame(width: 120, height: 164)
+            .offset(x: pulled ? 1.8 : 0)
+            .rotationEffect(.degrees(pulled ? 1.5 : 0), anchor: UnitPoint(x: 20.0 / 120.0, y: 144.0 / 164.0))
+            .animation(motionAnim, value: pulled)
+
+            // Right students
+            ZStack {
+                Circle()
+                    .fill(darkFill)
+                    .overlay(Circle().stroke(Color(white: 0.85), lineWidth: 1.25))
+                    .frame(width: 7.2, height: 7.2)
+                    .position(x: 88.5, y: 52)
+                Path { p in
+                    p.move(to: CGPoint(x: 93.5, y: 58))
+                    p.addCurve(to: CGPoint(x: 83.8, y: 59.0), control1: CGPoint(x: 92.2, y: 56.2), control2: CGPoint(x: 84.8, y: 56.2))
+                    p.addLine(to: CGPoint(x: 82.8, y: 76))
+                    p.addLine(to: CGPoint(x: 84.8, y: 104))
+                    p.addLine(to: CGPoint(x: 85.4, y: 138))
+                    p.move(to: CGPoint(x: 93.5, y: 58))
+                    p.addLine(to: CGPoint(x: 94.5, y: 84))
+                    p.addLine(to: CGPoint(x: 92.5, y: 138))
+                    p.move(to: CGPoint(x: 84.2, y: 62))
+                    p.addLine(to: CGPoint(x: 81.0, y: 56.5))
+                }
+                .stroke(Color(white: 0.85), style: StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round))
+
+                Circle()
+                    .fill(darkFill)
+                    .overlay(Circle().stroke(Color.white, lineWidth: 1.45))
+                    .frame(width: 9.0, height: 9.0)
+                    .position(x: 104.5, y: 45.5)
+                rightStudentPath.fill(darkFill.opacity(0.76))
+                rightStudentPath.stroke(Color.white, style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+
+                RoundedRectangle(cornerRadius: 1.0)
+                    .fill(pink.opacity(0.35))
+                    .overlay(RoundedRectangle(cornerRadius: 1.0).stroke(pink, lineWidth: 1.2))
+                    .frame(width: 4.4, height: 7.4)
+                    .rotationEffect(.degrees(-14))
+                    .position(x: 90.2, y: 56.1)
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 3.6, height: 3.6)
+                    .position(x: 89.0, y: 53.6)
+                    .opacity(pulled ? 1.0 : 0.22)
+            }
+            .frame(width: 120, height: 164)
+            .offset(x: pulled ? -1.8 : 0)
+            .rotationEffect(.degrees(pulled ? -1.5 : 0), anchor: UnitPoint(x: 100.0 / 120.0, y: 144.0 / 164.0))
+            .animation(motionAnim, value: pulled)
+        }
+        .compositingGroup()
+        .opacity(0.38)
+    }
+
+    private var leftStudentPath: Path {
+        Path { p in
+            p.move(to: CGPoint(x: 8.0, y: 54.5))
+            p.addCurve(to: CGPoint(x: 22.8, y: 54.8), control1: CGPoint(x: 10.0, y: 51.4), control2: CGPoint(x: 20.5, y: 51.4))
+            p.addLine(to: CGPoint(x: 24.5, y: 64.0))
+            p.addLine(to: CGPoint(x: 29.6, y: 58.6))
+            p.addLine(to: CGPoint(x: 27.8, y: 64.5))
+            p.addLine(to: CGPoint(x: 23.4, y: 71.0))
+            p.addLine(to: CGPoint(x: 22.2, y: 106))
+            p.addLine(to: CGPoint(x: 23.0, y: 147))
+            p.addLine(to: CGPoint(x: 17.6, y: 147))
+            p.addLine(to: CGPoint(x: 15.6, y: 108))
+            p.addLine(to: CGPoint(x: 13.4, y: 147))
+            p.addLine(to: CGPoint(x: 8.2, y: 147))
+            p.addLine(to: CGPoint(x: 9.2, y: 104))
+            p.addLine(to: CGPoint(x: 7.2, y: 74))
+            p.closeSubpath()
+        }
+    }
+
+    private var rightStudentPath: Path {
+        Path { p in
+            p.move(to: CGPoint(x: 112.0, y: 54.5))
+            p.addCurve(to: CGPoint(x: 97.2, y: 54.8), control1: CGPoint(x: 110.0, y: 51.4), control2: CGPoint(x: 99.5, y: 51.4))
+            p.addLine(to: CGPoint(x: 95.5, y: 64.0))
+            p.addLine(to: CGPoint(x: 90.4, y: 58.6))
+            p.addLine(to: CGPoint(x: 92.2, y: 64.5))
+            p.addLine(to: CGPoint(x: 96.6, y: 71.0))
+            p.addLine(to: CGPoint(x: 97.8, y: 106))
+            p.addLine(to: CGPoint(x: 97.0, y: 147))
+            p.addLine(to: CGPoint(x: 102.4, y: 147))
+            p.addLine(to: CGPoint(x: 104.4, y: 108))
+            p.addLine(to: CGPoint(x: 106.6, y: 147))
+            p.addLine(to: CGPoint(x: 111.8, y: 147))
+            p.addLine(to: CGPoint(x: 110.8, y: 104))
+            p.addLine(to: CGPoint(x: 112.8, y: 74))
+            p.closeSubpath()
+        }
+    }
+
+    private var pullArrows: some View {
+        Path { p in
+            p.move(to: CGPoint(x: 29.5, y: 82)); p.addLine(to: CGPoint(x: 29.5, y: 98))
+            p.move(to: CGPoint(x: 26.0, y: 94)); p.addLine(to: CGPoint(x: 29.5, y: 99)); p.addLine(to: CGPoint(x: 33.0, y: 94))
+            p.move(to: CGPoint(x: 90.5, y: 82)); p.addLine(to: CGPoint(x: 90.5, y: 98))
+            p.move(to: CGPoint(x: 87.0, y: 94)); p.addLine(to: CGPoint(x: 90.5, y: 99)); p.addLine(to: CGPoint(x: 94.0, y: 94))
+        }
+        .stroke(pink, style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
+        .opacity(pulled ? 0.92 : 0.16)
+        .offset(y: pulled ? 10 : -2)
+        .animation(motionAnim, value: pulled)
+    }
+
+    private var leftPigtailPath: Path {
+        Path { p in
+            p.move(to: CGPoint(x: 53.4, y: 21.6))
+            p.addCurve(to: CGPoint(x: 43.8, y: 36.0), control1: CGPoint(x: 45.2, y: 20.6), control2: CGPoint(x: 41.8, y: 28.4))
+            p.addCurve(to: CGPoint(x: 39.2, y: 47.8), control1: CGPoint(x: 44.8, y: 40.6), control2: CGPoint(x: 41.8, y: 45.2))
+            p.addCurve(to: CGPoint(x: 47.6, y: 39.8), control1: CGPoint(x: 42.8, y: 48.2), control2: CGPoint(x: 46.8, y: 45.0))
+            p.addCurve(to: CGPoint(x: 53.0, y: 23.4), control1: CGPoint(x: 48.4, y: 34.4), control2: CGPoint(x: 48.2, y: 26.8))
+            p.closeSubpath()
+        }
+    }
+
+    private var rightPigtailPath: Path {
+        Path { p in
+            p.move(to: CGPoint(x: 66.6, y: 21.6))
+            p.addCurve(to: CGPoint(x: 76.2, y: 36.0), control1: CGPoint(x: 74.8, y: 20.6), control2: CGPoint(x: 78.2, y: 28.4))
+            p.addCurve(to: CGPoint(x: 80.8, y: 47.8), control1: CGPoint(x: 75.2, y: 40.6), control2: CGPoint(x: 78.2, y: 45.2))
+            p.addCurve(to: CGPoint(x: 72.4, y: 39.8), control1: CGPoint(x: 77.2, y: 48.2), control2: CGPoint(x: 73.2, y: 45.0))
+            p.addCurve(to: CGPoint(x: 67.0, y: 23.4), control1: CGPoint(x: 71.6, y: 34.4), control2: CGPoint(x: 71.8, y: 26.8))
+            p.closeSubpath()
+        }
+    }
+
+    private var womanSilhouette: some View {
+        ZStack {
+            // Left pigtail with secondary bounce
+            ZStack {
+                leftPigtailPath.fill(darkFill.opacity(0.75))
+                leftPigtailPath.stroke(Color.white, style: StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
+                Path { p in
+                    p.move(to: CGPoint(x: 50.6, y: 24.4))
+                    p.addCurve(to: CGPoint(x: 45.6, y: 39.6), control1: CGPoint(x: 46.4, y: 27.6), control2: CGPoint(x: 45.2, y: 34.0))
+                    p.addCurve(to: CGPoint(x: 42.0, y: 46.6), control1: CGPoint(x: 45.8, y: 42.4), control2: CGPoint(x: 44.2, y: 45.0))
+                }
+                .stroke(Color(white: 0.85), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+            }
+            .frame(width: 120, height: 164)
+            .rotationEffect(.degrees(pulled ? 9.5 : 0), anchor: UnitPoint(x: 53.4 / 120.0, y: 21.6 / 164.0))
+            .animation(.spring(response: 0.54, dampingFraction: 0.56), value: pulled)
+
+            // Right pigtail with secondary bounce
+            ZStack {
+                rightPigtailPath.fill(darkFill.opacity(0.75))
+                rightPigtailPath.stroke(Color.white, style: StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
+                Path { p in
+                    p.move(to: CGPoint(x: 69.4, y: 24.4))
+                    p.addCurve(to: CGPoint(x: 74.4, y: 39.6), control1: CGPoint(x: 73.6, y: 27.6), control2: CGPoint(x: 74.8, y: 34.0))
+                    p.addCurve(to: CGPoint(x: 78.0, y: 46.6), control1: CGPoint(x: 74.2, y: 42.4), control2: CGPoint(x: 75.8, y: 45.0))
+                }
+                .stroke(Color(white: 0.85), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+            }
+            .frame(width: 120, height: 164)
+            .rotationEffect(.degrees(pulled ? -9.5 : 0), anchor: UnitPoint(x: 66.6 / 120.0, y: 21.6 / 164.0))
+            .animation(.spring(response: 0.54, dampingFraction: 0.56), value: pulled)
+
+            // Head & crown hair
+            Path { p in
+                p.move(to: CGPoint(x: 54.2, y: 23.6))
+                p.addCurve(to: CGPoint(x: 65.8, y: 23.6), control1: CGPoint(x: 54.2, y: 16.0), control2: CGPoint(x: 65.8, y: 16.0))
+            }
+            .stroke(Color.white, style: StrokeStyle(lineWidth: 1.75, lineCap: .round))
+
+            Path { p in
+                p.move(to: CGPoint(x: 54.6, y: 24.2))
+                p.addCurve(to: CGPoint(x: 65.4, y: 24.2), control1: CGPoint(x: 54.6, y: 17.8), control2: CGPoint(x: 65.4, y: 17.8))
+                p.addCurve(to: CGPoint(x: 60, y: 32.0), control1: CGPoint(x: 65.4, y: 29.2), control2: CGPoint(x: 63.0, y: 32.0))
+                p.addCurve(to: CGPoint(x: 54.6, y: 24.2), control1: CGPoint(x: 57.0, y: 32.0), control2: CGPoint(x: 54.6, y: 29.2))
+                p.closeSubpath()
+            }
+            .fill(darkFill.opacity(0.72))
+
+            Path { p in
+                p.move(to: CGPoint(x: 54.6, y: 24.2))
+                p.addCurve(to: CGPoint(x: 65.4, y: 24.2), control1: CGPoint(x: 54.6, y: 17.8), control2: CGPoint(x: 65.4, y: 17.8))
+                p.addCurve(to: CGPoint(x: 60, y: 32.0), control1: CGPoint(x: 65.4, y: 29.2), control2: CGPoint(x: 63.0, y: 32.0))
+                p.addCurve(to: CGPoint(x: 54.6, y: 24.2), control1: CGPoint(x: 57.0, y: 32.0), control2: CGPoint(x: 54.6, y: 29.2))
+                p.closeSubpath()
+            }
+            .stroke(Color.white, style: StrokeStyle(lineWidth: 1.9, lineCap: .round, lineJoin: .round))
+
+            Path { p in
+                p.move(to: CGPoint(x: 54.9, y: 22.3))
+                p.addQuadCurve(to: CGPoint(x: 60.4, y: 20.9), control: CGPoint(x: 58.2, y: 24.3))
+                p.addQuadCurve(to: CGPoint(x: 65.1, y: 22.3), control: CGPoint(x: 62.8, y: 24.1))
+            }
+            .stroke(Color(white: 0.90), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+
+            // Neck, startled hands, hourglass torso, hips & shapely legs
+            Path { p in
+                p.move(to: CGPoint(x: 57.2, y: 31.6))
+                p.addCurve(to: CGPoint(x: 47.0, y: 36.2), control1: CGPoint(x: 55.2, y: 34.4), control2: CGPoint(x: 51.6, y: 35.6))
+                p.addCurve(to: CGPoint(x: 41.4, y: 52.0), control1: CGPoint(x: 43.4, y: 41.2), control2: CGPoint(x: 40.8, y: 47.4))
+                p.addCurve(to: CGPoint(x: 37.2, y: 40.8), control1: CGPoint(x: 39.4, y: 48.6), control2: CGPoint(x: 37.8, y: 44.6))
+                p.addCurve(to: CGPoint(x: 39.8, y: 38.4), control1: CGPoint(x: 35.8, y: 38.0), control2: CGPoint(x: 37.8, y: 36.2))
+                p.addLine(to: CGPoint(x: 41.2, y: 40.4))
+
+                p.move(to: CGPoint(x: 47.0, y: 43.2))
+                p.addCurve(to: CGPoint(x: 50.4, y: 67.5), control1: CGPoint(x: 47.8, y: 51.6), control2: CGPoint(x: 50.6, y: 60.2))
+                p.addCurve(to: CGPoint(x: 38.0, y: 87.0), control1: CGPoint(x: 45.2, y: 73.6), control2: CGPoint(x: 38.0, y: 79.4))
+                p.addCurve(to: CGPoint(x: 45.8, y: 118.8), control1: CGPoint(x: 38.0, y: 97.8), control2: CGPoint(x: 41.6, y: 108.8))
+                p.addCurve(to: CGPoint(x: 48.6, y: 151.6), control1: CGPoint(x: 44.4, y: 129.8), control2: CGPoint(x: 46.2, y: 141.6))
+                p.addLine(to: CGPoint(x: 47.8, y: 158))
+
+                p.move(to: CGPoint(x: 62.8, y: 31.6))
+                p.addCurve(to: CGPoint(x: 73.0, y: 36.2), control1: CGPoint(x: 64.8, y: 34.4), control2: CGPoint(x: 68.4, y: 35.6))
+                p.addCurve(to: CGPoint(x: 78.6, y: 52.0), control1: CGPoint(x: 76.6, y: 41.2), control2: CGPoint(x: 79.2, y: 47.4))
+                p.addCurve(to: CGPoint(x: 82.8, y: 40.8), control1: CGPoint(x: 80.6, y: 48.6), control2: CGPoint(x: 82.2, y: 44.6))
+                p.addCurve(to: CGPoint(x: 80.2, y: 38.4), control1: CGPoint(x: 84.2, y: 38.0), control2: CGPoint(x: 82.2, y: 36.2))
+                p.addLine(to: CGPoint(x: 78.8, y: 40.4))
+
+                p.move(to: CGPoint(x: 73.0, y: 43.2))
+                p.addCurve(to: CGPoint(x: 69.6, y: 67.5), control1: CGPoint(x: 72.2, y: 51.6), control2: CGPoint(x: 69.4, y: 60.2))
+                p.addCurve(to: CGPoint(x: 82.0, y: 87.0), control1: CGPoint(x: 74.8, y: 73.6), control2: CGPoint(x: 82.0, y: 79.4))
+                p.addCurve(to: CGPoint(x: 74.2, y: 118.8), control1: CGPoint(x: 82.0, y: 97.8), control2: CGPoint(x: 78.4, y: 108.8))
+                p.addCurve(to: CGPoint(x: 71.4, y: 151.6), control1: CGPoint(x: 75.6, y: 129.8), control2: CGPoint(x: 73.8, y: 141.6))
+                p.addLine(to: CGPoint(x: 72.2, y: 158))
+            }
+            .stroke(Color.white, style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
+
+            Circle()
+                .fill(Color.white)
+                .frame(width: 2.3, height: 2.3)
+                .position(x: 60, y: 71.2)
+
+            Path { p in
+                p.move(to: CGPoint(x: 50.5, y: 79.2))
+                p.addCurve(to: CGPoint(x: 58.2, y: 91.0), control1: CGPoint(x: 53.4, y: 83.4), control2: CGPoint(x: 55.8, y: 87.2))
+                p.move(to: CGPoint(x: 69.5, y: 79.2))
+                p.addCurve(to: CGPoint(x: 61.8, y: 91.0), control1: CGPoint(x: 66.6, y: 83.4), control2: CGPoint(x: 64.2, y: 87.2))
+            }
+            .stroke(Color(white: 0.92), style: StrokeStyle(lineWidth: 1.85, lineCap: .round))
+
+            Path { p in
+                p.move(to: CGPoint(x: 60, y: 87.0))
+                p.addLine(to: CGPoint(x: 60, y: 91.0))
+            }
+            .stroke(Color.white, style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+
+            Path { p in
+                p.move(to: CGPoint(x: 58.2, y: 91.0))
+                p.addQuadCurve(to: CGPoint(x: 61.8, y: 91.0), control: CGPoint(x: 60, y: 92.7))
+                p.move(to: CGPoint(x: 58.2, y: 91.0))
+                p.addCurve(to: CGPoint(x: 55.2, y: 118.8), control1: CGPoint(x: 56.2, y: 101.6), control2: CGPoint(x: 55.4, y: 110.6))
+                p.addCurve(to: CGPoint(x: 53.8, y: 151.6), control1: CGPoint(x: 56.4, y: 129.8), control2: CGPoint(x: 55.4, y: 141.2))
+                p.addLine(to: CGPoint(x: 53.5, y: 158))
+                p.move(to: CGPoint(x: 61.8, y: 91.0))
+                p.addCurve(to: CGPoint(x: 64.8, y: 118.8), control1: CGPoint(x: 63.8, y: 101.6), control2: CGPoint(x: 64.6, y: 110.6))
+                p.addCurve(to: CGPoint(x: 66.2, y: 151.6), control1: CGPoint(x: 63.6, y: 129.8), control2: CGPoint(x: 64.6, y: 141.2))
+                p.addLine(to: CGPoint(x: 66.5, y: 158))
+            }
+            .stroke(Color(white: 0.78), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+        }
+        .compositingGroup()
+        .opacity(0.52)
+    }
+
+    private var pigtailScrunchies: some View {
+        ZStack {
+            Circle().fill(pink).frame(width: 4.0, height: 4.0).position(x: 53.4, y: 21.6)
+            Circle().fill(pink).frame(width: 4.0, height: 4.0).position(x: 66.6, y: 21.6)
+            Path { p in
+                p.move(to: CGPoint(x: 52.8, y: 23.4)); p.addLine(to: CGPoint(x: 50.6, y: 26.2))
+                p.move(to: CGPoint(x: 67.2, y: 23.4)); p.addLine(to: CGPoint(x: 69.4, y: 26.2))
+            }
+            .stroke(pink, style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
+        }
+    }
+
+    private var shirtBodyPath: Path {
+        Path { p in
+            p.move(to: CGPoint(x: 55.0, y: 33.4))
+            p.addQuadCurve(to: CGPoint(x: 65.0, y: 33.4), control: CGPoint(x: 60, y: 39.2))
+            p.addLine(to: CGPoint(x: 73.2, y: 35.4))
+            p.addCurve(to: CGPoint(x: 79.4, y: 53.0), control1: CGPoint(x: 77.6, y: 40.6), control2: CGPoint(x: 80.2, y: 47.4))
+            p.addCurve(to: CGPoint(x: 83.8, y: 40.6), control1: CGPoint(x: 81.6, y: 49.4), control2: CGPoint(x: 83.2, y: 44.8))
+            p.addLine(to: CGPoint(x: 79.0, y: 39.8))
+            p.addCurve(to: CGPoint(x: 75.8, y: 47.4), control1: CGPoint(x: 78.2, y: 43.2), control2: CGPoint(x: 77.2, y: 45.8))
+            p.addCurve(to: CGPoint(x: 73.2, y: 42.6), control1: CGPoint(x: 75.2, y: 44.4), control2: CGPoint(x: 74.4, y: 42.6))
+            p.addCurve(to: CGPoint(x: 72.4, y: 60.8), control1: CGPoint(x: 75.6, y: 49.2), control2: CGPoint(x: 76.2, y: 55.6))
+            p.addQuadCurve(to: CGPoint(x: 60, y: 61.6), control: CGPoint(x: 66.2, y: 62.0))
+            p.addQuadCurve(to: CGPoint(x: 47.6, y: 60.8), control: CGPoint(x: 53.8, y: 62.0))
+            p.addCurve(to: CGPoint(x: 46.8, y: 42.6), control1: CGPoint(x: 43.8, y: 55.6), control2: CGPoint(x: 44.4, y: 49.2))
+            p.addCurve(to: CGPoint(x: 44.2, y: 47.4), control1: CGPoint(x: 45.6, y: 42.6), control2: CGPoint(x: 44.8, y: 44.4))
+            p.addCurve(to: CGPoint(x: 41.0, y: 39.8), control1: CGPoint(x: 42.8, y: 45.8), control2: CGPoint(x: 41.8, y: 43.2))
+            p.addLine(to: CGPoint(x: 36.2, y: 40.6))
+            p.addCurve(to: CGPoint(x: 40.6, y: 53.0), control1: CGPoint(x: 36.8, y: 44.8), control2: CGPoint(x: 38.4, y: 49.4))
+            p.addCurve(to: CGPoint(x: 46.8, y: 35.4), control1: CGPoint(x: 39.8, y: 47.4), control2: CGPoint(x: 42.4, y: 40.6))
+            p.closeSubpath()
+        }
+    }
+
+    private var shirtTailsPath: Path {
+        Path { p in
+            p.move(to: CGPoint(x: 58.4, y: 63.2))
+            p.addLine(to: CGPoint(x: 53.8, y: 69.2))
+            p.addLine(to: CGPoint(x: 57.5, y: 68.4))
+            p.addLine(to: CGPoint(x: 59.6, y: 63.6))
+            p.closeSubpath()
+
+            p.move(to: CGPoint(x: 61.6, y: 63.2))
+            p.addLine(to: CGPoint(x: 66.2, y: 69.2))
+            p.addLine(to: CGPoint(x: 62.5, y: 68.4))
+            p.addLine(to: CGPoint(x: 60.4, y: 63.6))
+            p.closeSubpath()
+        }
+    }
+
+    private var knottedLongSleeveShirt: some View {
+        ZStack {
+            shirtBodyPath.fill(darkFill.opacity(0.92))
+            shirtBodyPath.fill(pink.opacity(0.24))
+            shirtBodyPath.stroke(pink, style: StrokeStyle(lineWidth: 1.95, lineCap: .round, lineJoin: .round))
+
+            Path { p in
+                p.move(to: CGPoint(x: 55.2, y: 34.8))
+                p.addQuadCurve(to: CGPoint(x: 64.8, y: 34.8), control: CGPoint(x: 60, y: 40.4))
+                p.move(to: CGPoint(x: 36.6, y: 42.2)); p.addLine(to: CGPoint(x: 41.2, y: 41.5))
+                p.move(to: CGPoint(x: 83.4, y: 42.2)); p.addLine(to: CGPoint(x: 78.8, y: 41.5))
+            }
+            .stroke(Color.white.opacity(0.66), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
+
+            Path { p in
+                p.move(to: CGPoint(x: 47.2, y: 53.0))
+                p.addQuadCurve(to: CGPoint(x: 59.0, y: 53.4), control: CGPoint(x: 53.4, y: 56.8))
+                p.move(to: CGPoint(x: 72.8, y: 53.0))
+                p.addQuadCurve(to: CGPoint(x: 61.0, y: 53.4), control: CGPoint(x: 66.6, y: 56.8))
+                p.move(to: CGPoint(x: 49.2, y: 58.4))
+                p.addQuadCurve(to: CGPoint(x: 57.6, y: 61.2), control: CGPoint(x: 54.4, y: 60.6))
+                p.move(to: CGPoint(x: 70.8, y: 58.4))
+                p.addQuadCurve(to: CGPoint(x: 62.4, y: 61.2), control: CGPoint(x: 65.6, y: 60.6))
+            }
+            .stroke(Color.white.opacity(0.42), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+
+            // Front tie knot + tails
+            ZStack {
+                shirtTailsPath.fill(darkFill.opacity(0.92))
+                shirtTailsPath.fill(pink.opacity(0.34))
+                shirtTailsPath.stroke(pink, style: StrokeStyle(lineWidth: 1.65, lineCap: .round, lineJoin: .round))
+
+                Ellipse()
+                    .fill(darkFill)
+                    .overlay(Ellipse().fill(pink.opacity(0.42)))
+                    .overlay(Ellipse().stroke(pink, lineWidth: 1.85))
+                    .frame(width: 5.8, height: 4.6)
+                    .position(x: 60, y: 61.6)
+
+                Path { p in
+                    p.move(to: CGPoint(x: 58.4, y: 61.3))
+                    p.addQuadCurve(to: CGPoint(x: 61.6, y: 61.3), control: CGPoint(x: 60, y: 62.4))
+                }
+                .stroke(Color.white.opacity(0.72), style: StrokeStyle(lineWidth: 1.0, lineCap: .round))
+            }
+            .offset(y: pulled ? -1.4 : 0)
+            .animation(motionAnim, value: pulled)
+        }
+    }
+
+    private var pantsPath: Path {
+        Path { p in
+            p.move(to: CGPoint(x: 43.2, y: 75.0))
+            p.addQuadCurve(to: CGPoint(x: 76.8, y: 75.0), control: CGPoint(x: 60, y: 79.8))
+            p.addCurve(to: CGPoint(x: 80.2, y: 98.8), control1: CGPoint(x: 81.6, y: 80.6), control2: CGPoint(x: 82.6, y: 88.0))
+            p.addCurve(to: CGPoint(x: 74.8, y: 132.5), control1: CGPoint(x: 78.0, y: 108.8), control2: CGPoint(x: 76.0, y: 120.2))
+            p.addLine(to: CGPoint(x: 64.4, y: 132.5))
+            p.addLine(to: CGPoint(x: 60, y: 95.0))
+            p.addLine(to: CGPoint(x: 55.6, y: 132.5))
+            p.addLine(to: CGPoint(x: 45.2, y: 132.5))
+            p.addCurve(to: CGPoint(x: 39.8, y: 98.8), control1: CGPoint(x: 44.0, y: 120.2), control2: CGPoint(x: 42.0, y: 108.8))
+            p.addCurve(to: CGPoint(x: 43.2, y: 75.0), control1: CGPoint(x: 37.4, y: 88.0), control2: CGPoint(x: 38.4, y: 80.6))
+            p.closeSubpath()
+        }
+    }
+
+    private var animatedPants: some View {
+        ZStack {
+            pantsPath.fill(pink.opacity(0.26))
+            pantsPath.stroke(pink, style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
+
+            Path { p in
+                p.move(to: CGPoint(x: 43.5, y: 78.6))
+                p.addQuadCurve(to: CGPoint(x: 76.5, y: 78.6), control: CGPoint(x: 60, y: 83.2))
+            }
+            .stroke(Color.white.opacity(0.78), style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
+
+            Path { p in
+                p.move(to: CGPoint(x: 42.8, y: 82.2))
+                p.addCurve(to: CGPoint(x: 45.2, y: 91.4), control1: CGPoint(x: 47.2, y: 84.2), control2: CGPoint(x: 48.2, y: 88.4))
+                p.move(to: CGPoint(x: 77.2, y: 82.2))
+                p.addCurve(to: CGPoint(x: 74.8, y: 91.4), control1: CGPoint(x: 72.8, y: 84.2), control2: CGPoint(x: 71.8, y: 88.4))
+                p.move(to: CGPoint(x: 52, y: 76.8)); p.addLine(to: CGPoint(x: 52, y: 80.8))
+                p.move(to: CGPoint(x: 68, y: 76.8)); p.addLine(to: CGPoint(x: 68, y: 80.8))
+                p.move(to: CGPoint(x: 60, y: 82.6)); p.addLine(to: CGPoint(x: 60, y: 90.2))
+            }
+            .stroke(Color.white.opacity(0.46), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+
+            Circle().fill(Color.white).frame(width: 3.0, height: 3.0).position(x: 60, y: 80.7)
+
+            Path { p in
+                p.move(to: CGPoint(x: 40.5, y: 89.5))
+                p.addQuadCurve(to: CGPoint(x: 60, y: 89.5), control: CGPoint(x: 50, y: 92.8))
+                p.addQuadCurve(to: CGPoint(x: 79.5, y: 89.5), control: CGPoint(x: 70, y: 92.8))
+                p.move(to: CGPoint(x: 43.5, y: 110.5))
+                p.addQuadCurve(to: CGPoint(x: 57.5, y: 110.5), control: CGPoint(x: 50.5, y: 113.5))
+                p.move(to: CGPoint(x: 62.5, y: 110.5))
+                p.addQuadCurve(to: CGPoint(x: 76.5, y: 110.5), control: CGPoint(x: 69.5, y: 113.5))
+            }
+            .stroke(Color.white.opacity(pulled ? 0.78 : 0.0), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+        }
+        .frame(width: 120, height: 164)
+        .scaleEffect(x: pulled ? 0.95 : 1.0, y: pulled ? 0.50 : 1.0, anchor: UnitPoint(x: 0.5, y: 132.5 / 164.0))
+        .offset(y: pulled ? 21 : 0)
+        .animation(motionAnim, value: pulled)
+    }
+
+    private var grippingHands: some View {
+        let leftHand = Path { p in
+            p.move(to: CGPoint(x: 32.5, y: 71.0))
+            p.addCurve(to: CGPoint(x: 43.5, y: 73.0), control1: CGPoint(x: 34.5, y: 69.0), control2: CGPoint(x: 40.5, y: 70.0))
+            p.addLine(to: CGPoint(x: 44.5, y: 80.0))
+            p.addCurve(to: CGPoint(x: 32.5, y: 79.0), control1: CGPoint(x: 41.5, y: 82.0), control2: CGPoint(x: 35.5, y: 82.0))
+            p.closeSubpath()
+        }
+        let rightHand = Path { p in
+            p.move(to: CGPoint(x: 87.5, y: 71.0))
+            p.addCurve(to: CGPoint(x: 76.5, y: 73.0), control1: CGPoint(x: 85.5, y: 69.0), control2: CGPoint(x: 79.5, y: 70.0))
+            p.addLine(to: CGPoint(x: 75.5, y: 80.0))
+            p.addCurve(to: CGPoint(x: 87.5, y: 79.0), control1: CGPoint(x: 78.5, y: 82.0), control2: CGPoint(x: 84.5, y: 82.0))
+            p.closeSubpath()
+        }
+        return ZStack {
+            Group {
+                leftHand.fill(darkFill)
+                leftHand.stroke(Color.white, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                Path { p in
+                    p.move(to: CGPoint(x: 37.5, y: 72.0)); p.addLine(to: CGPoint(x: 42.5, y: 74.0))
+                    p.move(to: CGPoint(x: 37.5, y: 75.5)); p.addLine(to: CGPoint(x: 43.0, y: 76.5))
+                    p.move(to: CGPoint(x: 37.5, y: 79.0)); p.addLine(to: CGPoint(x: 42.5, y: 79.0))
+                }
+                .stroke(Color.white, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            }
+            .offset(x: pulled ? 1 : 0, y: pulled ? 45 : 0)
+
+            Group {
+                rightHand.fill(darkFill)
+                rightHand.stroke(Color.white, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                Path { p in
+                    p.move(to: CGPoint(x: 82.5, y: 72.0)); p.addLine(to: CGPoint(x: 77.5, y: 74.0))
+                    p.move(to: CGPoint(x: 82.5, y: 75.5)); p.addLine(to: CGPoint(x: 77.0, y: 76.5))
+                    p.move(to: CGPoint(x: 82.5, y: 79.0)); p.addLine(to: CGPoint(x: 77.5, y: 79.0))
+                }
+                .stroke(Color.white, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            }
+            .offset(x: pulled ? -1 : 0, y: pulled ? 45 : 0)
+        }
+        .compositingGroup()
+        .opacity(0.52)
+        .animation(motionAnim, value: pulled)
+    }
+}
+
 private struct PantsPullLoadingView: View {
     var compact: Bool = false
     var forcedVariant: LoadingVariant? = nil
@@ -6399,6 +7005,7 @@ private struct PantsPullLoadingView: View {
         case xFrameStrip = 45, doubleBarStar = 46, strappadoHoist = 47, chairTied = 48, pulleyDrop = 49, modestySash = 50
         case doubleYank = 51, scissorsSnip = 52, skirtRipHalves = 53, wedgieSnap = 54, heartStamp = 55, dressTuckPantsed = 56
         case airplaneCropTop = 57, airplaneSweater = 58, airplaneTShirt = 59, airplaneBra = 60
+        case lockerHallway = 61
 
         var isAirplaneVariant: Bool {
             switch self {
@@ -6467,6 +7074,7 @@ private struct PantsPullLoadingView: View {
             case .bikini: return "String Bikini Untie"
             case .stageDangle: return "Stage Dangle Dress Lift"
             case .airplane: return "Airplane Challenge Pantsing"
+            case .lockerHallway: return "Locker Hallway Pigtails Pantsing"
             case .airplaneCropTop: return "Airplane Challenge — Crop Top"
             case .airplaneSweater: return "Airplane Challenge — Sweater"
             case .airplaneTShirt: return "Airplane Challenge — T-Shirt"
@@ -8103,6 +8711,8 @@ private struct PantsPullLoadingView: View {
                             )
                         }
                         .rotationEffect(.degrees(pulled ? 2.4 : -2.2), anchor: UnitPoint(x: 0.5, y: 158.0 / 164.0))
+                    } else if activeVariant == .lockerHallway {
+                        LockerHallwaySceneView(pulled: pulled, pink: pink)
                     } else {
                         ExtraLoaderSceneView(variant: activeVariant, pulled: pulled, pink: pink)
                     }
