@@ -6389,6 +6389,37 @@ private struct PantsPullLoadingView: View {
 
     enum LoadingVariant: Int, CaseIterable, Identifiable {
         case panties = 0, bra = 1, dress = 2, towel = 3, dressHead = 4, bikini = 5, stageDangle = 6, airplane = 7
+        case halterTop = 8, tubeTop = 9, hoodieUnzip = 10, curtainYank = 11, overallsUnclip = 12
+        case subwayWind = 13, pullUpBar = 14, hulaHoop = 15, snaggedSkirt = 16, poolLadder = 17
+        case spotlightCape = 18, poleBalance = 19, limboLean = 20, dunkPerch = 21
+        case spreaderCuffs = 22, stockadeTease = 23, shibariReveal = 24, poleCuffed = 25, blindfoldLeash = 26, kneelBound = 27
+        case peepBooth = 28, catwalkSnap = 29, stuckFrame = 30, poleSpinDrop = 31, turntableDisplay = 32
+        case pantiesSidePull = 33, corsetBurst = 34, shirtRip = 35, pastiesPeel = 36, garterPeel = 37, spankBlush = 38
+        case auctionPedestal = 39, glassCage = 40, runwaySnag = 41, boardPantsing = 42, ringLightLive = 43, stageStocks = 44
+        case xFrameStrip = 45, doubleBarStar = 46, strappadoHoist = 47, chairTied = 48, pulleyDrop = 49, modestySash = 50
+        case doubleYank = 51, scissorsSnip = 52, skirtRipHalves = 53, wedgieSnap = 54, heartStamp = 55, dressTuckPantsed = 56
+        case airplaneCropTop = 57, airplaneSweater = 58, airplaneTShirt = 59, airplaneBra = 60
+
+        var isAirplaneVariant: Bool {
+            switch self {
+            case .airplane, .airplaneCropTop, .airplaneSweater, .airplaneTShirt, .airplaneBra:
+                return true
+            default:
+                return false
+            }
+        }
+        var isTall: Bool {
+            switch self {
+            case .panties, .bra, .dress, .towel, .dressHead, .bikini,
+                 .halterTop, .tubeTop, .hoodieUnzip, .curtainYank, .overallsUnclip,
+                 .pantiesSidePull, .corsetBurst, .shirtRip, .pastiesPeel, .garterPeel,
+                 .spankBlush, .doubleYank, .scissorsSnip, .skirtRipHalves, .wedgieSnap,
+                 .heartStamp, .dressTuckPantsed:
+                return false
+            default:
+                return true
+            }
+        }
 
         static let prefKey = "vf_boot_pref_raw"
         static let favsKey = "vf_boot_favs_csv"
@@ -6396,7 +6427,8 @@ private struct PantsPullLoadingView: View {
 
         var category: String {
             switch self {
-            case .panties, .bra, .dress, .towel, .dressHead, .bikini, .stageDangle, .airplane:
+            case .panties, .bra, .dress, .towel, .dressHead, .bikini, .stageDangle, .airplane,
+                 .airplaneCropTop, .airplaneSweater, .airplaneTShirt, .airplaneBra:
                 return "Original"
             case .halterTop, .tubeTop, .hoodieUnzip, .curtainYank, .overallsUnclip,
                  .pantiesSidePull, .corsetBurst, .shirtRip, .pastiesPeel, .garterPeel,
@@ -6435,6 +6467,10 @@ private struct PantsPullLoadingView: View {
             case .bikini: return "String Bikini Untie"
             case .stageDangle: return "Stage Dangle Dress Lift"
             case .airplane: return "Airplane Challenge Pantsing"
+            case .airplaneCropTop: return "Airplane Challenge — Crop Top"
+            case .airplaneSweater: return "Airplane Challenge — Sweater"
+            case .airplaneTShirt: return "Airplane Challenge — T-Shirt"
+            case .airplaneBra: return "Airplane Challenge — Bra"
             case .halterTop: return "Halter Bikini Top Untie"
             case .tubeTop: return "Tube Top Tug"
             case .hoodieUnzip: return "Crop Jacket Unzip"
@@ -7618,7 +7654,7 @@ private struct PantsPullLoadingView: View {
                             }
                             .stroke(pink.opacity(0.58), style: StrokeStyle(lineWidth: 1.0, lineCap: .round))
                         }
-                    } else if activeVariant == .airplane {
+                    } else if activeVariant.isAirplaneVariant {
                         // Subtle downward pull arrows below outstretched T-pose arms
                         HStack(spacing: 80) {
                             Image(systemName: "arrow.down")
@@ -7816,6 +7852,181 @@ private struct PantsPullLoadingView: View {
                             }
                             .compositingGroup()
                             .opacity(0.46)
+
+                            // Optional Airplane Challenge top/shirt variation (Crop Top, Sweater, T-Shirt, or Bra)
+                            if activeVariant == .airplaneCropTop {
+                                let cropShape = Path { p in
+                                    p.move(to: CGPoint(x: 54.2, y: 33.4))
+                                    p.addQuadCurve(to: CGPoint(x: 65.8, y: 33.4), control: CGPoint(x: 60, y: 39.2))
+                                    p.addLine(to: CGPoint(x: 74.2, y: 34.6))
+                                    p.addLine(to: CGPoint(x: 82.8, y: 34.9))
+                                    p.addLine(to: CGPoint(x: 82.8, y: 40.3))
+                                    p.addLine(to: CGPoint(x: 74.4, y: 40.9))
+                                    p.addCurve(to: CGPoint(x: 73.8, y: 58.2), control1: CGPoint(x: 76.6, y: 47.0), control2: CGPoint(x: 77.6, y: 52.8))
+                                    p.addQuadCurve(to: CGPoint(x: 46.2, y: 58.2), control: CGPoint(x: 60, y: 60.4))
+                                    p.addCurve(to: CGPoint(x: 45.6, y: 40.9), control1: CGPoint(x: 42.4, y: 52.8), control2: CGPoint(x: 43.4, y: 47.0))
+                                    p.addLine(to: CGPoint(x: 37.2, y: 40.3))
+                                    p.addLine(to: CGPoint(x: 37.2, y: 34.9))
+                                    p.addLine(to: CGPoint(x: 45.8, y: 34.6))
+                                    p.closeSubpath()
+                                }
+                                Group {
+                                    cropShape.fill(Color(red: 17.0 / 255.0, green: 17.0 / 255.0, blue: 21.0 / 255.0).opacity(0.86))
+                                    cropShape.fill(pink.opacity(0.24))
+                                    cropShape.stroke(pink, style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
+                                    Path { p in
+                                        p.move(to: CGPoint(x: 54.5, y: 34.6))
+                                        p.addQuadCurve(to: CGPoint(x: 65.5, y: 34.6), control: CGPoint(x: 60, y: 40.3))
+                                        p.move(to: CGPoint(x: 46.8, y: 56.6))
+                                        p.addQuadCurve(to: CGPoint(x: 73.2, y: 56.6), control: CGPoint(x: 60, y: 58.8))
+                                        p.move(to: CGPoint(x: 38.5, y: 35.1))
+                                        p.addLine(to: CGPoint(x: 38.5, y: 40.1))
+                                        p.move(to: CGPoint(x: 81.5, y: 35.1))
+                                        p.addLine(to: CGPoint(x: 81.5, y: 40.1))
+                                    }
+                                    .stroke(Color.white.opacity(0.62), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
+                                    Path { p in
+                                        p.move(to: CGPoint(x: 46.5, y: 52.8))
+                                        p.addQuadCurve(to: CGPoint(x: 58.8, y: 53.0), control: CGPoint(x: 53, y: 56.4))
+                                        p.move(to: CGPoint(x: 73.5, y: 52.8))
+                                        p.addQuadCurve(to: CGPoint(x: 61.2, y: 53.0), control: CGPoint(x: 67, y: 56.4))
+                                    }
+                                    .stroke(Color.white.opacity(0.34), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+                                }
+                            } else if activeVariant == .airplaneSweater {
+                                let sweaterShape = Path { p in
+                                    p.move(to: CGPoint(x: 54.6, y: 31.8))
+                                    p.addQuadCurve(to: CGPoint(x: 65.4, y: 31.8), control: CGPoint(x: 60, y: 35.6))
+                                    p.addLine(to: CGPoint(x: 74.5, y: 34.0))
+                                    p.addLine(to: CGPoint(x: 95.8, y: 34.6))
+                                    p.addLine(to: CGPoint(x: 95.8, y: 40.6))
+                                    p.addLine(to: CGPoint(x: 75.2, y: 41.8))
+                                    p.addCurve(to: CGPoint(x: 72.4, y: 72.4), control1: CGPoint(x: 76.6, y: 50.2), control2: CGPoint(x: 74.2, y: 61.0))
+                                    p.addQuadCurve(to: CGPoint(x: 47.6, y: 72.4), control: CGPoint(x: 60, y: 74.6))
+                                    p.addCurve(to: CGPoint(x: 44.8, y: 41.8), control1: CGPoint(x: 45.8, y: 61.0), control2: CGPoint(x: 43.4, y: 50.2))
+                                    p.addLine(to: CGPoint(x: 24.2, y: 40.6))
+                                    p.addLine(to: CGPoint(x: 24.2, y: 34.6))
+                                    p.addLine(to: CGPoint(x: 45.5, y: 34.0))
+                                    p.closeSubpath()
+                                }
+                                Group {
+                                    sweaterShape.fill(Color(red: 17.0 / 255.0, green: 17.0 / 255.0, blue: 21.0 / 255.0).opacity(0.88))
+                                    sweaterShape.fill(pink.opacity(0.28))
+                                    sweaterShape.stroke(pink, style: StrokeStyle(lineWidth: 2.1, lineCap: .round, lineJoin: .round))
+                                    Path { p in
+                                        p.move(to: CGPoint(x: 53.8, y: 33.4))
+                                        p.addQuadCurve(to: CGPoint(x: 66.2, y: 33.4), control: CGPoint(x: 60, y: 37.8))
+                                        p.move(to: CGPoint(x: 48.1, y: 69.2))
+                                        p.addQuadCurve(to: CGPoint(x: 71.9, y: 69.2), control: CGPoint(x: 60, y: 71.2))
+                                        p.move(to: CGPoint(x: 27.8, y: 34.9))
+                                        p.addLine(to: CGPoint(x: 27.8, y: 40.3))
+                                        p.move(to: CGPoint(x: 92.2, y: 34.9))
+                                        p.addLine(to: CGPoint(x: 92.2, y: 40.3))
+                                    }
+                                    .stroke(Color.white.opacity(0.66), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+                                    Path { p in
+                                        for (x, y1, y2) in [(51.0, 69.8, 72.6), (55.5, 70.4, 73.1), (60.0, 70.6, 73.3), (64.5, 70.4, 73.1), (69.0, 69.8, 72.6)] {
+                                            p.move(to: CGPoint(x: x, y: y1))
+                                            p.addLine(to: CGPoint(x: x, y: y2))
+                                        }
+                                    }
+                                    .stroke(Color.white.opacity(0.42), style: StrokeStyle(lineWidth: 1.0, lineCap: .round))
+                                    Path { p in
+                                        p.move(to: CGPoint(x: 46.8, y: 53.5))
+                                        p.addQuadCurve(to: CGPoint(x: 59.0, y: 54.0), control: CGPoint(x: 53.5, y: 57.5))
+                                        p.move(to: CGPoint(x: 73.2, y: 53.5))
+                                        p.addQuadCurve(to: CGPoint(x: 61.0, y: 54.0), control: CGPoint(x: 66.5, y: 57.5))
+                                        p.move(to: CGPoint(x: 49.0, y: 62.5))
+                                        p.addQuadCurve(to: CGPoint(x: 58.2, y: 62.2), control: CGPoint(x: 54.5, y: 64.2))
+                                        p.move(to: CGPoint(x: 71.0, y: 62.5))
+                                        p.addQuadCurve(to: CGPoint(x: 61.8, y: 62.2), control: CGPoint(x: 65.5, y: 64.2))
+                                    }
+                                    .stroke(Color.white.opacity(0.34), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+                                }
+                            } else if activeVariant == .airplaneTShirt {
+                                let teeShape = Path { p in
+                                    p.move(to: CGPoint(x: 54.8, y: 32.6))
+                                    p.addQuadCurve(to: CGPoint(x: 65.2, y: 32.6), control: CGPoint(x: 60, y: 37.4))
+                                    p.addLine(to: CGPoint(x: 74.2, y: 34.4))
+                                    p.addLine(to: CGPoint(x: 87.0, y: 34.8))
+                                    p.addLine(to: CGPoint(x: 87.0, y: 40.4))
+                                    p.addLine(to: CGPoint(x: 74.6, y: 41.2))
+                                    p.addCurve(to: CGPoint(x: 71.8, y: 72.2), control1: CGPoint(x: 75.4, y: 49.8), control2: CGPoint(x: 73.0, y: 60.4))
+                                    p.addQuadCurve(to: CGPoint(x: 48.2, y: 72.2), control: CGPoint(x: 60, y: 74.2))
+                                    p.addCurve(to: CGPoint(x: 45.4, y: 41.2), control1: CGPoint(x: 47.0, y: 60.4), control2: CGPoint(x: 44.6, y: 49.8))
+                                    p.addLine(to: CGPoint(x: 33.0, y: 40.4))
+                                    p.addLine(to: CGPoint(x: 33.0, y: 34.8))
+                                    p.addLine(to: CGPoint(x: 45.8, y: 34.4))
+                                    p.closeSubpath()
+                                }
+                                Group {
+                                    teeShape.fill(Color(red: 17.0 / 255.0, green: 17.0 / 255.0, blue: 21.0 / 255.0).opacity(0.86))
+                                    teeShape.fill(pink.opacity(0.22))
+                                    teeShape.stroke(pink, style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
+                                    Path { p in
+                                        p.move(to: CGPoint(x: 54.6, y: 34.0))
+                                        p.addQuadCurve(to: CGPoint(x: 65.4, y: 34.0), control: CGPoint(x: 60, y: 38.8))
+                                        p.move(to: CGPoint(x: 34.6, y: 35.0))
+                                        p.addLine(to: CGPoint(x: 34.6, y: 40.2))
+                                        p.move(to: CGPoint(x: 85.4, y: 35.0))
+                                        p.addLine(to: CGPoint(x: 85.4, y: 40.2))
+                                        p.move(to: CGPoint(x: 48.5, y: 70.4))
+                                        p.addQuadCurve(to: CGPoint(x: 71.5, y: 70.4), control: CGPoint(x: 60, y: 72.3))
+                                    }
+                                    .stroke(Color.white.opacity(0.64), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
+                                    Path { p in
+                                        p.move(to: CGPoint(x: 46.8, y: 53.6))
+                                        p.addQuadCurve(to: CGPoint(x: 59.0, y: 53.8), control: CGPoint(x: 53.5, y: 57.2))
+                                        p.move(to: CGPoint(x: 73.2, y: 53.6))
+                                        p.addQuadCurve(to: CGPoint(x: 61.0, y: 53.8), control: CGPoint(x: 66.5, y: 57.2))
+                                    }
+                                    .stroke(Color.white.opacity(0.34), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+                                }
+                            } else if activeVariant == .airplaneBra {
+                                let braCups = Path { p in
+                                    p.move(to: CGPoint(x: 45.0, y: 44.2))
+                                    p.addQuadCurve(to: CGPoint(x: 58.7, y: 51.8), control: CGPoint(x: 52.0, y: 42.4))
+                                    p.addCurve(to: CGPoint(x: 42.8, y: 50.8), control1: CGPoint(x: 54.2, y: 60.8), control2: CGPoint(x: 42.0, y: 60.4))
+                                    p.addCurve(to: CGPoint(x: 45.0, y: 44.2), control1: CGPoint(x: 43.1, y: 47.6), control2: CGPoint(x: 43.9, y: 45.6))
+                                    p.closeSubpath()
+
+                                    p.move(to: CGPoint(x: 75.0, y: 44.2))
+                                    p.addQuadCurve(to: CGPoint(x: 61.3, y: 51.8), control: CGPoint(x: 68.0, y: 42.4))
+                                    p.addCurve(to: CGPoint(x: 77.2, y: 50.8), control1: CGPoint(x: 65.8, y: 60.8), control2: CGPoint(x: 78.0, y: 60.4))
+                                    p.addCurve(to: CGPoint(x: 75.0, y: 44.2), control1: CGPoint(x: 76.9, y: 47.6), control2: CGPoint(x: 76.1, y: 45.6))
+                                    p.closeSubpath()
+                                }
+                                Group {
+                                    Path { p in
+                                        p.move(to: CGPoint(x: 50.0, y: 34.4))
+                                        p.addCurve(to: CGPoint(x: 48.4, y: 44.2), control1: CGPoint(x: 49.4, y: 37.8), control2: CGPoint(x: 48.8, y: 41.0))
+                                        p.move(to: CGPoint(x: 70.0, y: 34.4))
+                                        p.addCurve(to: CGPoint(x: 71.6, y: 44.2), control1: CGPoint(x: 70.6, y: 37.8), control2: CGPoint(x: 71.2, y: 41.0))
+                                    }
+                                    .stroke(pink, style: StrokeStyle(lineWidth: 1.65, lineCap: .round))
+                                    braCups.fill(Color(red: 17.0 / 255.0, green: 17.0 / 255.0, blue: 21.0 / 255.0).opacity(0.88))
+                                    braCups.fill(pink.opacity(0.32))
+                                    braCups.stroke(pink, style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
+                                    Path { p in
+                                        p.move(to: CGPoint(x: 58.4, y: 52.6))
+                                        p.addQuadCurve(to: CGPoint(x: 61.6, y: 52.6), control: CGPoint(x: 60, y: 54.0))
+                                        p.move(to: CGPoint(x: 44.8, y: 57.6))
+                                        p.addQuadCurve(to: CGPoint(x: 75.2, y: 57.6), control: CGPoint(x: 60, y: 60.2))
+                                    }
+                                    .stroke(pink, style: StrokeStyle(lineWidth: 1.95, lineCap: .round))
+                                    Path { p in
+                                        p.move(to: CGPoint(x: 45.8, y: 46.2))
+                                        p.addQuadCurve(to: CGPoint(x: 57.6, y: 51.8), control: CGPoint(x: 52.0, y: 44.8))
+                                        p.move(to: CGPoint(x: 74.2, y: 46.2))
+                                        p.addQuadCurve(to: CGPoint(x: 62.4, y: 51.8), control: CGPoint(x: 68.0, y: 44.8))
+                                    }
+                                    .stroke(Color.white.opacity(0.58), style: StrokeStyle(lineWidth: 1.05, lineCap: .round))
+                                    Circle()
+                                        .fill(Color.white)
+                                        .frame(width: 2.7, height: 2.7)
+                                        .position(x: 60, y: 54.2)
+                                }
+                            }
 
                             // Securing ties holding wrists & forearms to the broomstick
                             Path { p in
