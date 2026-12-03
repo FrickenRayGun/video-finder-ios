@@ -4494,14 +4494,14 @@ private struct ExtraLoaderSceneView: View {
 
     private enum BasePose {
         case hipClose, bustClose, torsoClose, rearClose
-        case standTall, hulaArmsTall, armsUpTall, armsUpSpreadTall, behindBackTall, xFrameTall, tPoseSpreadTall, pilloryTall, kneelTall, seatedTall, rearArchTall, limboTall
+        case standTall, hulaArmsTall, armsUpTall, armsUpSpreadTall, armsCuffedCenterTall, behindBackTall, xFrameTall, tPoseSpreadTall, pilloryTall, kneelTall, seatedTall, rearArchTall, limboTall
     }
 
     private enum GarmentKind {
         case halterTop, tubeTop, hoodieUnzip, curtain, overalls, skirtWind
         case shortsTallDrop, hulaSkirt, snagSkirt, swimDropTall, wrapWhipTall, stageCapeWhip, perchWrapDrop, poleBalanceSkirt
-        case skirtTallLift, topTallLift, dressTallDrop, dressTallLift, peepShutter
-        case dualStripTall, sashRipTall, sidePullPanties, corsetBurst, shirtRip
+        case skirtTallLift, topTallLift, dressTallDrop, kneelDressDrop, blindfoldDressDrop, pulleyDressDrop, dressTallLift, peepShutter
+        case dualStripTall, strappadoDualStrip, sashRipTall, sidePullPanties, corsetBurst, shirtRip
         case pasties, garterPeel, doubleYank, snipBikini, skirtRip, wedgie
         case pantiesDropClose, rearDoubleStrip
     }
@@ -4824,6 +4824,27 @@ private struct ExtraLoaderSceneView: View {
                 }
                 .stroke(Color.white, style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
                 vLineView(y: 76)
+
+            case .armsCuffedCenterTall:
+                fullBodyHeadAndBust(headY: 26, bustY: 43)
+                Path { p in
+                    p.move(to: CGPoint(x: 56, y: 16))
+                    p.addCurve(to: CGPoint(x: 45, y: 38), control1: CGPoint(x: 48, y: 22), control2: CGPoint(x: 45, y: 30))
+                    p.addCurve(to: CGPoint(x: 48.5, y: 66), control1: CGPoint(x: 45, y: 48), control2: CGPoint(x: 47.5, y: 58))
+                    p.addCurve(to: CGPoint(x: 40.5, y: 83.5), control1: CGPoint(x: 44.5, y: 72), control2: CGPoint(x: 40.5, y: 77.5))
+                    p.addCurve(to: CGPoint(x: 49, y: 146), control1: CGPoint(x: 40.5, y: 98), control2: CGPoint(x: 46, y: 124))
+                    p.move(to: CGPoint(x: 64, y: 16))
+                    p.addCurve(to: CGPoint(x: 75, y: 38), control1: CGPoint(x: 72, y: 22), control2: CGPoint(x: 75, y: 30))
+                    p.addCurve(to: CGPoint(x: 71.5, y: 66), control1: CGPoint(x: 75, y: 48), control2: CGPoint(x: 72.5, y: 58))
+                    p.addCurve(to: CGPoint(x: 79.5, y: 83.5), control1: CGPoint(x: 75.5, y: 72), control2: CGPoint(x: 79.5, y: 77.5))
+                    p.addCurve(to: CGPoint(x: 71, y: 146), control1: CGPoint(x: 79.5, y: 98), control2: CGPoint(x: 74, y: 124))
+                    p.move(to: CGPoint(x: 58.2, y: 88))
+                    p.addCurve(to: CGPoint(x: 53.6, y: 146), control1: CGPoint(x: 56, y: 108), control2: CGPoint(x: 55, y: 128))
+                    p.move(to: CGPoint(x: 61.8, y: 88))
+                    p.addCurve(to: CGPoint(x: 66.4, y: 146), control1: CGPoint(x: 64, y: 108), control2: CGPoint(x: 65, y: 128))
+                }
+                .stroke(Color.white, style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
+                vLineView(y: 77)
 
             case .xFrameTall:
                 fullBodyHeadAndBust(headY: 24, bustY: 42)
@@ -5275,18 +5296,59 @@ private struct ExtraLoaderSceneView: View {
             .scaleEffect(x: pulled ? 1.05 : 1.0, y: pulled ? 0.58 : 1.0)
             .offset(y: pulled ? 32 : 0)
 
-        case .dressTallDrop:
-            Path { p in
-                p.move(to: CGPoint(x: 45, y: 42)); p.addQuadCurve(to: CGPoint(x: 75, y: 42), control: CGPoint(x: 60, y: 46))
-                p.addCurve(to: CGPoint(x: 72, y: 68), control1: CGPoint(x: 77, y: 54), control2: CGPoint(x: 74, y: 62))
-                p.addCurve(to: CGPoint(x: 80, y: 108), control1: CGPoint(x: 78, y: 76), control2: CGPoint(x: 82, y: 86))
-                p.addQuadCurve(to: CGPoint(x: 40, y: 108), control: CGPoint(x: 60, y: 114))
-                p.addCurve(to: CGPoint(x: 48, y: 68), control1: CGPoint(x: 38, y: 86), control2: CGPoint(x: 42, y: 76))
-                p.addCurve(to: CGPoint(x: 45, y: 42), control1: CGPoint(x: 46, y: 62), control2: CGPoint(x: 43, y: 54))
-                p.closeSubpath()
+        case .kneelDressDrop:
+            ZStack {
+                Path { p in
+                    p.move(to: CGPoint(x: 45, y: 49)); p.addQuadCurve(to: CGPoint(x: 75, y: 49), control: CGPoint(x: 60, y: 53.5))
+                    p.addCurve(to: CGPoint(x: 72, y: 74), control1: CGPoint(x: 77, y: 61), control2: CGPoint(x: 74, y: 68))
+                    p.addCurve(to: CGPoint(x: 80, y: 112), control1: CGPoint(x: 78, y: 82), control2: CGPoint(x: 82, y: 92))
+                    p.addQuadCurve(to: CGPoint(x: 40, y: 112), control: CGPoint(x: 60, y: 118))
+                    p.addCurve(to: CGPoint(x: 48, y: 74), control1: CGPoint(x: 38, y: 92), control2: CGPoint(x: 42, y: 82))
+                    p.addCurve(to: CGPoint(x: 45, y: 49), control1: CGPoint(x: 46, y: 68), control2: CGPoint(x: 43, y: 61))
+                    p.closeSubpath()
+                }
+                .fill(pink.opacity(0.27))
+                .overlay(
+                    Path { p in
+                        p.move(to: CGPoint(x: 45, y: 49)); p.addQuadCurve(to: CGPoint(x: 75, y: 49), control: CGPoint(x: 60, y: 53.5))
+                        p.addCurve(to: CGPoint(x: 72, y: 74), control1: CGPoint(x: 77, y: 61), control2: CGPoint(x: 74, y: 68))
+                        p.addCurve(to: CGPoint(x: 80, y: 112), control1: CGPoint(x: 78, y: 82), control2: CGPoint(x: 82, y: 92))
+                        p.addQuadCurve(to: CGPoint(x: 40, y: 112), control: CGPoint(x: 60, y: 118))
+                        p.addCurve(to: CGPoint(x: 48, y: 74), control1: CGPoint(x: 38, y: 92), control2: CGPoint(x: 42, y: 82))
+                        p.addCurve(to: CGPoint(x: 45, y: 49), control1: CGPoint(x: 46, y: 68), control2: CGPoint(x: 43, y: 61))
+                        p.closeSubpath()
+                    }
+                    .stroke(pink, style: StrokeStyle(lineWidth: 2.4, lineJoin: .round))
+                )
+                .scaleEffect(x: pulled ? 1.05 : 1.0, y: pulled ? 0.52 : 1.0)
+                .offset(y: pulled ? 32 : 0)
+
+                MinimalHandsPair(
+                    leftX: 30, rightX: 90, y: 64,
+                    leftOffset: CGSize(width: 0, height: pulled ? 30 : 0),
+                    rightOffset: CGSize(width: 0, height: pulled ? 30 : 0)
+                )
             }
-            .fill(pink.opacity(0.26))
-            .overlay(
+
+        case .blindfoldDressDrop, .pulleyDressDrop, .dressTallDrop:
+            ZStack {
+                if kind == .blindfoldDressDrop {
+                    RoundedRectangle(cornerRadius: 2).fill(pink).frame(width: 13, height: 4.4).position(x: 60, y: 22.7)
+                    Path { p in
+                        p.move(to: CGPoint(x: 54.8, y: 31.2)); p.addQuadCurve(to: CGPoint(x: 65.2, y: 31.2), control: CGPoint(x: 60, y: 33.8))
+                        p.move(to: CGPoint(x: 62, y: 34.2)); p.addQuadCurve(to: CGPoint(x: 112, y: 45), control: CGPoint(x: 84, y: 39))
+                    }
+                    .stroke(pink, style: StrokeStyle(lineWidth: 2.1, lineCap: .round))
+                } else if kind == .pulleyDressDrop {
+                    Path { p in
+                        p.move(to: CGPoint(x: 60, y: 11)); p.addLine(to: CGPoint(x: 47, y: 16))
+                        p.move(to: CGPoint(x: 60, y: 11)); p.addLine(to: CGPoint(x: 73, y: 16))
+                    }
+                    .stroke(pink, style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                    RoundedRectangle(cornerRadius: 1.6).fill(pink.opacity(0.6)).frame(width: 7, height: 3.8).position(x: 47, y: 16.4)
+                    RoundedRectangle(cornerRadius: 1.6).fill(pink.opacity(0.6)).frame(width: 7, height: 3.8).position(x: 73, y: 16.4)
+                }
+
                 Path { p in
                     p.move(to: CGPoint(x: 45, y: 42)); p.addQuadCurve(to: CGPoint(x: 75, y: 42), control: CGPoint(x: 60, y: 46))
                     p.addCurve(to: CGPoint(x: 72, y: 68), control1: CGPoint(x: 77, y: 54), control2: CGPoint(x: 74, y: 62))
@@ -5296,10 +5358,29 @@ private struct ExtraLoaderSceneView: View {
                     p.addCurve(to: CGPoint(x: 45, y: 42), control1: CGPoint(x: 46, y: 62), control2: CGPoint(x: 43, y: 54))
                     p.closeSubpath()
                 }
-                .stroke(pink, style: StrokeStyle(lineWidth: 2.4, lineJoin: .round))
-            )
-            .scaleEffect(x: pulled ? 1.05 : 1.0, y: pulled ? 0.52 : 1.0)
-            .offset(y: pulled ? 34 : 0)
+                .fill(pink.opacity(0.26))
+                .overlay(
+                    Path { p in
+                        p.move(to: CGPoint(x: 45, y: 42)); p.addQuadCurve(to: CGPoint(x: 75, y: 42), control: CGPoint(x: 60, y: 46))
+                        p.addCurve(to: CGPoint(x: 72, y: 68), control1: CGPoint(x: 77, y: 54), control2: CGPoint(x: 74, y: 62))
+                        p.addCurve(to: CGPoint(x: 80, y: 108), control1: CGPoint(x: 78, y: 76), control2: CGPoint(x: 82, y: 86))
+                        p.addQuadCurve(to: CGPoint(x: 40, y: 108), control: CGPoint(x: 60, y: 114))
+                        p.addCurve(to: CGPoint(x: 48, y: 68), control1: CGPoint(x: 38, y: 86), control2: CGPoint(x: 42, y: 76))
+                        p.addCurve(to: CGPoint(x: 45, y: 42), control1: CGPoint(x: 46, y: 62), control2: CGPoint(x: 43, y: 54))
+                        p.closeSubpath()
+                    }
+                    .stroke(pink, style: StrokeStyle(lineWidth: 2.4, lineJoin: .round))
+                )
+                .scaleEffect(x: pulled ? 1.05 : 1.0, y: pulled ? 0.52 : 1.0)
+                .offset(y: pulled ? 34 : 0)
+
+                MinimalHandsPair(
+                    leftX: 30, rightX: 90, y: 58,
+                    leftOffset: CGSize(width: 0, height: pulled ? 30 : 0),
+                    rightOffset: CGSize(width: 0, height: pulled ? 30 : 0)
+                )
+            }
+
 
         case .pantiesDropClose:
             MinimalPantiesShape()
@@ -5441,17 +5522,45 @@ private struct ExtraLoaderSceneView: View {
                 )
             }
 
-        case .wrapWhipTall, .sashRipTall:
-            let h: CGFloat = 66
-            RoundedRectangle(cornerRadius: 5)
-                .fill(pink.opacity(0.30))
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(pink, lineWidth: 2.4))
-                .frame(width: kind == .sashRipTall ? 18 : 44, height: h)
-                .rotationEffect(.degrees(kind == .sashRipTall ? -18 : 0))
-                .position(x: 60, y: 74)
-                .offset(x: pulled ? 36 : 0, y: pulled ? 8 : 0)
-                .rotationEffect(.degrees(pulled ? 14 : 0))
-                .opacity(pulled ? 0.25 : 1.0)
+        case .wrapWhipTall:
+            Path { p in
+                p.move(to: CGPoint(x: 42, y: 40)); p.addQuadCurve(to: CGPoint(x: 78, y: 40), control: CGPoint(x: 60, y: 45))
+                p.addLine(to: CGPoint(x: 84, y: 110)); p.addQuadCurve(to: CGPoint(x: 36, y: 110), control: CGPoint(x: 60, y: 116)); p.closeSubpath()
+            }
+            .fill(pink.opacity(0.30))
+            .overlay(
+                Path { p in
+                    p.move(to: CGPoint(x: 42, y: 40)); p.addQuadCurve(to: CGPoint(x: 78, y: 40), control: CGPoint(x: 60, y: 45))
+                    p.addLine(to: CGPoint(x: 84, y: 110)); p.addQuadCurve(to: CGPoint(x: 36, y: 110), control: CGPoint(x: 60, y: 116)); p.closeSubpath()
+                }
+                .stroke(pink, style: StrokeStyle(lineWidth: 2.4, lineJoin: .round))
+            )
+            .offset(x: pulled ? 38 : 0, y: pulled ? 8 : 0)
+            .rotationEffect(.degrees(pulled ? 14 : 0))
+            .opacity(pulled ? 0.25 : 1.0)
+
+        case .sashRipTall:
+            Path { p in
+                p.move(to: CGPoint(x: 43, y: 37)); p.addQuadCurve(to: CGPoint(x: 56, y: 38), control: CGPoint(x: 51, y: 35))
+                p.addCurve(to: CGPoint(x: 80, y: 94), control1: CGPoint(x: 63, y: 54), control2: CGPoint(x: 71, y: 72))
+                p.addQuadCurve(to: CGPoint(x: 64, y: 96), control: CGPoint(x: 72, y: 99))
+                p.addCurve(to: CGPoint(x: 43, y: 37), control1: CGPoint(x: 57, y: 76), control2: CGPoint(x: 50, y: 56))
+                p.closeSubpath()
+            }
+            .fill(pink.opacity(0.34))
+            .overlay(
+                Path { p in
+                    p.move(to: CGPoint(x: 43, y: 37)); p.addQuadCurve(to: CGPoint(x: 56, y: 38), control: CGPoint(x: 51, y: 35))
+                    p.addCurve(to: CGPoint(x: 80, y: 94), control1: CGPoint(x: 63, y: 54), control2: CGPoint(x: 71, y: 72))
+                    p.addQuadCurve(to: CGPoint(x: 64, y: 96), control: CGPoint(x: 72, y: 99))
+                    p.addCurve(to: CGPoint(x: 43, y: 37), control1: CGPoint(x: 57, y: 76), control2: CGPoint(x: 50, y: 56))
+                    p.closeSubpath()
+                }
+                .stroke(pink, style: StrokeStyle(lineWidth: 2.2, lineJoin: .round))
+            )
+            .offset(x: pulled ? 38 : 0, y: pulled ? 8 : 0)
+            .rotationEffect(.degrees(pulled ? 14 : 0))
+            .opacity(pulled ? 0.24 : 1.0)
 
         case .peepShutter:
             RoundedRectangle(cornerRadius: 4)
@@ -5462,12 +5571,55 @@ private struct ExtraLoaderSceneView: View {
                 .scaleEffect(x: 1.0, y: pulled ? 0.10 : 1.0, anchor: .top)
                 .opacity(pulled ? 0.45 : 0.92)
 
-        case .dualStripTall:
+        case .dualStripTall, .strappadoDualStrip:
             ZStack {
-                RoundedRectangle(cornerRadius: 5).fill(pink.opacity(0.28)).overlay(RoundedRectangle(cornerRadius: 5).stroke(pink, lineWidth: 2.2))
-                    .frame(width: 34, height: 16).position(x: 60, y: 53).offset(y: pulled ? 24 : 0).scaleEffect(y: pulled ? 0.55 : 1.0)
-                RoundedRectangle(cornerRadius: 5).fill(pink.opacity(0.28)).overlay(RoundedRectangle(cornerRadius: 5).stroke(pink, lineWidth: 2.2))
-                    .frame(width: 34, height: 22).position(x: 60, y: 85).offset(y: pulled ? 34 : 0).scaleEffect(y: pulled ? 0.55 : 1.0)
+                if kind == .strappadoDualStrip {
+                    Path { p in
+                        p.move(to: CGPoint(x: 60, y: 3)); p.addLine(to: CGPoint(x: 60, y: 57))
+                        p.move(to: CGPoint(x: 47, y: 58)); p.addQuadCurve(to: CGPoint(x: 73, y: 58), control: CGPoint(x: 60, y: 63))
+                    }
+                    .stroke(pink, style: StrokeStyle(lineWidth: 2.1, lineCap: .round))
+                }
+
+                Path { p in
+                    p.move(to: CGPoint(x: 44, y: 46)); p.addQuadCurve(to: CGPoint(x: 76, y: 46), control: CGPoint(x: 60, y: 50))
+                    p.addLine(to: CGPoint(x: 75, y: 61)); p.addQuadCurve(to: CGPoint(x: 45, y: 61), control: CGPoint(x: 60, y: 65)); p.closeSubpath()
+                }
+                .fill(pink.opacity(0.28))
+                .overlay(
+                    Path { p in
+                        p.move(to: CGPoint(x: 44, y: 46)); p.addQuadCurve(to: CGPoint(x: 76, y: 46), control: CGPoint(x: 60, y: 50))
+                        p.addLine(to: CGPoint(x: 75, y: 61)); p.addQuadCurve(to: CGPoint(x: 45, y: 61), control: CGPoint(x: 60, y: 65)); p.closeSubpath()
+                    }
+                    .stroke(pink, style: StrokeStyle(lineWidth: 2.2, lineJoin: .round))
+                )
+                .scaleEffect(y: pulled ? 0.54 : 1.0)
+                .offset(y: pulled ? 26 : 0)
+
+                Path { p in
+                    p.move(to: CGPoint(x: 42, y: 74)); p.addQuadCurve(to: CGPoint(x: 78, y: 74), control: CGPoint(x: 60, y: 80.5))
+                    p.addCurve(to: CGPoint(x: 60, y: 96.5), control1: CGPoint(x: 71.5, y: 86), control2: CGPoint(x: 64.5, y: 92))
+                    p.addCurve(to: CGPoint(x: 42, y: 74), control1: CGPoint(x: 55.5, y: 92), control2: CGPoint(x: 48.5, y: 86))
+                    p.closeSubpath()
+                }
+                .fill(pink.opacity(0.29))
+                .overlay(
+                    Path { p in
+                        p.move(to: CGPoint(x: 42, y: 74)); p.addQuadCurve(to: CGPoint(x: 78, y: 74), control: CGPoint(x: 60, y: 80.5))
+                        p.addCurve(to: CGPoint(x: 60, y: 96.5), control1: CGPoint(x: 71.5, y: 86), control2: CGPoint(x: 64.5, y: 92))
+                        p.addCurve(to: CGPoint(x: 42, y: 74), control1: CGPoint(x: 55.5, y: 92), control2: CGPoint(x: 48.5, y: 86))
+                        p.closeSubpath()
+                    }
+                    .stroke(pink, style: StrokeStyle(lineWidth: 2.3, lineJoin: .round))
+                )
+                .scaleEffect(x: pulled ? 1.05 : 1.0, y: pulled ? 0.54 : 1.0)
+                .offset(y: pulled ? 34 : 0)
+
+                MinimalHandsPair(
+                    leftX: 30, rightX: 90, y: 76,
+                    leftOffset: CGSize(width: 0, height: pulled ? 30 : 0),
+                    rightOffset: CGSize(width: 0, height: pulled ? 30 : 0)
+                )
             }
 
         case .sidePullPanties:
@@ -5718,13 +5870,18 @@ private struct ExtraLoaderSceneView: View {
             Path { p in p.move(to: CGPoint(x: 47, y: 62)); p.addQuadCurve(to: CGPoint(x: 73, y: 62), control: CGPoint(x: 60, y: 66)) }
                 .stroke(pink, style: StrokeStyle(lineWidth: 2.1, lineCap: .round, dash: [3, 2]))
         case .shibari:
-            Path { p in
-                p.move(to: CGPoint(x: 40, y: 36)); p.addLine(to: CGPoint(x: 80, y: 36))
-                p.move(to: CGPoint(x: 32, y: 54)); p.addLine(to: CGPoint(x: 88, y: 54))
-                p.move(to: CGPoint(x: 42, y: 36)); p.addLine(to: CGPoint(x: 60, y: 54)); p.addLine(to: CGPoint(x: 78, y: 36))
-                p.move(to: CGPoint(x: 42, y: 72)); p.addLine(to: CGPoint(x: 60, y: 54)); p.addLine(to: CGPoint(x: 78, y: 72))
+            ZStack {
+                Path { p in
+                    p.move(to: CGPoint(x: 50, y: 22)); p.addLine(to: CGPoint(x: 60, y: 36)); p.addLine(to: CGPoint(x: 70, y: 22))
+                    p.move(to: CGPoint(x: 35, y: 42)); p.addQuadCurve(to: CGPoint(x: 85, y: 42), control: CGPoint(x: 60, y: 46))
+                    p.move(to: CGPoint(x: 31, y: 74)); p.addQuadCurve(to: CGPoint(x: 89, y: 74), control: CGPoint(x: 60, y: 79))
+                    p.move(to: CGPoint(x: 36, y: 42)); p.addLine(to: CGPoint(x: 48, y: 56)); p.addLine(to: CGPoint(x: 34, y: 74))
+                    p.move(to: CGPoint(x: 84, y: 42)); p.addLine(to: CGPoint(x: 72, y: 56)); p.addLine(to: CGPoint(x: 86, y: 74))
+                    p.move(to: CGPoint(x: 48, y: 56)); p.addLine(to: CGPoint(x: 60, y: 44)); p.addLine(to: CGPoint(x: 72, y: 56)); p.addLine(to: CGPoint(x: 60, y: 75)); p.closeSubpath()
+                }
+                .stroke(pink, style: StrokeStyle(lineWidth: 1.85, lineCap: .round, lineJoin: .round))
+                Circle().fill(Color.white).frame(width: 4.2, height: 4.2).position(x: 60, y: 44)
             }
-            .stroke(pink, style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
         case .heartStamp:
             Image(systemName: "heart.fill").font(.system(size: 13)).foregroundStyle(pink)
                 .position(x: 60, y: 43).scaleEffect(pulled ? 1.18 : 0.4).opacity(pulled ? 0.96 : 0.0)
