@@ -2228,17 +2228,18 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     }
 
     func open(_ request: NativeVideoRequest) {
-        activatePlaybackAudioSession()
-        configureRemoteCommandsIfNeeded()
-        clearItemObservers()
-        lastSyncedWebTime = -10
+        let startOnMain = { [weak self] in
+            guard let self = self else { return }
+            self.activatePlaybackAudioSession()
+            self.configureRemoteCommandsIfNeeded()
+            self.clearItemObservers()
+            self.lastSyncedWebTime = -10
 
-        if pipController?.isPictureInPictureActive == true {
-            isRestoringFromPiP = true
-            pipController?.stopPictureInPicture()
-        }
+            if self.pipController?.isPictureInPictureActive == true {
+                self.isRestoringFromPiP = true
+                self.pipController?.stopPictureInPicture()
+            }
 
-        DispatchQueue.main.async {
             self.activeRequest = request
             self.openedAt = Date()
             self.isPortraitVideo = request.isPortraitVideo
@@ -2267,32 +2268,41 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             } else {
                 self.isLandscape = self.currentSceneIsLandscape()
             }
-        }
 
-        let options: [String: Any]? = (!request.isLocalOfflineFile && !request.headers.isEmpty)
-            ? ["AVURLAssetHTTPHeaderFieldsKey": request.headers]
-            : nil
-        let asset = AVURLAsset(url: request.url, options: options)
-        let item = AVPlayerItem(asset: asset)
-        if !request.isLocalOfflineFile {
-            item.preferredForwardBufferDuration = 15
-        }
+            let options: [String: Any]? = (!request.isLocalOfflineFile && !request.headers.isEmpty)
+                ? ["AVURLAssetHTTPHeaderFieldsKey": request.headers]
+                : nil
+            let asset = AVURLAsset(url: request.url, options: options)
+            let item = AVPlayerItem(asset: asset)
+            if !request.isLocalOfflineFile {
+                item.preferredForwardBufferDuration = 15
+            }
 
-        observeItem(item)
-        player.replaceCurrentItem(with: item)
+            self.observeItem(item)
+            self.player.replaceCurrentItem(with: item)
+            if let layer = self.attachedLayer {
+                layer.player = self.player
+            }
 
-        if request.startTime > 0.5 {
-            let target = CMTime(seconds: request.startTime, preferredTimescale: 600)
-            player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-                guard let self = self else { return }
+            if request.startTime > 0.5 {
+                let target = CMTime(seconds: request.startTime, preferredTimescale: 600)
+                self.player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                    guard let self = self else { return }
+                    self.player.playImmediately(atRate: self.playbackRate)
+                }
+            } else {
                 self.player.playImmediately(atRate: self.playbackRate)
             }
-        } else {
-            player.playImmediately(atRate: playbackRate)
+
+            self.scheduleAutoHideControls()
+            self.updateNowPlayingInfo()
         }
 
-        scheduleAutoHideControls()
-        updateNowPlayingInfo()
+        if Thread.isMainThread {
+            startOnMain()
+        } else {
+            DispatchQueue.main.async(execute: startOnMain)
+        }
     }
 
     func retryCurrent() {
