@@ -6988,6 +6988,133 @@ private struct LockerHallwaySceneView: View {
     }
 }
 
+private struct AirplaneStrugglePose {
+    let angle: Double
+    let scaleX: CGFloat
+    let scaleY: CGFloat
+    let strain: Double
+    let poolTwitchY: CGFloat
+    let poolFlexX: CGFloat
+    let poolFlexY: CGFloat
+
+    static func sample(at date: Date) -> AirplaneStrugglePose {
+        let cycle = 2.15
+        let rem = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: cycle)
+        let p = rem < 0 ? (rem + cycle) / cycle : rem / cycle
+
+        let keys: [(Double, Double, Double, Double)] = [
+            (0.00,  0.0, 1.000, 0.18),
+            (0.13, -6.4, 0.952, 0.88),
+            (0.21, -4.1, 0.966, 0.50),
+            (0.31, -7.4, 0.942, 1.00),
+            (0.45,  0.4, 0.934, 0.96),
+            (0.59,  6.5, 0.952, 0.88),
+            (0.67,  4.2, 0.966, 0.50),
+            (0.77,  7.5, 0.942, 1.00),
+            (0.90, -1.0, 0.986, 0.28),
+            (1.00,  0.0, 1.000, 0.18)
+        ]
+
+        var a = 0.0
+        var sy = 1.0
+        var st = 0.18
+        for i in 0..<(keys.count - 1) {
+            let k0 = keys[i]
+            let k1 = keys[i + 1]
+            if p >= k0.0 && p <= k1.0 {
+                let raw = (p - k0.0) / max(0.0001, k1.0 - k0.0)
+                let u = raw * raw * (3.0 - 2.0 * raw)
+                a  = k0.1 + (k1.1 - k0.1) * u
+                sy = k0.2 + (k1.2 - k0.2) * u
+                st = k0.3 + (k1.3 - k0.3) * u
+                break
+            }
+        }
+        let sx = 1.0 + (1.0 - sy) * 0.48
+        return AirplaneStrugglePose(
+            angle: a,
+            scaleX: CGFloat(sx),
+            scaleY: CGFloat(sy),
+            strain: st,
+            poolTwitchY: CGFloat(-1.6 * st),
+            poolFlexX: CGFloat(1.0 + 0.036 * st),
+            poolFlexY: CGFloat(1.0 - 0.036 * st)
+        )
+    }
+}
+
+private struct AirplanePooledAnklePantsView: View {
+    let pink: Color
+    let twitchY: CGFloat
+    let flexX: CGFloat
+    let flexY: CGFloat
+
+    private let darkFill = Color(red: 17.0 / 255.0, green: 17.0 / 255.0, blue: 22.0 / 255.0)
+
+    private var pooledPath: Path {
+        Path { p in
+            p.move(to: CGPoint(x: 44.5, y: 135.5))
+            p.addQuadCurve(to: CGPoint(x: 75.5, y: 135.5), control: CGPoint(x: 60, y: 140.4))
+            p.addCurve(to: CGPoint(x: 78.6, y: 151.2), control1: CGPoint(x: 79.8, y: 139.5), control2: CGPoint(x: 81.2, y: 145.6))
+            p.addCurve(to: CGPoint(x: 72.4, y: 158.4), control1: CGPoint(x: 80.2, y: 154.6), control2: CGPoint(x: 78.0, y: 158.2))
+            p.addLine(to: CGPoint(x: 63.2, y: 157.8))
+            p.addQuadCurve(to: CGPoint(x: 56.8, y: 157.8), control: CGPoint(x: 60, y: 155.2))
+            p.addLine(to: CGPoint(x: 47.6, y: 158.4))
+            p.addCurve(to: CGPoint(x: 41.4, y: 151.2), control1: CGPoint(x: 42.0, y: 158.2), control2: CGPoint(x: 39.8, y: 154.6))
+            p.addCurve(to: CGPoint(x: 44.5, y: 135.5), control1: CGPoint(x: 38.8, y: 145.6), control2: CGPoint(x: 40.2, y: 139.5))
+            p.closeSubpath()
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            Ellipse()
+                .fill(Color.black.opacity(0.42))
+                .frame(width: 46, height: 4.4)
+                .position(x: 60, y: 159.0)
+
+            pooledPath.fill(darkFill.opacity(0.90))
+            pooledPath.fill(pink.opacity(0.28))
+            pooledPath.stroke(pink, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+
+            Path { p in
+                p.move(to: CGPoint(x: 44.8, y: 138.6))
+                p.addQuadCurve(to: CGPoint(x: 75.2, y: 138.6), control: CGPoint(x: 60, y: 143.4))
+            }
+            .stroke(Color.white.opacity(0.78), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+
+            Path { p in
+                p.move(to: CGPoint(x: 52.5, y: 137.4)); p.addLine(to: CGPoint(x: 52.5, y: 140.8))
+                p.move(to: CGPoint(x: 67.5, y: 137.4)); p.addLine(to: CGPoint(x: 67.5, y: 140.8))
+                p.move(to: CGPoint(x: 60.0, y: 142.8)); p.addLine(to: CGPoint(x: 60.0, y: 147.2))
+            }
+            .stroke(Color.white.opacity(0.48), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+
+            Circle()
+                .fill(Color.white)
+                .frame(width: 2.9, height: 2.9)
+                .position(x: 60, y: 141.0)
+
+            Path { p in
+                p.move(to: CGPoint(x: 42.2, y: 145.2))
+                p.addQuadCurve(to: CGPoint(x: 60.0, y: 145.8), control: CGPoint(x: 51, y: 148.5))
+                p.addQuadCurve(to: CGPoint(x: 77.8, y: 145.2), control: CGPoint(x: 69, y: 148.5))
+                p.move(to: CGPoint(x: 41.0, y: 151.0))
+                p.addQuadCurve(to: CGPoint(x: 59.5, y: 151.4), control: CGPoint(x: 50, y: 154.2))
+                p.addQuadCurve(to: CGPoint(x: 79.0, y: 151.0), control: CGPoint(x: 69, y: 154.2))
+                p.move(to: CGPoint(x: 44.0, y: 155.8))
+                p.addQuadCurve(to: CGPoint(x: 57.5, y: 155.4), control: CGPoint(x: 51.5, y: 157.8))
+                p.move(to: CGPoint(x: 62.5, y: 155.4))
+                p.addQuadCurve(to: CGPoint(x: 76.0, y: 155.8), control: CGPoint(x: 68.5, y: 157.8))
+            }
+            .stroke(Color.white.opacity(0.68), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+        }
+        .frame(width: 120, height: 164)
+        .scaleEffect(x: flexX, y: flexY, anchor: UnitPoint(x: 0.5, y: 156.0 / 164.0))
+        .offset(y: twitchY)
+    }
+}
+
 private struct PantsPullLoadingView: View {
     var compact: Bool = false
     var forcedVariant: LoadingVariant? = nil
@@ -8263,19 +8390,22 @@ private struct PantsPullLoadingView: View {
                             .stroke(pink.opacity(0.58), style: StrokeStyle(lineWidth: 1.0, lineCap: .round))
                         }
                     } else if activeVariant.isAirplaneVariant {
-                        // Subtle downward pull arrows below outstretched T-pose arms
-                        HStack(spacing: 80) {
-                            Image(systemName: "arrow.down")
-                                .font(.system(size: 12, weight: .bold))
-                            Image(systemName: "arrow.down")
-                                .font(.system(size: 12, weight: .bold))
-                        }
-                        .foregroundStyle(pink)
-                        .opacity(pulled ? 0.9 : 0.15)
-                        .offset(y: pulled ? 16 : -2)
+                        TimelineView(.animation) { timeline in
+                            let struggle = AirplaneStrugglePose.sample(at: timeline.date)
+                            ZStack {
+                                // Upward struggle effort arrows flanking her ankles/lower legs
+                                Path { p in
+                                    p.move(to: CGPoint(x: 22, y: 141)); p.addLine(to: CGPoint(x: 22, y: 123))
+                                    p.move(to: CGPoint(x: 18.2, y: 128)); p.addLine(to: CGPoint(x: 22, y: 122.5)); p.addLine(to: CGPoint(x: 25.8, y: 128))
+                                    p.move(to: CGPoint(x: 98, y: 141)); p.addLine(to: CGPoint(x: 98, y: 123))
+                                    p.move(to: CGPoint(x: 94.2, y: 128)); p.addLine(to: CGPoint(x: 98, y: 122.5)); p.addLine(to: CGPoint(x: 101.8, y: 128))
+                                }
+                                .stroke(pink, style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
+                                .opacity(struggle.strain)
+                                .offset(y: CGFloat(2.0 - 7.5 * struggle.strain))
 
-                        // Unified airplane challenge assembly: broom + tall fit T-pose woman + hair + pants + hands
-                        ZStack {
+                                // Struggling airplane challenge body: broom + curvy hourglass woman + optional shirt + wrist ties
+                                ZStack {
                             // Broom behind shoulders securing arms in T-shape
                             Group {
                                 Path { p in
@@ -8645,72 +8775,34 @@ private struct PantsPullLoadingView: View {
                             }
                             .stroke(pink, style: StrokeStyle(lineWidth: 2.1, lineCap: .round))
 
-                            // Pink pants fitting smoothly over natural hips & athletic legs, yanked down to ankles
-                            ZStack {
-                                Path { p in
-                                    p.move(to: CGPoint(x: 44.5, y: 75))
-                                    p.addQuadCurve(to: CGPoint(x: 75.5, y: 75), control: CGPoint(x: 60, y: 79.5))
-                                    p.addCurve(to: CGPoint(x: 78.2, y: 98), control1: CGPoint(x: 79.8, y: 81), control2: CGPoint(x: 80.2, y: 88))
-                                    p.addCurve(to: CGPoint(x: 74.2, y: 132), control1: CGPoint(x: 76.4, y: 108), control2: CGPoint(x: 75, y: 120))
-                                    p.addLine(to: CGPoint(x: 64.4, y: 132))
-                                    p.addLine(to: CGPoint(x: 60, y: 94))
-                                    p.addLine(to: CGPoint(x: 55.6, y: 132))
-                                    p.addLine(to: CGPoint(x: 45.8, y: 132))
-                                    p.addCurve(to: CGPoint(x: 41.8, y: 98), control1: CGPoint(x: 45, y: 120), control2: CGPoint(x: 43.6, y: 108))
-                                    p.addCurve(to: CGPoint(x: 44.5, y: 75), control1: CGPoint(x: 39.8, y: 88), control2: CGPoint(x: 40.2, y: 81))
-                                    p.closeSubpath()
+                                    // Wrist-tie tension arcs pulsing as she strains against the broomstick
+                                    Path { p in
+                                        p.move(to: CGPoint(x: 22.5, y: 30.8))
+                                        p.addQuadCurve(to: CGPoint(x: 29.5, y: 30.8), control: CGPoint(x: 26.0, y: 28.4))
+                                        p.move(to: CGPoint(x: 22.5, y: 44.2))
+                                        p.addQuadCurve(to: CGPoint(x: 29.5, y: 44.2), control: CGPoint(x: 26.0, y: 46.6))
+                                        p.move(to: CGPoint(x: 90.5, y: 30.8))
+                                        p.addQuadCurve(to: CGPoint(x: 97.5, y: 30.8), control: CGPoint(x: 94.0, y: 28.4))
+                                        p.move(to: CGPoint(x: 90.5, y: 44.2))
+                                        p.addQuadCurve(to: CGPoint(x: 97.5, y: 44.2), control: CGPoint(x: 94.0, y: 46.6))
+                                    }
+                                    .stroke(pink, style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
+                                    .opacity(struggle.strain)
                                 }
-                                .fill(pink.opacity(0.24))
+                                .frame(width: 120, height: 164)
+                                .scaleEffect(x: struggle.scaleX, y: struggle.scaleY, anchor: UnitPoint(x: 0.5, y: 158.0 / 164.0))
+                                .rotationEffect(.degrees(struggle.angle), anchor: UnitPoint(x: 0.5, y: 158.0 / 164.0))
 
-                                Path { p in
-                                    p.move(to: CGPoint(x: 44.5, y: 75))
-                                    p.addQuadCurve(to: CGPoint(x: 75.5, y: 75), control: CGPoint(x: 60, y: 79.5))
-                                    p.addCurve(to: CGPoint(x: 78.2, y: 98), control1: CGPoint(x: 79.8, y: 81), control2: CGPoint(x: 80.2, y: 88))
-                                    p.addCurve(to: CGPoint(x: 74.2, y: 132), control1: CGPoint(x: 76.4, y: 108), control2: CGPoint(x: 75, y: 120))
-                                    p.addLine(to: CGPoint(x: 64.4, y: 132))
-                                    p.addLine(to: CGPoint(x: 60, y: 94))
-                                    p.addLine(to: CGPoint(x: 55.6, y: 132))
-                                    p.addLine(to: CGPoint(x: 45.8, y: 132))
-                                    p.addCurve(to: CGPoint(x: 41.8, y: 98), control1: CGPoint(x: 45, y: 120), control2: CGPoint(x: 43.6, y: 108))
-                                    p.addCurve(to: CGPoint(x: 44.5, y: 75), control1: CGPoint(x: 39.8, y: 88), control2: CGPoint(x: 40.2, y: 81))
-                                    p.closeSubpath()
-                                }
-                                .stroke(pink, style: StrokeStyle(lineWidth: 2.4, lineJoin: .round))
-
-                                Path { p in
-                                    p.move(to: CGPoint(x: 43.5, y: 78.2))
-                                    p.addQuadCurve(to: CGPoint(x: 76.5, y: 78.2), control: CGPoint(x: 60, y: 82.8))
-                                }
-                                .stroke(Color.white.opacity(0.74), style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
-
-                                Circle()
-                                    .fill(Color.white)
-                                    .frame(width: 3.0, height: 3.0)
-                                    .position(x: 60, y: 80.5)
-
-                                Path { p in
-                                    p.move(to: CGPoint(x: 42.5, y: 89))
-                                    p.addQuadCurve(to: CGPoint(x: 60, y: 89), control: CGPoint(x: 51, y: 92.2))
-                                    p.addQuadCurve(to: CGPoint(x: 77.5, y: 89), control: CGPoint(x: 69, y: 92.2))
-                                    p.move(to: CGPoint(x: 44.5, y: 110))
-                                    p.addQuadCurve(to: CGPoint(x: 57.5, y: 110), control: CGPoint(x: 51, y: 113))
-                                    p.move(to: CGPoint(x: 62.5, y: 110))
-                                    p.addQuadCurve(to: CGPoint(x: 75.5, y: 110), control: CGPoint(x: 69, y: 113))
-                                }
-                                .stroke(Color.white.opacity(pulled ? 0.78 : 0.0), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+                                // Permanently pooled pink pants bunched around her ankles (never pulled back up)
+                                AirplanePooledAnklePantsView(
+                                    pink: pink,
+                                    twitchY: struggle.poolTwitchY,
+                                    flexX: struggle.poolFlexX,
+                                    flexY: struggle.poolFlexY
+                                )
                             }
-                            .scaleEffect(x: pulled ? 1.05 : 1.0, y: pulled ? 0.45 : 1.0, anchor: UnitPoint(x: 0.5, y: 104.0 / 164.0))
-                            .offset(y: pulled ? 26 : 0)
-
-                            MinimalHandsPair(
-                                leftX: 32.5,
-                                rightX: 87.5,
-                                y: 75,
-                                leftOffset: CGSize(width: pulled ? -1.5 : 0, height: pulled ? 42.0 : 0),
-                                rightOffset: CGSize(width: pulled ? 1.5 : 0, height: pulled ? 42.0 : 0)
-                            )
+                            .frame(width: 120, height: 164)
                         }
-                        .rotationEffect(.degrees(pulled ? 2.4 : -2.2), anchor: UnitPoint(x: 0.5, y: 158.0 / 164.0))
                     } else if activeVariant == .lockerHallway {
                         LockerHallwaySceneView(pulled: pulled, pink: pink)
                     } else {
