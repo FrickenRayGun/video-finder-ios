@@ -277,6 +277,7 @@ struct NativeVideoRequest: Equatable {
     var videoHeight: Int = 0
     var isPortraitVideo: Bool = false
     var markers: [VideoTimelineMarker] = []
+    var startMuted: Bool = UserDefaults.standard.bool(forKey: "vfStartMuted")
 
     var isLocalOfflineFile: Bool {
         url.isFileURL
@@ -1549,6 +1550,12 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             const vw = Number(video.videoWidth) || 0;
             const vh = Number(video.videoHeight) || 0;
             const isPortrait = vh > vw && vh > 0;
+            const startMutedEl = document.getElementById('startMuted');
+            let startMutedPref = Boolean(startMutedEl && startMutedEl.checked);
+            if (!startMutedEl) {
+              try { startMutedPref = localStorage.getItem('videoFinder.startMuted') === '1'; } catch (_) {}
+            }
+            const shouldStartMuted = Boolean(startMutedPref || video.muted);
             try { video.pause(); } catch (_) {}
 
             const markers = typeof video.__vfMarkers === 'function' ? video.__vfMarkers() : [];
@@ -1561,6 +1568,8 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
               videoHeight: vh,
               isPortrait: isPortrait,
               markers: markers,
+              startMutedPref: startMutedPref,
+              muted: shouldStartMuted,
               cookie: document.cookie || '',
               headers: collectHeaders()
             });
@@ -1888,6 +1897,12 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             let vw = (body["videoWidth"] as? NSNumber)?.intValue ?? 0
             let vh = (body["videoHeight"] as? NSNumber)?.intValue ?? 0
             let isPortrait = (body["isPortrait"] as? Bool) ?? (vh > vw && vh > 0)
+            if let pref = body["startMutedPref"] as? Bool {
+                UserDefaults.standard.set(pref, forKey: "vfStartMuted")
+            }
+            let startMuted = (body["muted"] as? Bool)
+                ?? (body["startMutedPref"] as? Bool)
+                ?? UserDefaults.standard.bool(forKey: "vfStartMuted")
             let rawMarkers = body["markers"] as? [[String: Any]] ?? []
             let markers: [VideoTimelineMarker] = rawMarkers.compactMap { m in
                 guard let t = (m["time"] as? NSNumber)?.doubleValue, t.isFinite, t >= 0 else { return nil }
@@ -1902,7 +1917,8 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                 videoWidth: vw,
                 videoHeight: vh,
                 isPortraitVideo: isPortrait,
-                markers: markers
+                markers: markers,
+                startMuted: startMuted
             )
             self.onOpenNativePlayer?(request)
         }
@@ -2230,6 +2246,8 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     func open(_ request: NativeVideoRequest) {
         let startOnMain = { [weak self] in
             guard let self = self else { return }
+            self.isMuted = request.startMuted
+            self.player.isMuted = request.startMuted
             self.activatePlaybackAudioSession()
             self.configureRemoteCommandsIfNeeded()
             self.clearItemObservers()
