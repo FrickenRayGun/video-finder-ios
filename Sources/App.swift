@@ -6988,58 +6988,215 @@ private struct LockerHallwaySceneView: View {
     }
 }
 
-private struct AirplaneStrugglePose {
+private struct AirplaneChallengeTiming {
+    let pullProgress: CGFloat
+    let dropPantsOpacity: Double
+    let scrunchOpacity: Double
+    let poolPantsOpacity: Double
+    let handsOpacity: Double
+    let handsOffsetX: CGFloat
+    let handsOffsetY: CGFloat
+    let downArrowOpacity: Double
+    let downArrowOffsetY: CGFloat
+    let blushOpacity: Double
     let angle: Double
     let scaleX: CGFloat
     let scaleY: CGFloat
     let strain: Double
+    let upArrowOpacity: Double
+    let upArrowOffsetY: CGFloat
     let poolTwitchY: CGFloat
     let poolFlexX: CGFloat
     let poolFlexY: CGFloat
 
-    static func sample(at date: Date) -> AirplaneStrugglePose {
-        let cycle = 2.15
-        let rem = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: cycle)
-        let p = rem < 0 ? (rem + cycle) / cycle : rem / cycle
+    private static func smoothstep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
+        let t = min(1.0, max(0.0, (x - edge0) / max(0.0001, edge1 - edge0)))
+        return t * t * (3.0 - 2.0 * t)
+    }
 
-        let keys: [(Double, Double, Double, Double)] = [
-            (0.00,  0.0, 1.000, 0.18),
-            (0.13, -6.4, 0.952, 0.88),
-            (0.21, -4.1, 0.966, 0.50),
-            (0.31, -7.4, 0.942, 1.00),
-            (0.45,  0.4, 0.934, 0.96),
-            (0.59,  6.5, 0.952, 0.88),
-            (0.67,  4.2, 0.966, 0.50),
-            (0.77,  7.5, 0.942, 1.00),
-            (0.90, -1.0, 0.986, 0.28),
-            (1.00,  0.0, 1.000, 0.18)
-        ]
+    static func sample(elapsed rawElapsed: Double) -> AirplaneChallengeTiming {
+        let t = max(0.0, rawElapsed)
 
-        var a = 0.0
+        // Phase 1: One-shot pantsing yank (0.18s .. 0.60s) — never pulls back up
+        let pull = smoothstep(0.18, 0.60, t)
+        let dropOpacity = 1.0 - smoothstep(0.56, 0.72, t)
+        let scrunch = smoothstep(0.22, 0.48, t) * (1.0 - smoothstep(0.58, 0.74, t)) * 0.82
+        let poolOpacity = smoothstep(0.48, 0.66, t)
+
+        let handFade = 1.0 - smoothstep(0.60, 1.02, t)
+        let handRelease = smoothstep(0.60, 1.02, t)
+        let handX = CGFloat(-1.5 * pull - 7.5 * handRelease)
+        let handY = CGFloat(60.0 * pull + 2.0 * handRelease)
+
+        let downIn = smoothstep(0.06, 0.28, t)
+        let downOut = 1.0 - smoothstep(0.56, 0.90, t)
+        let downOpacity = downIn * downOut * 0.95
+        let downY = CGFloat(-4.0 + 22.0 * smoothstep(0.06, 0.90, t))
+
+        // Phase 2: Infinite struggle loop (starts smoothly at 0.68s while pants stay at ankles)
+        var angle = 0.0
         var sy = 1.0
-        var st = 0.18
-        for i in 0..<(keys.count - 1) {
-            let k0 = keys[i]
-            let k1 = keys[i + 1]
-            if p >= k0.0 && p <= k1.0 {
-                let raw = (p - k0.0) / max(0.0001, k1.0 - k0.0)
-                let u = raw * raw * (3.0 - 2.0 * raw)
-                a  = k0.1 + (k1.1 - k0.1) * u
-                sy = k0.2 + (k1.2 - k0.2) * u
-                st = k0.3 + (k1.3 - k0.3) * u
-                break
+        var strain = 0.0
+        var upOpacity = 0.0
+        var upY: CGFloat = 2.0
+        if t >= 0.68 {
+            let cycle = 2.15
+            let p = (t - 0.68).truncatingRemainder(dividingBy: cycle) / cycle
+            let keys: [(Double, Double, Double, Double)] = [
+                (0.00,  0.0, 1.000, 0.18),
+                (0.13, -6.4, 0.952, 0.88),
+                (0.21, -4.1, 0.966, 0.50),
+                (0.31, -7.4, 0.942, 1.00),
+                (0.45,  0.4, 0.934, 0.96),
+                (0.59,  6.5, 0.952, 0.88),
+                (0.67,  4.2, 0.966, 0.50),
+                (0.77,  7.5, 0.942, 1.00),
+                (0.90, -1.0, 0.986, 0.28),
+                (1.00,  0.0, 1.000, 0.18)
+            ]
+            for i in 0..<(keys.count - 1) {
+                let k0 = keys[i]
+                let k1 = keys[i + 1]
+                if p >= k0.0 && p <= k1.0 {
+                    let u = smoothstep(k0.0, k1.0, p)
+                    angle  = k0.1 + (k1.1 - k0.1) * u
+                    sy     = k0.2 + (k1.2 - k0.2) * u
+                    strain = k0.3 + (k1.3 - k0.3) * u
+                    break
+                }
             }
+            let ramp = smoothstep(0.68, 0.88, t)
+            strain *= ramp
+            upOpacity = strain
+            upY = CGFloat(2.0 - 7.5 * strain)
         }
+
+        // Phase 3: Cheek blush blooms during pantsing and stays flushed while struggling
+        let blushBloom = smoothstep(0.38, 0.78, t)
+        let blush = blushBloom * (0.82 + 0.18 * strain)
+
         let sx = 1.0 + (1.0 - sy) * 0.48
-        return AirplaneStrugglePose(
-            angle: a,
+        return AirplaneChallengeTiming(
+            pullProgress: CGFloat(pull),
+            dropPantsOpacity: dropOpacity,
+            scrunchOpacity: scrunch,
+            poolPantsOpacity: poolOpacity,
+            handsOpacity: handFade * 0.95,
+            handsOffsetX: handX,
+            handsOffsetY: handY,
+            downArrowOpacity: downOpacity,
+            downArrowOffsetY: downY,
+            blushOpacity: blush,
+            angle: angle,
             scaleX: CGFloat(sx),
             scaleY: CGFloat(sy),
-            strain: st,
-            poolTwitchY: CGFloat(-1.6 * st),
-            poolFlexX: CGFloat(1.0 + 0.036 * st),
-            poolFlexY: CGFloat(1.0 - 0.036 * st)
+            strain: strain,
+            upArrowOpacity: upOpacity,
+            upArrowOffsetY: upY,
+            poolTwitchY: CGFloat(-1.6 * strain),
+            poolFlexX: CGFloat(1.0 + 0.036 * strain),
+            poolFlexY: CGFloat(1.0 - 0.036 * strain)
         )
+    }
+}
+
+private struct AirplaneBlushView: View {
+    let pink: Color
+    let opacity: Double
+
+    var body: some View {
+        ZStack {
+            Ellipse()
+                .fill(pink.opacity(0.58))
+                .frame(width: 4.3, height: 2.4)
+                .position(x: 57.0, y: 25.5)
+            Ellipse()
+                .fill(pink.opacity(0.58))
+                .frame(width: 4.3, height: 2.4)
+                .position(x: 63.0, y: 25.5)
+            Ellipse()
+                .fill(pink.opacity(0.26))
+                .frame(width: 4.8, height: 1.4)
+                .position(x: 60.0, y: 25.7)
+            Path { p in
+                p.move(to: CGPoint(x: 55.8, y: 26.2)); p.addLine(to: CGPoint(x: 56.5, y: 24.8))
+                p.move(to: CGPoint(x: 57.0, y: 26.2)); p.addLine(to: CGPoint(x: 57.7, y: 24.8))
+                p.move(to: CGPoint(x: 62.3, y: 26.2)); p.addLine(to: CGPoint(x: 63.0, y: 24.8))
+                p.move(to: CGPoint(x: 63.5, y: 26.2)); p.addLine(to: CGPoint(x: 64.2, y: 24.8))
+            }
+            .stroke(pink, style: StrokeStyle(lineWidth: 0.9, lineCap: .round))
+        }
+        .frame(width: 120, height: 164)
+        .opacity(opacity)
+    }
+}
+
+private struct AirplaneDroppingPantsView: View {
+    let pink: Color
+    let pullProgress: CGFloat
+    let scrunchOpacity: Double
+    let opacity: Double
+
+    private let darkFill = Color(red: 17.0 / 255.0, green: 17.0 / 255.0, blue: 22.0 / 255.0)
+
+    private var fullPantsPath: Path {
+        Path { p in
+            p.move(to: CGPoint(x: 43.2, y: 74.5))
+            p.addQuadCurve(to: CGPoint(x: 76.8, y: 74.5), control: CGPoint(x: 60, y: 79.4))
+            p.addCurve(to: CGPoint(x: 80.2, y: 98.5), control1: CGPoint(x: 81.6, y: 80.2), control2: CGPoint(x: 82.6, y: 87.5))
+            p.addCurve(to: CGPoint(x: 74.8, y: 132), control1: CGPoint(x: 78.0, y: 108.5), control2: CGPoint(x: 76.0, y: 120))
+            p.addLine(to: CGPoint(x: 64.4, y: 132))
+            p.addLine(to: CGPoint(x: 60, y: 94.5))
+            p.addLine(to: CGPoint(x: 55.6, y: 132))
+            p.addLine(to: CGPoint(x: 45.2, y: 132))
+            p.addCurve(to: CGPoint(x: 39.8, y: 98.5), control1: CGPoint(x: 44.0, y: 120), control2: CGPoint(x: 42.0, y: 108.5))
+            p.addCurve(to: CGPoint(x: 43.2, y: 74.5), control1: CGPoint(x: 37.4, y: 87.5), control2: CGPoint(x: 38.4, y: 80.2))
+            p.closeSubpath()
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            fullPantsPath.fill(darkFill.opacity(0.88))
+            fullPantsPath.fill(pink.opacity(0.24))
+            fullPantsPath.stroke(pink, style: StrokeStyle(lineWidth: 2.4, lineJoin: .round))
+
+            Path { p in
+                p.move(to: CGPoint(x: 43.5, y: 78.2))
+                p.addQuadCurve(to: CGPoint(x: 76.5, y: 78.2), control: CGPoint(x: 60, y: 82.8))
+            }
+            .stroke(Color.white.opacity(0.76), style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
+
+            Path { p in
+                p.move(to: CGPoint(x: 42.8, y: 81.8))
+                p.addCurve(to: CGPoint(x: 45.2, y: 91), control1: CGPoint(x: 47.2, y: 83.8), control2: CGPoint(x: 48.2, y: 88))
+                p.move(to: CGPoint(x: 77.2, y: 81.8))
+                p.addCurve(to: CGPoint(x: 74.8, y: 91), control1: CGPoint(x: 72.8, y: 83.8), control2: CGPoint(x: 71.8, y: 88))
+                p.move(to: CGPoint(x: 52, y: 76.3)); p.addLine(to: CGPoint(x: 52, y: 80.3))
+                p.move(to: CGPoint(x: 68, y: 76.3)); p.addLine(to: CGPoint(x: 68, y: 80.3))
+            }
+            .stroke(Color.white.opacity(0.44), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+
+            Circle()
+                .fill(Color.white)
+                .frame(width: 3.0, height: 3.0)
+                .position(x: 60, y: 80.3)
+
+            Path { p in
+                p.move(to: CGPoint(x: 40.5, y: 89))
+                p.addQuadCurve(to: CGPoint(x: 60, y: 89), control: CGPoint(x: 50, y: 92.4))
+                p.addQuadCurve(to: CGPoint(x: 79.5, y: 89), control: CGPoint(x: 70, y: 92.4))
+                p.move(to: CGPoint(x: 43.5, y: 110))
+                p.addQuadCurve(to: CGPoint(x: 57.5, y: 110), control: CGPoint(x: 50.5, y: 113))
+                p.move(to: CGPoint(x: 62.5, y: 110))
+                p.addQuadCurve(to: CGPoint(x: 76.5, y: 110), control: CGPoint(x: 69.5, y: 113))
+            }
+            .stroke(Color.white.opacity(scrunchOpacity), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+        }
+        .frame(width: 120, height: 164)
+        .scaleEffect(x: 1.0 + 0.06 * pullProgress, y: 1.0 - 0.60 * pullProgress, anchor: UnitPoint(x: 0.5, y: 132.0 / 164.0))
+        .offset(y: 25.0 * pullProgress)
+        .opacity(opacity)
     }
 }
 
@@ -7048,6 +7205,7 @@ private struct AirplanePooledAnklePantsView: View {
     let twitchY: CGFloat
     let flexX: CGFloat
     let flexY: CGFloat
+    let opacity: Double
 
     private let darkFill = Color(red: 17.0 / 255.0, green: 17.0 / 255.0, blue: 22.0 / 255.0)
 
@@ -7112,6 +7270,7 @@ private struct AirplanePooledAnklePantsView: View {
         .frame(width: 120, height: 164)
         .scaleEffect(x: flexX, y: flexY, anchor: UnitPoint(x: 0.5, y: 156.0 / 164.0))
         .offset(y: twitchY)
+        .opacity(opacity)
     }
 }
 
@@ -7295,6 +7454,7 @@ private struct PantsPullLoadingView: View {
     }
 
     @State private var pulled = false
+    @State private var airplaneStartedAt = Date()
     @State private var variant: LoadingVariant = LoadingVariant.nextRandom()
     private var activeVariant: LoadingVariant { forcedVariant ?? variant }
 
@@ -8391,9 +8551,20 @@ private struct PantsPullLoadingView: View {
                         }
                     } else if activeVariant.isAirplaneVariant {
                         TimelineView(.animation) { timeline in
-                            let struggle = AirplaneStrugglePose.sample(at: timeline.date)
+                            let pose = AirplaneChallengeTiming.sample(elapsed: max(0, timeline.date.timeIntervalSince(airplaneStartedAt)))
                             ZStack {
-                                // Upward struggle effort arrows flanking her ankles/lower legs
+                                // Initial downward pantsing cue arrows (flash on yank, then fade out)
+                                Path { p in
+                                    p.move(to: CGPoint(x: 16, y: 78)); p.addLine(to: CGPoint(x: 16, y: 98))
+                                    p.move(to: CGPoint(x: 11.5, y: 93)); p.addLine(to: CGPoint(x: 16, y: 99)); p.addLine(to: CGPoint(x: 20.5, y: 93))
+                                    p.move(to: CGPoint(x: 104, y: 78)); p.addLine(to: CGPoint(x: 104, y: 98))
+                                    p.move(to: CGPoint(x: 99.5, y: 93)); p.addLine(to: CGPoint(x: 104, y: 99)); p.addLine(to: CGPoint(x: 108.5, y: 93))
+                                }
+                                .stroke(pink, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                                .opacity(pose.downArrowOpacity)
+                                .offset(y: pose.downArrowOffsetY)
+
+                                // Upward struggle effort arrows flanking her ankles once pants drop
                                 Path { p in
                                     p.move(to: CGPoint(x: 22, y: 141)); p.addLine(to: CGPoint(x: 22, y: 123))
                                     p.move(to: CGPoint(x: 18.2, y: 128)); p.addLine(to: CGPoint(x: 22, y: 122.5)); p.addLine(to: CGPoint(x: 25.8, y: 128))
@@ -8401,10 +8572,10 @@ private struct PantsPullLoadingView: View {
                                     p.move(to: CGPoint(x: 94.2, y: 128)); p.addLine(to: CGPoint(x: 98, y: 122.5)); p.addLine(to: CGPoint(x: 101.8, y: 128))
                                 }
                                 .stroke(pink, style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
-                                .opacity(struggle.strain)
-                                .offset(y: CGFloat(2.0 - 7.5 * struggle.strain))
+                                .opacity(pose.upArrowOpacity)
+                                .offset(y: pose.upArrowOffsetY)
 
-                                // Struggling airplane challenge body: broom + curvy hourglass woman + optional shirt + wrist ties
+                                // Struggling airplane challenge body: broom + curvy hourglass woman + optional shirt + blush + wrist ties
                                 ZStack {
                             // Broom behind shoulders securing arms in T-shape
                             Group {
@@ -8775,6 +8946,9 @@ private struct PantsPullLoadingView: View {
                             }
                             .stroke(pink, style: StrokeStyle(lineWidth: 2.1, lineCap: .round))
 
+                                    // Embarrassed cheek blush blooming as her pants get yanked down
+                                    AirplaneBlushView(pink: pink, opacity: pose.blushOpacity)
+
                                     // Wrist-tie tension arcs pulsing as she strains against the broomstick
                                     Path { p in
                                         p.move(to: CGPoint(x: 22.5, y: 30.8))
@@ -8787,22 +8961,43 @@ private struct PantsPullLoadingView: View {
                                         p.addQuadCurve(to: CGPoint(x: 97.5, y: 44.2), control: CGPoint(x: 94.0, y: 46.6))
                                     }
                                     .stroke(pink, style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
-                                    .opacity(struggle.strain)
+                                    .opacity(pose.strain)
                                 }
                                 .frame(width: 120, height: 164)
-                                .scaleEffect(x: struggle.scaleX, y: struggle.scaleY, anchor: UnitPoint(x: 0.5, y: 158.0 / 164.0))
-                                .rotationEffect(.degrees(struggle.angle), anchor: UnitPoint(x: 0.5, y: 158.0 / 164.0))
+                                .scaleEffect(x: pose.scaleX, y: pose.scaleY, anchor: UnitPoint(x: 0.5, y: 158.0 / 164.0))
+                                .rotationEffect(.degrees(pose.angle), anchor: UnitPoint(x: 0.5, y: 158.0 / 164.0))
 
-                                // Permanently pooled pink pants bunched around her ankles (never pulled back up)
+                                // One-shot pantsing drop (starts on hips, yanks down into ankle pool)
+                                AirplaneDroppingPantsView(
+                                    pink: pink,
+                                    pullProgress: pose.pullProgress,
+                                    scrunchOpacity: pose.scrunchOpacity,
+                                    opacity: pose.dropPantsOpacity
+                                )
+
+                                // Pink pants remain pooled around her ankles permanently (never pulled back up)
                                 AirplanePooledAnklePantsView(
                                     pink: pink,
-                                    twitchY: struggle.poolTwitchY,
-                                    flexX: struggle.poolFlexX,
-                                    flexY: struggle.poolFlexY
+                                    twitchY: pose.poolTwitchY,
+                                    flexX: pose.poolFlexX,
+                                    flexY: pose.poolFlexY,
+                                    opacity: pose.poolPantsOpacity
                                 )
+
+                                // Translucent gripping hands yank waistband down, then release & fade out
+                                MinimalHandsPair(
+                                    leftX: 32.5,
+                                    rightX: 87.5,
+                                    y: 75,
+                                    leftOffset: CGSize(width: pose.handsOffsetX, height: pose.handsOffsetY),
+                                    rightOffset: CGSize(width: -pose.handsOffsetX, height: pose.handsOffsetY)
+                                )
+                                .opacity(pose.handsOpacity)
                             }
                             .frame(width: 120, height: 164)
                         }
+                        .onAppear { airplaneStartedAt = Date() }
+                        .onChange(of: activeVariant) { _ in airplaneStartedAt = Date() }
                     } else if activeVariant == .lockerHallway {
                         LockerHallwaySceneView(pulled: pulled, pink: pink)
                     } else {
