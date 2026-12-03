@@ -4183,16 +4183,18 @@ private struct LoadingAnimationSettingsSection: View {
     private let pink = Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0)
     private let stageBg = Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0)
 
-    private var favSet: Set<Int> {
+    private var selectedPool: Set<Int> {
         PantsPullLoadingView.LoadingVariant.parseFavorites(favsCsv)
     }
 
     private var activeSummary: String {
-        if selectedRaw == -2 { return "Favorites (\(favSet.count))" }
+        if selectedRaw == -2 && !selectedPool.isEmpty {
+            return "Multi-Select (\(selectedPool.count))"
+        }
         if selectedRaw >= 0, let v = PantsPullLoadingView.LoadingVariant(rawValue: selectedRaw) {
             return v.displayName
         }
-        return "Random (\(PantsPullLoadingView.LoadingVariant.allCases.count))"
+        return "All (\(PantsPullLoadingView.LoadingVariant.allCases.count))"
     }
 
     private func stepPreview(_ delta: Int) {
@@ -4201,11 +4203,17 @@ private struct LoadingAnimationSettingsSection: View {
         previewVariant = all[(idx + delta + all.count) % all.count]
     }
 
-    private func toggleFav(_ variant: PantsPullLoadingView.LoadingVariant) {
-        var next = favSet
-        if next.contains(variant.rawValue) { next.remove(variant.rawValue) }
-        else { next.insert(variant.rawValue) }
+    private func toggleInPool(_ variant: PantsPullLoadingView.LoadingVariant) {
+        var next = selectedPool
+        let adding = !next.contains(variant.rawValue)
+        if adding { next.insert(variant.rawValue) }
+        else { next.remove(variant.rawValue) }
         favsCsv = PantsPullLoadingView.LoadingVariant.encodeFavorites(next)
+        if adding && !next.isEmpty {
+            selectedRaw = -2
+        } else if next.isEmpty && selectedRaw == -2 {
+            selectedRaw = -1
+        }
     }
 
     var body: some View {
@@ -4213,18 +4221,38 @@ private struct LoadingAnimationSettingsSection: View {
             NavigationLink {
                 LoadingAnimationBrowserView()
             } label: {
-                HStack {
-                    Label("Browse All \(PantsPullLoadingView.LoadingVariant.allCases.count) Animations", systemImage: "sparkles.rectangle.stack")
+                HStack(spacing: 10) {
+                    Label("Choose & Multi-Select Animations", systemImage: "checklist")
                     Spacer()
                     Text(activeSummary)
-                        .font(.caption.weight(.semibold))
+                        .font(.caption.weight(.bold))
                         .foregroundStyle(pink)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(pink.opacity(0.15), in: Capsule())
                         .lineLimit(1)
                 }
             }
 
+            // 3-mode quick switcher
+            HStack(spacing: 6) {
+                modePill(title: "All (\(PantsPullLoadingView.LoadingVariant.allCases.count))", active: selectedRaw == -1) {
+                    selectedRaw = -1
+                }
+                modePill(title: "Multi (\(selectedPool.count))", active: selectedRaw == -2) {
+                    if selectedPool.isEmpty {
+                        favsCsv = PantsPullLoadingView.LoadingVariant.encodeFavorites([previewVariant.rawValue])
+                    }
+                    selectedRaw = -2
+                }
+                modePill(title: "Single", active: selectedRaw >= 0) {
+                    selectedRaw = previewVariant.rawValue
+                }
+            }
+            .padding(.vertical, 2)
+
             VStack(spacing: 10) {
-                ZStack(alignment: .topTrailing) {
+                ZStack(alignment: .top) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 14)
                             .fill(stageBg)
@@ -4244,57 +4272,68 @@ private struct LoadingAnimationSettingsSection: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 186)
 
-                    Button {
-                        toggleFav(previewVariant)
-                    } label: {
-                        Image(systemName: favSet.contains(previewVariant.rawValue) ? "star.fill" : "star")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(favSet.contains(previewVariant.rawValue) ? pink : .white.opacity(0.75))
-                            .frame(width: 32, height: 32)
-                            .background(Color.black.opacity(0.45), in: Circle())
+                    HStack {
+                        Text("\(previewVariant.category) \u{2022} \(previewVariant.isTall ? "Full-Body" : "Close-Up")")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.82))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.black.opacity(0.5), in: Capsule())
+
+                        Spacer()
+
+                        Button {
+                            toggleInPool(previewVariant)
+                        } label: {
+                            Image(systemName: selectedPool.contains(previewVariant.rawValue) ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(selectedPool.contains(previewVariant.rawValue) ? pink : .white.opacity(0.78))
+                                .frame(width: 32, height: 32)
+                                .background(Color.black.opacity(0.48), in: Circle())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                     .padding(8)
                 }
 
-                VStack(spacing: 2) {
-                    Text(previewVariant.displayName)
-                        .font(.subheadline.weight(.semibold))
-                    Text("\(previewVariant.category) • \(previewVariant.isTall ? "Full-Body" : "Close-Up")")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
+                Text(previewVariant.displayName)
+                    .font(.subheadline.weight(.bold))
+                    .lineLimit(1)
 
                 HStack(spacing: 8) {
                     Button { stepPreview(-1) } label: {
-                        Image(systemName: "chevron.left").frame(width: 30, height: 28)
+                        Image(systemName: "chevron.left").frame(width: 28, height: 28)
                     }
                     .buttonStyle(.bordered)
 
                     Button { stepPreview(1) } label: {
-                        Image(systemName: "chevron.right").frame(width: 30, height: 28)
+                        Image(systemName: "chevron.right").frame(width: 28, height: 28)
                     }
                     .buttonStyle(.bordered)
 
                     Spacer()
 
-                    Button(selectedRaw == previewVariant.rawValue ? "Use Random" : "Lock This") {
-                        selectedRaw = (selectedRaw == previewVariant.rawValue) ? -1 : previewVariant.rawValue
+                    Button(selectedPool.contains(previewVariant.rawValue) ? "In Multi" : "+ Multi") {
+                        toggleInPool(previewVariant)
                     }
                     .font(.caption.weight(.bold))
                     .buttonStyle(.borderedProminent)
-                    .tint(pink)
+                    .tint(selectedPool.contains(previewVariant.rawValue) ? pink : Color.white.opacity(0.2))
 
-                    Button("Fullscreen") { showFullPreview = true }
-                        .font(.caption.weight(.semibold))
-                        .buttonStyle(.bordered)
+                    Button {
+                        showFullPreview = true
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .frame(width: 26, height: 28)
+                    }
+                    .buttonStyle(.bordered)
                 }
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, 4)
         } header: {
             Text("Loading Animation")
         } footer: {
-            Text("Browse by category, star favorites for custom random rotation, or lock a single animation.")
+            Text("Rotate all animations, multi-select a custom rotation pool, or lock a single animation.")
         }
         .onChange(of: selectedRaw) { newVal in
             if newVal >= 0, let picked = PantsPullLoadingView.LoadingVariant(rawValue: newVal) {
@@ -4321,6 +4360,20 @@ private struct LoadingAnimationSettingsSection: View {
             .onTapGesture { showFullPreview = false }
         }
     }
+
+    @ViewBuilder
+    private func modePill(title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(.bold))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 7)
+                .foregroundStyle(active ? Color.black : Color.white.opacity(0.84))
+                .background(active ? pink : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+    }
 }
 
 private struct LoadingAnimationBrowserView: View {
@@ -4333,27 +4386,52 @@ private struct LoadingAnimationBrowserView: View {
 
     private let pink = Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0)
     private let stageBg = Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0)
-    private let categories = ["All", "Original", "Close-Ups", "Stage & Prank", "Restraint", "Humiliation", "Favorites"]
+    private let categories = ["All", "Selected", "Original", "Close-Ups", "Stage & Prank", "Restraint", "Humiliation"]
+    private let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
-    private var favSet: Set<Int> {
+    private var selectedPool: Set<Int> {
         PantsPullLoadingView.LoadingVariant.parseFavorites(favsCsv)
     }
 
     private var filteredVariants: [PantsPullLoadingView.LoadingVariant] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return PantsPullLoadingView.LoadingVariant.allCases.filter { item in
-            if selectedCategory == "Favorites" && !favSet.contains(item.rawValue) { return false }
-            if selectedCategory != "All" && selectedCategory != "Favorites" && item.category != selectedCategory { return false }
+            if selectedCategory == "Selected" && !selectedPool.contains(item.rawValue) { return false }
+            if selectedCategory != "All" && selectedCategory != "Selected" && item.category != selectedCategory { return false }
             if !q.isEmpty && !item.displayName.lowercased().contains(q) && !item.category.lowercased().contains(q) { return false }
             return true
         }
     }
 
-    private func toggleFav(_ variant: PantsPullLoadingView.LoadingVariant) {
-        var next = favSet
-        if next.contains(variant.rawValue) { next.remove(variant.rawValue) }
-        else { next.insert(variant.rawValue) }
+    private func toggleInPool(_ variant: PantsPullLoadingView.LoadingVariant) {
+        var next = selectedPool
+        let adding = !next.contains(variant.rawValue)
+        if adding { next.insert(variant.rawValue) }
+        else { next.remove(variant.rawValue) }
         favsCsv = PantsPullLoadingView.LoadingVariant.encodeFavorites(next)
+        if adding && !next.isEmpty {
+            selectedRaw = -2
+        } else if next.isEmpty && selectedRaw == -2 {
+            selectedRaw = -1
+        }
+    }
+
+    private func selectShown() {
+        var next = selectedPool
+        for item in filteredVariants { next.insert(item.rawValue) }
+        favsCsv = PantsPullLoadingView.LoadingVariant.encodeFavorites(next)
+        if !next.isEmpty { selectedRaw = -2 }
+    }
+
+    private func clearShown() {
+        var next = selectedPool
+        if selectedCategory == "All" && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            next.removeAll()
+        } else {
+            for item in filteredVariants { next.remove(item.rawValue) }
+        }
+        favsCsv = PantsPullLoadingView.LoadingVariant.encodeFavorites(next)
+        if next.isEmpty && selectedRaw == -2 { selectedRaw = -1 }
     }
 
     var body: some View {
@@ -4368,25 +4446,26 @@ private struct LoadingAnimationBrowserView: View {
                         .stroke(pink.opacity(0.35), lineWidth: 1)
 
                     PantsPullLoadingView(forcedVariant: previewVariant, previewMode: true)
-                        .scaleEffect(0.92)
+                        .scaleEffect(0.90)
                 }
-                .frame(height: 184)
+                .frame(height: 174)
 
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(previewVariant.displayName)
                             .font(.subheadline.weight(.bold))
                             .lineLimit(1)
-                        Text("\(previewVariant.category) • \(previewVariant.isTall ? "Full-Body" : "Close-Up")")
+                        Text("\(previewVariant.category) \u{2022} \(previewVariant.isTall ? "Full-Body" : "Close-Up")")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
+
                     Button {
-                        toggleFav(previewVariant)
+                        toggleInPool(previewVariant)
                     } label: {
-                        Image(systemName: favSet.contains(previewVariant.rawValue) ? "star.fill" : "star")
-                            .foregroundStyle(favSet.contains(previewVariant.rawValue) ? pink : .secondary)
+                        Image(systemName: selectedPool.contains(previewVariant.rawValue) ? "checkmark.circle.fill" : "plus.circle")
+                            .foregroundStyle(selectedPool.contains(previewVariant.rawValue) ? pink : .white)
                     }
                     .buttonStyle(.bordered)
 
@@ -4395,7 +4474,7 @@ private struct LoadingAnimationBrowserView: View {
                     }
                     .font(.caption.weight(.bold))
                     .buttonStyle(.borderedProminent)
-                    .tint(pink)
+                    .tint(selectedRaw == previewVariant.rawValue ? pink : Color.white.opacity(0.2))
 
                     Button {
                         showFullPreview = true
@@ -4405,26 +4484,62 @@ private struct LoadingAnimationBrowserView: View {
                     .buttonStyle(.bordered)
                 }
 
+                // Mode bar
                 HStack(spacing: 6) {
-                    modeChip("Random All", isSelected: selectedRaw == -1) { selectedRaw = -1 }
-                    modeChip("Favs (\(favSet.count))", isSelected: selectedRaw == -2) {
-                        if !favSet.isEmpty { selectedRaw = -2 }
+                    browserModePill(title: "Rotate All", active: selectedRaw == -1) {
+                        selectedRaw = -1
+                    }
+                    browserModePill(title: "Multi-Select (\(selectedPool.count))", active: selectedRaw == -2) {
+                        if selectedPool.isEmpty {
+                            favsCsv = PantsPullLoadingView.LoadingVariant.encodeFavorites([previewVariant.rawValue])
+                        }
+                        selectedRaw = -2
+                    }
+                    browserModePill(title: "Single", active: selectedRaw >= 0) {
+                        selectedRaw = previewVariant.rawValue
                     }
                 }
 
+                // Search + bulk controls
+                HStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("Search animations...", text: $searchText)
+                            .font(.subheadline)
+                            .autocorrectionDisabled()
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
+
+                    Button("Select Shown") { selectShown() }
+                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.bordered)
+                        .disabled(filteredVariants.isEmpty)
+
+                    Button("Clear") { clearShown() }
+                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.bordered)
+                        .disabled(selectedPool.isEmpty)
+                }
+
+                // Category filter pills
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(categories, id: \.self) { cat in
-                            let on = selectedCategory == cat
+                            let isSelectedCat = selectedCategory == cat
+                            let label = cat == "Selected" ? "Selected (\(selectedPool.count))" : cat
                             Button {
                                 selectedCategory = cat
                             } label: {
-                                Text(cat == "Favorites" ? "Favorites (\(favSet.count))" : cat)
+                                Text(label)
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(on ? .black : .primary)
                                     .padding(.horizontal, 11)
                                     .padding(.vertical, 6)
-                                    .background(on ? pink : Color.white.opacity(0.08), in: Capsule())
+                                    .foregroundStyle(isSelectedCat ? Color.black : Color.white.opacity(0.84))
+                                    .background(isSelectedCat ? pink : Color.white.opacity(0.08), in: Capsule())
                             }
                             .buttonStyle(.plain)
                         }
@@ -4432,68 +4547,92 @@ private struct LoadingAnimationBrowserView: View {
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(Color(uiColor: .secondarySystemGroupedBackground))
+            .padding(.top, 10)
+            .padding(.bottom, 10)
 
-            List {
+            Divider()
+
+            ScrollView {
                 if filteredVariants.isEmpty {
-                    Text(selectedCategory == "Favorites" ? "Star any animation to build your Favorites pool." : "No matching animations.")
+                    Text(selectedCategory == "Selected"
+                         ? "No animations selected yet. Tap the circle on any card to build your rotation pool."
+                         : "No matching animations.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(28)
                 } else {
-                    ForEach(filteredVariants) { item in
-                        HStack(spacing: 10) {
-                            Button {
-                                previewVariant = item
-                            } label: {
-                                HStack(spacing: 10) {
-                                    Circle()
-                                        .fill(previewVariant == item ? pink : Color.white.opacity(0.18))
-                                        .frame(width: 8, height: 8)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(item.displayName)
-                                            .font(.subheadline.weight(previewVariant == item ? .bold : .medium))
-                                            .foregroundStyle(.primary)
-                                        Text(item.category)
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    if selectedRaw == item.rawValue {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .foregroundStyle(pink)
-                                    }
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
+                    LazyVGrid(columns: columns, spacing: 10) {
+                        ForEach(filteredVariants) { item in
+                            let isInPool = selectedPool.contains(item.rawValue)
+                            let isPreview = previewVariant == item
+                            let isLocked = selectedRaw == item.rawValue
 
-                            Button {
-                                toggleFav(item)
-                            } label: {
-                                Image(systemName: favSet.contains(item.rawValue) ? "star.fill" : "star")
-                                    .foregroundStyle(favSet.contains(item.rawValue) ? pink : .secondary)
+                            HStack(alignment: .center, spacing: 8) {
+                                Button {
+                                    previewVariant = item
+                                    toggleInPool(item)
+                                } label: {
+                                    Image(systemName: isInPool ? "checkmark.circle.fill" : "circle")
+                                        .font(.system(size: 19, weight: .semibold))
+                                        .foregroundStyle(isInPool ? pink : Color.white.opacity(0.45))
+                                }
+                                .buttonStyle(.plain)
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.displayName)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
+                                    Text(isLocked ? "Locked \u{2022} \(item.category)" : "\(item.category) \u{2022} \(item.isTall ? "Tall" : "Close")")
+                                        .font(.caption2)
+                                        .foregroundStyle(isLocked ? pink : .secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
                             }
-                            .buttonStyle(.plain)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 9)
+                            .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 11)
+                                    .fill(isInPool ? pink.opacity(0.16) : Color.white.opacity(0.05))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 11)
+                                    .stroke(
+                                        isLocked ? Color.white : (isInPool ? pink.opacity(0.75) : (isPreview ? Color.white.opacity(0.48) : Color.white.opacity(0.1))),
+                                        lineWidth: (isPreview || isLocked) ? 1.4 : 1
+                                    )
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 11))
+                            .onTapGesture {
+                                previewVariant = item
+                            }
                         }
                     }
+                    .padding(14)
                 }
             }
-            .listStyle(.plain)
         }
         .navigationTitle("Loading Animations")
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $searchText, prompt: "Search 57 animations")
         .fullScreenCover(isPresented: $showFullPreview) {
             ZStack(alignment: .bottom) {
                 PantsPullLoadingView(forcedVariant: previewVariant)
-                Text("Tap anywhere to close preview")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.72))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .background(Color.white.opacity(0.1), in: Capsule())
-                    .padding(.bottom, 36)
+                VStack(spacing: 8) {
+                    Text(previewVariant.displayName)
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(.white)
+                    Text("Tap anywhere to close preview")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.72))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(Color.white.opacity(0.1), in: Capsule())
+                }
+                .padding(.bottom, 34)
             }
             .contentShape(Rectangle())
             .onTapGesture { showFullPreview = false }
@@ -4501,15 +4640,15 @@ private struct LoadingAnimationBrowserView: View {
     }
 
     @ViewBuilder
-    private func modeChip(_ title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+    private func browserModePill(title: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.caption.weight(.bold))
-                .foregroundStyle(isSelected ? .white : .secondary)
+                .lineLimit(1)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 7)
-                .background(isSelected ? pink.opacity(0.28) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(isSelected ? pink : Color.white.opacity(0.12), lineWidth: 1))
+                .foregroundStyle(active ? Color.black : Color.white.opacity(0.84))
+                .background(active ? pink : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
     }
