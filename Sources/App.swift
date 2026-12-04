@@ -370,8 +370,118 @@ final class OfflineVideoManager: NSObject, ObservableObject, URLSessionDownloadD
         loadIndex()
     }
 
+    @Published var isSyncingAutoPack = false
+
     var totalStorageBytes: Int64 {
         items.reduce(0) { $0 + max(0, $1.fileSize) }
+    }
+
+    func syncAutoOfflinePack(serverURL: String, token: String, source: String, maxCount: Int, maxGB: Double) {
+        guard !isSyncingAutoPack else { return }
+        var cleaned = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleaned.contains("://") { cleaned = "http://" + cleaned }
+        guard let base = URL(string: cleaned), let scheme = base.scheme, let host = base.host else {
+            showBanner("Invalid server URL for Auto-Offline sync")
+            return
+        }
+        let origin = base.port != nil ? "\(scheme)://\(host):\(base.port!)" : "\(scheme)://\(host)"
+        guard let stateURL = URL(string: "\(origin)/api/state") else { return }
+
+        isSyncingAutoPack = true
+        showBanner("Syncing Auto-Offline Pack...")
+
+        Task.detached(priority: .utility) { [weak self] in
+            var req = URLRequest(url: stateURL)
+            req.timeoutInterval = 25
+            if !token.isEmpty { req.setValue(token, forHTTPHeaderField: "X-Finder-Token") }
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  let http = resp as? HTTPURLResponse, http.statusCode == 200,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let rawFiles = obj["files"] as? [[String: Any]] else {
+                await MainActor.run {
+                    self?.isSyncingAutoPack = false
+                    self?.showBanner("Could not reach server for Auto-Offline Pack")
+                }
+                return
+            }
+
+            let candidates = rawFiles.filter { entry in
+                if (entry["missing"] as? Bool) == true || (entry["hidden"] as? Bool) == true { return false }
+                let storage = (entry["storage"] as? String) ?? "local"
+                if storage == "cloud" { return false }
+                if source == "favourites" {
+                    return (entry["favorite"] as? Bool) == true
+                }
+                return true
+            }
+            let targetCount = max(1, min(20, maxCount))
+            let capBytes = Int64(max(1.0, maxGB) * 1024.0 * 1024.0 * 1024.0)
+            let picked = Array(candidates.prefix(targetCount))
+
+            await MainActor.run {
+                guard let self = self else { return }
+                // Evict oldest saved items if total storage exceeds cap
+                var currentBytes = self.totalStorageBytes
+                if currentBytes > capBytes {
+                    let oldestFirst = self.items.sorted { $0.savedAt < $1.savedAt }
+                    for oldItem in oldestFirst {
+                        if currentBytes <= capBytes { break }
+                        currentBytes -= max(0, oldItem.fileSize)
+                        self.delete(oldItem)
+                    }
+                }
+
+                var queued = 0
+                let headers = token.isEmpty ? [:] : ["X-Finder-Token": token]
+                for entry in picked {
+                    guard let vid = entry["id"] as? String,
+                          let encoded = vid.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+                          let videoURL = URL(string: "\(origin)/video/\(encoded)") else { continue }
+                    if self.savedItem(for: videoURL) != nil || self.activeDownload(for: videoURL) != nil {
+                        continue
+                    }
+                    let title = (entry["name"] as? String) ?? "Video"
+                    let vReq = NativeVideoRequest(url: videoURL, title: title, startTime: 0, headers: headers)
+                    self.download(request: vReq)
+                    queued += 1
+                    if queued >= 4 { break }
+                }
+                self.isSyncingAutoPack = false
+                self.showBanner(queued > 0 ? "Auto-Offline: downloading \(queued) video(s)" : "Auto-Offline Pack is up to date")
+            }
+        }
+    }
+
+    func enqueueSharedURLFromExtension(rawURL: String, priority: String, serverURL: String, token: String) {
+        var cleaned = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleaned.contains("://") { cleaned = "http://" + cleaned }
+        guard let base = URL(string: cleaned), let scheme = base.scheme, let host = base.host else {
+            showBanner("Set Server URL before sharing links")
+            return
+        }
+        let origin = base.port != nil ? "\(scheme)://\(host):\(base.port!)" : "\(scheme)://\(host)"
+        guard let endpoint = URL(string: "\(origin)/api/importer/enqueue") else { return }
+
+        var req = URLRequest(url: endpoint)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 20
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(origin, forHTTPHeaderField: "Origin")
+        if !token.isEmpty { req.setValue(token, forHTTPHeaderField: "X-Finder-Token") }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["url": rawURL, "priority": priority])
+        showBanner("Sending shared link (\(priority))...")
+
+        Task.detached { [weak self] in
+            var msg = "Failed to queue shared link"
+            if let (_, resp) = try? await URLSession.shared.data(for: req),
+               let http = resp as? HTTPURLResponse,
+               (200...299).contains(http.statusCode) {
+                msg = "Queued in Importer (\(priority))"
+            }
+            await MainActor.run {
+                self?.showBanner(msg)
+            }
+        }
     }
 
     func localURL(for item: OfflineVideoItem) -> URL {
@@ -9764,6 +9874,24 @@ struct ContentView: View {
         .onChange(of: requireBiometricLock) { newValue in
             lockManager.handleToggleChanged(requireBiometricLock: newValue)
         }
+        .onOpenURL { incoming in
+            guard incoming.scheme?.lowercased() == "videofinder",
+                  incoming.host?.lowercased() == "enqueue",
+                  let comps = URLComponents(url: incoming, resolvingAgainstBaseURL: false),
+                  let rawURL = comps.queryItems?.first(where: { $0.name == "url" })?.value,
+                  !rawURL.isEmpty else {
+                return
+            }
+            let priority = comps.queryItems?.first(where: { $0.name == "priority" })?.value == "later" ? "later" : "now"
+            let manual = manualFinderToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            let tok = manual.isEmpty ? store.capturedFinderToken : manual
+            offlineManager.enqueueSharedURLFromExtension(
+                rawURL: rawURL,
+                priority: priority,
+                serverURL: serverURL,
+                token: tok
+            )
+        }
         .sheet(isPresented: $store.showSettings) {
             SettingsSheet(
                 serverURL: $serverURL,
@@ -9813,6 +9941,54 @@ struct ContentView: View {
             store.fetchCookieHeader(for: normalized, completion: finishEnqueue)
         } else {
             finishEnqueue(nil)
+        }
+    }
+}
+
+private struct AutoOfflinePackSettingsSection: View {
+    let serverURL: String
+    let token: String
+    @ObservedObject var offlineManager: OfflineVideoManager
+
+    @AppStorage("vfAutoOfflineEnabled") private var enabled = false
+    @AppStorage("vfAutoOfflineSource") private var source = "favourites"
+    @AppStorage("vfAutoOfflineMaxCount") private var maxCount = 5
+    @AppStorage("vfAutoOfflineMaxGB") private var maxGB = 3.0
+
+    var body: some View {
+        Section {
+            Toggle("Enable Smart Auto-Offline Pack", isOn: $enabled)
+
+            Picker("Pack Source", selection: $source) {
+                Text("Latest Favourites").tag("favourites")
+                Text("Recent Local Videos").tag("unwatched")
+            }
+
+            Stepper("Max Videos: \(maxCount)", value: $maxCount, in: 3...20)
+            Stepper("Storage Cap: \(Int(maxGB)) GB", value: $maxGB, in: 1...15, step: 1)
+
+            Button {
+                offlineManager.syncAutoOfflinePack(
+                    serverURL: serverURL,
+                    token: token,
+                    source: source,
+                    maxCount: maxCount,
+                    maxGB: maxGB
+                )
+            } label: {
+                HStack {
+                    Label(offlineManager.isSyncingAutoPack ? "Syncing Pack..." : "Sync Auto-Offline Pack Now", systemImage: "arrow.triangle.2.circlepath")
+                    Spacer()
+                    if offlineManager.isSyncingAutoPack {
+                        ProgressView()
+                    }
+                }
+            }
+            .disabled(offlineManager.isSyncingAutoPack)
+        } header: {
+            Text("Smart Auto-Offline Packs")
+        } footer: {
+            Text("Automatically caches your selected pack up to the GB cap and evicts oldest offline copies when over budget.")
         }
     }
 }
@@ -9893,6 +10069,12 @@ struct SettingsSheet: View {
                 } footer: {
                     Text("Saved videos stay on your iPhone in Documents/OfflineVideos/ and play even when Tailscale or your Windows server is unreachable.")
                 }
+
+                AutoOfflinePackSettingsSection(
+                    serverURL: serverURL,
+                    token: effectiveFinderToken,
+                    offlineManager: offlineManager
+                )
 
                 Section {
                     PhotosPicker(
