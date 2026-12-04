@@ -6989,113 +6989,204 @@ private struct LockerHallwaySceneView: View {
 }
 
 private struct AirplaneChallengeTiming {
+    let bodyJoltY: CGFloat
+    let bodyJoltScaleX: CGFloat
+    let bodyJoltScaleY: CGFloat
+
     let pullProgress: CGFloat
+    let dropPantsOffsetY: CGFloat
+    let dropPantsScaleX: CGFloat
+    let dropPantsScaleY: CGFloat
     let dropPantsOpacity: Double
     let scrunchOpacity: Double
-    let poolPantsOpacity: Double
+    let yankStreaksOpacity: Double
+    let yankStreaksOffsetY: CGFloat
+
     let handsOpacity: Double
     let handsOffsetX: CGFloat
     let handsOffsetY: CGFloat
     let downArrowOpacity: Double
     let downArrowOffsetY: CGFloat
+
     let blushOpacity: Double
-    let angle: Double
-    let scaleX: CGFloat
-    let scaleY: CGFloat
-    let strain: Double
-    let upArrowOpacity: Double
-    let upArrowOffsetY: CGFloat
-    let poolTwitchY: CGFloat
-    let poolFlexX: CGFloat
-    let poolFlexY: CGFloat
+
+    let hipShiftX: CGFloat
+    let hipShiftY: CGFloat
+    let hipAngle: Double
+
+    let upperOffsetX: CGFloat
+    let upperOffsetY: CGFloat
+    let upperAngle: Double
+    let upperScaleY: CGFloat
+    let strainOpacity: Double
+
+    let leftLegAngle: Double
+    let leftLegOffsetX: CGFloat
+    let leftLegOffsetY: CGFloat
+    let leftLegScaleY: CGFloat
+    let leftKickArcOpacity: Double
+    let leftKickArcY: CGFloat
+
+    let rightLegAngle: Double
+    let rightLegOffsetX: CGFloat
+    let rightLegOffsetY: CGFloat
+    let rightLegScaleY: CGFloat
+    let rightKickArcOpacity: Double
+    let rightKickArcY: CGFloat
+
+    let poolOpacity: Double
+    let poolOffsetX: CGFloat
+    let poolOffsetY: CGFloat
+    let poolAngle: Double
+    let poolScaleX: CGFloat
+    let poolScaleY: CGFloat
 
     private static func smoothstep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
         let t = min(1.0, max(0.0, (x - edge0) / max(0.0001, edge1 - edge0)))
         return t * t * (3.0 - 2.0 * t)
     }
 
+    private static func lerpKeys(_ keys: [(Double, Double)], at p: Double) -> Double {
+        guard let first = keys.first else { return 0 }
+        if p <= first.0 { return first.1 }
+        for i in 0..<(keys.count - 1) {
+            let k0 = keys[i]
+            let k1 = keys[i + 1]
+            if p >= k0.0 && p <= k1.0 {
+                let u = smoothstep(k0.0, k1.0, p)
+                return k0.1 + (k1.1 - k0.1) * u
+            }
+        }
+        return keys.last?.1 ?? 0
+    }
+
     static func sample(elapsed rawElapsed: Double) -> AirplaneChallengeTiming {
         let t = max(0.0, rawElapsed)
 
-        // Phase 1: One-shot pantsing yank (0.18s .. 0.60s) — never pulls back up
-        let pull = smoothstep(0.18, 0.60, t)
-        let dropOpacity = 1.0 - smoothstep(0.56, 0.72, t)
-        let scrunch = smoothstep(0.22, 0.48, t) * (1.0 - smoothstep(0.58, 0.74, t)) * 0.82
-        let poolOpacity = smoothstep(0.48, 0.66, t)
+        // Phase 1: Snappy whip-yank (anticipation 0..0.11s -> explosive rip 0.11..0.29s -> slam at ankles)
+        let yankT = min(1.0, t / 0.72)
+        let joltY = lerpKeys([(0.0, 0), (0.14, 0), (0.24, 3.6), (0.44, -2.4), (0.72, 0), (1.0, 0)], at: yankT)
+        let joltSY = lerpKeys([(0.0, 1.0), (0.14, 1.0), (0.24, 0.96), (0.44, 1.02), (0.72, 1.0), (1.0, 1.0)], at: yankT)
+        let joltSX = 1.0 + (1.0 - joltSY) * 0.75
 
-        let handFade = 1.0 - smoothstep(0.60, 1.02, t)
-        let handRelease = smoothstep(0.60, 1.02, t)
-        let handX = CGFloat(-1.5 * pull - 7.5 * handRelease)
-        let handY = CGFloat(60.0 * pull + 2.0 * handRelease)
+        let dropT = min(1.0, t / 0.66)
+        let dropY  = lerpKeys([(0.0, 0), (0.16, -2.4), (0.44, 27.0), (0.62, 28.0), (1.0, 28.0)], at: dropT)
+        let dropSX = lerpKeys([(0.0, 1.0), (0.16, 0.98), (0.44, 1.10), (0.62, 1.12), (1.0, 1.12)], at: dropT)
+        let dropSY = lerpKeys([(0.0, 1.0), (0.16, 1.03), (0.44, 0.36), (0.62, 0.32), (1.0, 0.32)], at: dropT)
+        let dropOp = 1.0 - smoothstep(0.44, 0.62, dropT)
+        let scrunchOp = smoothstep(0.16, 0.34, dropT) * (1.0 - smoothstep(0.48, 0.66, dropT)) * 0.88
 
-        let downIn = smoothstep(0.06, 0.28, t)
-        let downOut = 1.0 - smoothstep(0.56, 0.90, t)
-        let downOpacity = downIn * downOut * 0.95
-        let downY = CGFloat(-4.0 + 22.0 * smoothstep(0.06, 0.90, t))
+        let streakT = min(1.0, t / 0.62)
+        let streakOp = lerpKeys([(0.0, 0), (0.14, 0), (0.26, 0.95), (0.44, 0.55), (0.68, 0), (1.0, 0)], at: streakT)
+        let streakY  = lerpKeys([(0.0, -6), (0.14, -6), (0.26, 4), (0.44, 14), (0.68, 18), (1.0, 18)], at: streakT)
 
-        // Phase 2: Infinite struggle loop (starts smoothly at 0.68s while pants stay at ankles)
-        var angle = 0.0
-        var sy = 1.0
-        var strain = 0.0
-        var upOpacity = 0.0
-        var upY: CGFloat = 2.0
-        if t >= 0.68 {
-            let cycle = 2.15
-            let p = (t - 0.68).truncatingRemainder(dividingBy: cycle) / cycle
-            let keys: [(Double, Double, Double, Double)] = [
-                (0.00,  0.0, 1.000, 0.18),
-                (0.13, -6.4, 0.952, 0.88),
-                (0.21, -4.1, 0.966, 0.50),
-                (0.31, -7.4, 0.942, 1.00),
-                (0.45,  0.4, 0.934, 0.96),
-                (0.59,  6.5, 0.952, 0.88),
-                (0.67,  4.2, 0.966, 0.50),
-                (0.77,  7.5, 0.942, 1.00),
-                (0.90, -1.0, 0.986, 0.28),
-                (1.00,  0.0, 1.000, 0.18)
-            ]
-            for i in 0..<(keys.count - 1) {
-                let k0 = keys[i]
-                let k1 = keys[i + 1]
-                if p >= k0.0 && p <= k1.0 {
-                    let u = smoothstep(k0.0, k1.0, p)
-                    angle  = k0.1 + (k1.1 - k0.1) * u
-                    sy     = k0.2 + (k1.2 - k0.2) * u
-                    strain = k0.3 + (k1.3 - k0.3) * u
-                    break
-                }
-            }
-            let ramp = smoothstep(0.68, 0.88, t)
-            strain *= ramp
-            upOpacity = strain
-            upY = CGFloat(2.0 - 7.5 * strain)
+        let handT = min(1.0, t / 0.78)
+        let handX = lerpKeys([(0.0, 0), (0.14, 0.6), (0.38, -2.2), (0.58, -6.0), (1.0, -11.0)], at: handT)
+        let handY = lerpKeys([(0.0, 0), (0.14, -2.8), (0.38, 63.0), (0.58, 61.0), (1.0, 59.0)], at: handT)
+        let handOp = lerpKeys([(0.0, 0.95), (0.14, 1.0), (0.38, 1.0), (0.58, 0.50), (1.0, 0.0)], at: handT)
+
+        let downOp = lerpKeys([(0.0, 0), (0.08, 0), (0.26, 1.0), (0.55, 0.45), (1.0, 0)], at: dropT)
+        let downY  = lerpKeys([(0.0, -5), (0.08, -5), (0.26, 8), (0.55, 18), (1.0, 22)], at: dropT)
+
+        let poolOp = smoothstep(0.34, 0.52, yankT)
+        var poolX = 0.0
+        var poolY = lerpKeys([(0.0, -6.0), (0.34, -6.0), (0.52, 1.4), (0.72, 0.0), (1.0, 0.0)], at: yankT)
+        var poolAng = 0.0
+        var poolSX = lerpKeys([(0.0, 0.90), (0.34, 0.90), (0.52, 1.12), (0.72, 1.0), (1.0, 1.0)], at: yankT)
+        var poolSY = lerpKeys([(0.0, 1.16), (0.34, 1.16), (0.52, 0.84), (0.72, 1.0), (1.0, 1.0)], at: yankT)
+
+        // Phase 2: Realistic articulated struggle loop (2.6s):
+        // waist-pivot reach-down left -> left leg kick-up (pants hop & slam back) ->
+        // waist-pivot reach-down right -> right leg kick-up (pants hop & slam back)
+        var hipX = 0.0, hipY = 0.0, hipAng = 0.0
+        var upX = 0.0, upY = 0.0, upAng = 0.0, upSY = 1.0, strain = 0.0
+        var lAng = 0.0, lX = 0.0, lY = 0.0, lSY = 1.0, lArcOp = 0.0, lArcY = 3.0
+        var rAng = 0.0, rX = 0.0, rY = 0.0, rSY = 1.0, rArcOp = 0.0, rArcY = 3.0
+        var blushPulse = 0.84
+
+        if t >= 0.72 {
+            let p = (t - 0.72).truncatingRemainder(dividingBy: 2.60) / 2.60
+            let ramp = smoothstep(0.72, 0.92, t)
+
+            upAng  = lerpKeys([(0.00, 0), (0.12, -17.5), (0.18, -14.0), (0.24, -19.5), (0.36, 4.2), (0.48, 0), (0.58, 17.5), (0.64, 14.0), (0.70, 19.5), (0.82, -4.2), (0.94, 0), (1.00, 0)], at: p) * ramp
+            upX    = lerpKeys([(0.00, 0), (0.12, -2.0), (0.18, -1.4), (0.24, -2.6), (0.36, 1.6), (0.48, 0), (0.58, 2.0), (0.64, 1.4), (0.70, 2.6), (0.82, -1.6), (0.94, 0), (1.00, 0)], at: p) * ramp
+            upY    = lerpKeys([(0.00, 0), (0.12, 5.2), (0.18, 4.2), (0.24, 6.4), (0.36, 1.0), (0.48, 0.8), (0.58, 5.2), (0.64, 4.2), (0.70, 6.4), (0.82, 1.0), (0.94, 0.6), (1.00, 0)], at: p) * ramp
+            upSY   = 1.0 - (1.0 - lerpKeys([(0.00, 1.0), (0.12, 0.96), (0.18, 0.97), (0.24, 0.945), (0.36, 0.99), (0.48, 0.99), (0.58, 0.96), (0.64, 0.97), (0.70, 0.945), (0.82, 0.99), (0.94, 0.995), (1.00, 1.0)], at: p)) * ramp
+            strain = lerpKeys([(0.00, 0.14), (0.12, 0.88), (0.18, 0.52), (0.24, 1.0), (0.37, 0.42), (0.48, 0.14), (0.58, 0.88), (0.64, 0.52), (0.70, 1.0), (0.83, 0.42), (1.00, 0.14)], at: p) * ramp
+
+            hipX   = lerpKeys([(0.00, 0), (0.24, -1.0), (0.36, 2.2), (0.48, 0), (0.70, 1.0), (0.82, -2.2), (0.94, 0), (1.00, 0)], at: p) * ramp
+            hipY   = lerpKeys([(0.00, 0), (0.24, 1.4), (0.36, -1.2), (0.48, 0), (0.70, 1.4), (0.82, -1.2), (0.94, 0), (1.00, 0)], at: p) * ramp
+            hipAng = lerpKeys([(0.00, 0), (0.24, -1.4), (0.36, 2.2), (0.48, 0), (0.70, 1.4), (0.82, -2.2), (0.94, 0), (1.00, 0)], at: p) * ramp
+
+            lAng   = lerpKeys([(0.00, 0), (0.28, 0), (0.32, -2.5), (0.37, 16.5), (0.43, -1.2), (0.48, 0), (1.00, 0)], at: p) * ramp
+            lX     = lerpKeys([(0.00, 0), (0.28, 0), (0.32, 0.6), (0.37, -1.2), (0.43, 0), (0.48, 0), (1.00, 0)], at: p) * ramp
+            lY     = lerpKeys([(0.00, 0), (0.28, 0), (0.32, 1.2), (0.37, -5.8), (0.43, 0.8), (0.48, 0), (1.00, 0)], at: p) * ramp
+            lSY    = 1.0 - (1.0 - lerpKeys([(0.00, 1.0), (0.28, 1.0), (0.32, 0.98), (0.37, 0.92), (0.43, 0.99), (0.48, 1.0), (1.00, 1.0)], at: p)) * ramp
+            lArcOp = lerpKeys([(0.00, 0), (0.31, 0), (0.37, 0.95), (0.43, 0.35), (0.47, 0), (1.00, 0)], at: p) * ramp
+            lArcY  = lerpKeys([(0.00, 3), (0.31, 3), (0.37, -4), (0.43, -7), (0.47, 3), (1.00, 3)], at: p)
+
+            rAng   = lerpKeys([(0.00, 0), (0.74, 0), (0.78, 2.5), (0.83, -16.5), (0.89, 1.2), (0.94, 0), (1.00, 0)], at: p) * ramp
+            rX     = lerpKeys([(0.00, 0), (0.74, 0), (0.78, -0.6), (0.83, 1.2), (0.89, 0), (0.94, 0), (1.00, 0)], at: p) * ramp
+            rY     = lerpKeys([(0.00, 0), (0.74, 0), (0.78, 1.2), (0.83, -5.8), (0.89, 0.8), (0.94, 0), (1.00, 0)], at: p) * ramp
+            rSY    = 1.0 - (1.0 - lerpKeys([(0.00, 1.0), (0.74, 1.0), (0.78, 0.98), (0.83, 0.92), (0.89, 0.99), (0.94, 1.0), (1.00, 1.0)], at: p)) * ramp
+            rArcOp = lerpKeys([(0.00, 0), (0.77, 0), (0.83, 0.95), (0.89, 0.35), (0.93, 0), (1.00, 0)], at: p) * ramp
+            rArcY  = lerpKeys([(0.00, 3), (0.77, 3), (0.83, -4), (0.89, -7), (0.93, 3), (1.00, 3)], at: p)
+
+            poolX   = lerpKeys([(0.00, 0), (0.31, 0), (0.37, -1.8), (0.45, 0.4), (0.50, 0), (0.77, 0), (0.83, 1.8), (0.91, -0.4), (0.96, 0), (1.00, 0)], at: p) * ramp
+            poolY   = lerpKeys([(0.00, 0), (0.24, -0.8), (0.31, 0), (0.37, -11.0), (0.45, 1.4), (0.50, 0), (0.70, -0.8), (0.77, 0), (0.83, -11.0), (0.91, 1.4), (0.96, 0), (1.00, 0)], at: p) * ramp
+            poolAng = lerpKeys([(0.00, 0), (0.31, 0), (0.37, 10.0), (0.45, -1.5), (0.50, 0), (0.77, 0), (0.83, -10.0), (0.91, 1.5), (0.96, 0), (1.00, 0)], at: p) * ramp
+            poolSX  = 1.0 + (lerpKeys([(0.00, 1.0), (0.24, 1.02), (0.31, 1.0), (0.37, 0.92), (0.45, 1.09), (0.50, 1.0), (0.70, 1.02), (0.77, 1.0), (0.83, 0.92), (0.91, 1.09), (0.96, 1.0), (1.00, 1.0)], at: p) - 1.0) * ramp
+            poolSY  = 1.0 + (lerpKeys([(0.00, 1.0), (0.24, 0.98), (0.31, 1.0), (0.37, 1.15), (0.45, 0.87), (0.50, 1.0), (0.70, 0.98), (0.77, 1.0), (0.83, 1.15), (0.91, 0.87), (0.96, 1.0), (1.00, 1.0)], at: p) - 1.0) * ramp
+
+            blushPulse = lerpKeys([(0.00, 0.84), (0.22, 1.0), (0.37, 1.0), (0.50, 0.86), (0.66, 1.0), (0.81, 1.0), (1.00, 0.84)], at: p)
         }
 
-        // Phase 3: Cheek blush blooms during pantsing and stays flushed while struggling
-        let blushBloom = smoothstep(0.38, 0.78, t)
-        let blush = blushBloom * (0.82 + 0.18 * strain)
+        let blush = smoothstep(0.26, 0.64, yankT) * blushPulse
 
-        let sx = 1.0 + (1.0 - sy) * 0.48
         return AirplaneChallengeTiming(
-            pullProgress: CGFloat(pull),
-            dropPantsOpacity: dropOpacity,
-            scrunchOpacity: scrunch,
-            poolPantsOpacity: poolOpacity,
-            handsOpacity: handFade * 0.95,
-            handsOffsetX: handX,
-            handsOffsetY: handY,
-            downArrowOpacity: downOpacity,
-            downArrowOffsetY: downY,
+            bodyJoltY: CGFloat(joltY),
+            bodyJoltScaleX: CGFloat(joltSX),
+            bodyJoltScaleY: CGFloat(joltSY),
+            pullProgress: CGFloat(smoothstep(0.16, 0.44, dropT)),
+            dropPantsOffsetY: CGFloat(dropY),
+            dropPantsScaleX: CGFloat(dropSX),
+            dropPantsScaleY: CGFloat(dropSY),
+            dropPantsOpacity: dropOp,
+            scrunchOpacity: scrunchOp,
+            yankStreaksOpacity: streakOp,
+            yankStreaksOffsetY: CGFloat(streakY),
+            handsOpacity: handOp,
+            handsOffsetX: CGFloat(handX),
+            handsOffsetY: CGFloat(handY),
+            downArrowOpacity: downOp,
+            downArrowOffsetY: CGFloat(downY),
             blushOpacity: blush,
-            angle: angle,
-            scaleX: CGFloat(sx),
-            scaleY: CGFloat(sy),
-            strain: strain,
-            upArrowOpacity: upOpacity,
-            upArrowOffsetY: upY,
-            poolTwitchY: CGFloat(-1.6 * strain),
-            poolFlexX: CGFloat(1.0 + 0.036 * strain),
-            poolFlexY: CGFloat(1.0 - 0.036 * strain)
+            hipShiftX: CGFloat(hipX),
+            hipShiftY: CGFloat(hipY),
+            hipAngle: hipAng,
+            upperOffsetX: CGFloat(upX),
+            upperOffsetY: CGFloat(upY),
+            upperAngle: upAng,
+            upperScaleY: CGFloat(upSY),
+            strainOpacity: strain,
+            leftLegAngle: lAng,
+            leftLegOffsetX: CGFloat(lX),
+            leftLegOffsetY: CGFloat(lY),
+            leftLegScaleY: CGFloat(lSY),
+            leftKickArcOpacity: lArcOp,
+            leftKickArcY: CGFloat(lArcY),
+            rightLegAngle: rAng,
+            rightLegOffsetX: CGFloat(rX),
+            rightLegOffsetY: CGFloat(rY),
+            rightLegScaleY: CGFloat(rSY),
+            rightKickArcOpacity: rArcOp,
+            rightKickArcY: CGFloat(rArcY),
+            poolOpacity: poolOp,
+            poolOffsetX: CGFloat(poolX),
+            poolOffsetY: CGFloat(poolY),
+            poolAngle: poolAng,
+            poolScaleX: CGFloat(poolSX),
+            poolScaleY: CGFloat(poolSY)
         )
     }
 }
@@ -7106,18 +7197,9 @@ private struct AirplaneBlushView: View {
 
     var body: some View {
         ZStack {
-            Ellipse()
-                .fill(pink.opacity(0.58))
-                .frame(width: 4.3, height: 2.4)
-                .position(x: 57.0, y: 25.5)
-            Ellipse()
-                .fill(pink.opacity(0.58))
-                .frame(width: 4.3, height: 2.4)
-                .position(x: 63.0, y: 25.5)
-            Ellipse()
-                .fill(pink.opacity(0.26))
-                .frame(width: 4.8, height: 1.4)
-                .position(x: 60.0, y: 25.7)
+            Ellipse().fill(pink.opacity(0.62)).frame(width: 4.3, height: 2.4).position(x: 57.0, y: 25.5)
+            Ellipse().fill(pink.opacity(0.62)).frame(width: 4.3, height: 2.4).position(x: 63.0, y: 25.5)
+            Ellipse().fill(pink.opacity(0.28)).frame(width: 4.8, height: 1.4).position(x: 60.0, y: 25.7)
             Path { p in
                 p.move(to: CGPoint(x: 55.8, y: 26.2)); p.addLine(to: CGPoint(x: 56.5, y: 24.8))
                 p.move(to: CGPoint(x: 57.0, y: 26.2)); p.addLine(to: CGPoint(x: 57.7, y: 24.8))
@@ -7131,9 +7213,170 @@ private struct AirplaneBlushView: View {
     }
 }
 
+private struct AirplaneTopOverlayView: View {
+    let variant: PantsPullLoadingView.LoadingVariant
+    let pink: Color
+
+    private let darkFill = Color(red: 17.0 / 255.0, green: 17.0 / 255.0, blue: 21.0 / 255.0)
+
+    var body: some View {
+        Group {
+            if variant == .airplaneCropTop {
+                cropTopView
+            } else if variant == .airplaneSweater {
+                sweaterView
+            } else if variant == .airplaneTShirt {
+                tShirtView
+            } else if variant == .airplaneBra {
+                braView
+            }
+        }
+    }
+
+    private var cropTopView: some View {
+        let shape = Path { p in
+            p.move(to: CGPoint(x: 54.2, y: 33.4))
+            p.addQuadCurve(to: CGPoint(x: 65.8, y: 33.4), control: CGPoint(x: 60, y: 39.2))
+            p.addLine(to: CGPoint(x: 74.2, y: 34.6)); p.addLine(to: CGPoint(x: 82.8, y: 34.9))
+            p.addLine(to: CGPoint(x: 82.8, y: 40.3)); p.addLine(to: CGPoint(x: 74.4, y: 40.9))
+            p.addCurve(to: CGPoint(x: 73.8, y: 58.2), control1: CGPoint(x: 76.6, y: 47.0), control2: CGPoint(x: 77.6, y: 52.8))
+            p.addQuadCurve(to: CGPoint(x: 46.2, y: 58.2), control: CGPoint(x: 60, y: 60.4))
+            p.addCurve(to: CGPoint(x: 45.6, y: 40.9), control1: CGPoint(x: 42.4, y: 52.8), control2: CGPoint(x: 43.4, y: 47.0))
+            p.addLine(to: CGPoint(x: 37.2, y: 40.3)); p.addLine(to: CGPoint(x: 37.2, y: 34.9))
+            p.addLine(to: CGPoint(x: 45.8, y: 34.6)); p.closeSubpath()
+        }
+        return ZStack {
+            shape.fill(darkFill.opacity(0.86))
+            shape.fill(pink.opacity(0.24))
+            shape.stroke(pink, style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
+            Path { p in
+                p.move(to: CGPoint(x: 54.5, y: 34.6)); p.addQuadCurve(to: CGPoint(x: 65.5, y: 34.6), control: CGPoint(x: 60, y: 40.3))
+                p.move(to: CGPoint(x: 46.8, y: 56.6)); p.addQuadCurve(to: CGPoint(x: 73.2, y: 56.6), control: CGPoint(x: 60, y: 58.8))
+                p.move(to: CGPoint(x: 38.5, y: 35.1)); p.addLine(to: CGPoint(x: 38.5, y: 40.1))
+                p.move(to: CGPoint(x: 81.5, y: 35.1)); p.addLine(to: CGPoint(x: 81.5, y: 40.1))
+            }
+            .stroke(Color.white.opacity(0.62), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
+            Path { p in
+                p.move(to: CGPoint(x: 46.5, y: 52.8)); p.addQuadCurve(to: CGPoint(x: 58.8, y: 53.0), control: CGPoint(x: 53, y: 56.4))
+                p.move(to: CGPoint(x: 73.5, y: 52.8)); p.addQuadCurve(to: CGPoint(x: 61.2, y: 53.0), control: CGPoint(x: 67, y: 56.4))
+            }
+            .stroke(Color.white.opacity(0.34), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+        }
+    }
+
+    private var sweaterView: some View {
+        let shape = Path { p in
+            p.move(to: CGPoint(x: 54.6, y: 31.8))
+            p.addQuadCurve(to: CGPoint(x: 65.4, y: 31.8), control: CGPoint(x: 60, y: 35.6))
+            p.addLine(to: CGPoint(x: 74.5, y: 34.0)); p.addLine(to: CGPoint(x: 95.8, y: 34.6))
+            p.addLine(to: CGPoint(x: 95.8, y: 40.6)); p.addLine(to: CGPoint(x: 75.2, y: 41.8))
+            p.addCurve(to: CGPoint(x: 72.4, y: 72.4), control1: CGPoint(x: 76.6, y: 50.2), control2: CGPoint(x: 74.2, y: 61.0))
+            p.addQuadCurve(to: CGPoint(x: 47.6, y: 72.4), control: CGPoint(x: 60, y: 74.6))
+            p.addCurve(to: CGPoint(x: 44.8, y: 41.8), control1: CGPoint(x: 45.8, y: 61.0), control2: CGPoint(x: 43.4, y: 50.2))
+            p.addLine(to: CGPoint(x: 24.2, y: 40.6)); p.addLine(to: CGPoint(x: 24.2, y: 34.6))
+            p.addLine(to: CGPoint(x: 45.5, y: 34.0)); p.closeSubpath()
+        }
+        return ZStack {
+            shape.fill(darkFill.opacity(0.88))
+            shape.fill(pink.opacity(0.28))
+            shape.stroke(pink, style: StrokeStyle(lineWidth: 2.1, lineCap: .round, lineJoin: .round))
+            Path { p in
+                p.move(to: CGPoint(x: 53.8, y: 33.4)); p.addQuadCurve(to: CGPoint(x: 66.2, y: 33.4), control: CGPoint(x: 60, y: 37.8))
+                p.move(to: CGPoint(x: 48.1, y: 69.2)); p.addQuadCurve(to: CGPoint(x: 71.9, y: 69.2), control: CGPoint(x: 60, y: 71.2))
+                p.move(to: CGPoint(x: 27.8, y: 34.9)); p.addLine(to: CGPoint(x: 27.8, y: 40.3))
+                p.move(to: CGPoint(x: 92.2, y: 34.9)); p.addLine(to: CGPoint(x: 92.2, y: 40.3))
+            }
+            .stroke(Color.white.opacity(0.66), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+            Path { p in
+                for (x, y1, y2) in [(51.0, 69.8, 72.6), (55.5, 70.4, 73.1), (60.0, 70.6, 73.3), (64.5, 70.4, 73.1), (69.0, 69.8, 72.6)] {
+                    p.move(to: CGPoint(x: x, y: y1)); p.addLine(to: CGPoint(x: x, y: y2))
+                }
+            }
+            .stroke(Color.white.opacity(0.42), style: StrokeStyle(lineWidth: 1.0, lineCap: .round))
+            Path { p in
+                p.move(to: CGPoint(x: 46.8, y: 53.5)); p.addQuadCurve(to: CGPoint(x: 59.0, y: 54.0), control: CGPoint(x: 53.5, y: 57.5))
+                p.move(to: CGPoint(x: 73.2, y: 53.5)); p.addQuadCurve(to: CGPoint(x: 61.0, y: 54.0), control: CGPoint(x: 66.5, y: 57.5))
+                p.move(to: CGPoint(x: 49.0, y: 62.5)); p.addQuadCurve(to: CGPoint(x: 58.2, y: 62.2), control: CGPoint(x: 54.5, y: 64.2))
+                p.move(to: CGPoint(x: 71.0, y: 62.5)); p.addQuadCurve(to: CGPoint(x: 61.8, y: 62.2), control: CGPoint(x: 65.5, y: 64.2))
+            }
+            .stroke(Color.white.opacity(0.34), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+        }
+    }
+
+    private var tShirtView: some View {
+        let shape = Path { p in
+            p.move(to: CGPoint(x: 54.8, y: 32.6))
+            p.addQuadCurve(to: CGPoint(x: 65.2, y: 32.6), control: CGPoint(x: 60, y: 37.4))
+            p.addLine(to: CGPoint(x: 74.2, y: 34.4)); p.addLine(to: CGPoint(x: 87.0, y: 34.8))
+            p.addLine(to: CGPoint(x: 87.0, y: 40.4)); p.addLine(to: CGPoint(x: 74.6, y: 41.2))
+            p.addCurve(to: CGPoint(x: 71.8, y: 72.2), control1: CGPoint(x: 75.4, y: 49.8), control2: CGPoint(x: 73.0, y: 60.4))
+            p.addQuadCurve(to: CGPoint(x: 48.2, y: 72.2), control: CGPoint(x: 60, y: 74.2))
+            p.addCurve(to: CGPoint(x: 45.4, y: 41.2), control1: CGPoint(x: 47.0, y: 60.4), control2: CGPoint(x: 44.6, y: 49.8))
+            p.addLine(to: CGPoint(x: 33.0, y: 40.4)); p.addLine(to: CGPoint(x: 33.0, y: 34.8))
+            p.addLine(to: CGPoint(x: 45.8, y: 34.4)); p.closeSubpath()
+        }
+        return ZStack {
+            shape.fill(darkFill.opacity(0.86))
+            shape.fill(pink.opacity(0.22))
+            shape.stroke(pink, style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
+            Path { p in
+                p.move(to: CGPoint(x: 54.6, y: 34.0)); p.addQuadCurve(to: CGPoint(x: 65.4, y: 34.0), control: CGPoint(x: 60, y: 38.8))
+                p.move(to: CGPoint(x: 34.6, y: 35.0)); p.addLine(to: CGPoint(x: 34.6, y: 40.2))
+                p.move(to: CGPoint(x: 85.4, y: 35.0)); p.addLine(to: CGPoint(x: 85.4, y: 40.2))
+                p.move(to: CGPoint(x: 48.5, y: 70.4)); p.addQuadCurve(to: CGPoint(x: 71.5, y: 70.4), control: CGPoint(x: 60, y: 72.3))
+            }
+            .stroke(Color.white.opacity(0.64), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
+            Path { p in
+                p.move(to: CGPoint(x: 46.8, y: 53.6)); p.addQuadCurve(to: CGPoint(x: 59.0, y: 53.8), control: CGPoint(x: 53.5, y: 57.2))
+                p.move(to: CGPoint(x: 73.2, y: 53.6)); p.addQuadCurve(to: CGPoint(x: 61.0, y: 53.8), control: CGPoint(x: 66.5, y: 57.2))
+            }
+            .stroke(Color.white.opacity(0.34), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+        }
+    }
+
+    private var braView: some View {
+        let cups = Path { p in
+            p.move(to: CGPoint(x: 45.0, y: 44.2))
+            p.addQuadCurve(to: CGPoint(x: 58.7, y: 51.8), control: CGPoint(x: 52.0, y: 42.4))
+            p.addCurve(to: CGPoint(x: 42.8, y: 50.8), control1: CGPoint(x: 54.2, y: 60.8), control2: CGPoint(x: 42.0, y: 60.4))
+            p.addCurve(to: CGPoint(x: 45.0, y: 44.2), control1: CGPoint(x: 43.1, y: 47.6), control2: CGPoint(x: 43.9, y: 45.6))
+            p.closeSubpath()
+
+            p.move(to: CGPoint(x: 75.0, y: 44.2))
+            p.addQuadCurve(to: CGPoint(x: 61.3, y: 51.8), control: CGPoint(x: 68.0, y: 42.4))
+            p.addCurve(to: CGPoint(x: 77.2, y: 50.8), control1: CGPoint(x: 65.8, y: 60.8), control2: CGPoint(x: 78.0, y: 60.4))
+            p.addCurve(to: CGPoint(x: 75.0, y: 44.2), control1: CGPoint(x: 76.9, y: 47.6), control2: CGPoint(x: 76.1, y: 45.6))
+            p.closeSubpath()
+        }
+        return ZStack {
+            Path { p in
+                p.move(to: CGPoint(x: 50.0, y: 34.4)); p.addCurve(to: CGPoint(x: 48.4, y: 44.2), control1: CGPoint(x: 49.4, y: 37.8), control2: CGPoint(x: 48.8, y: 41.0))
+                p.move(to: CGPoint(x: 70.0, y: 34.4)); p.addCurve(to: CGPoint(x: 71.6, y: 44.2), control1: CGPoint(x: 70.6, y: 37.8), control2: CGPoint(x: 71.2, y: 41.0))
+            }
+            .stroke(pink, style: StrokeStyle(lineWidth: 1.65, lineCap: .round))
+            cups.fill(darkFill.opacity(0.88))
+            cups.fill(pink.opacity(0.32))
+            cups.stroke(pink, style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
+            Path { p in
+                p.move(to: CGPoint(x: 58.4, y: 52.6)); p.addQuadCurve(to: CGPoint(x: 61.6, y: 52.6), control: CGPoint(x: 60, y: 54.0))
+                p.move(to: CGPoint(x: 44.8, y: 57.6)); p.addQuadCurve(to: CGPoint(x: 75.2, y: 57.6), control: CGPoint(x: 60, y: 60.2))
+            }
+            .stroke(pink, style: StrokeStyle(lineWidth: 1.95, lineCap: .round))
+            Path { p in
+                p.move(to: CGPoint(x: 45.8, y: 46.2)); p.addQuadCurve(to: CGPoint(x: 57.6, y: 51.8), control: CGPoint(x: 52.0, y: 44.8))
+                p.move(to: CGPoint(x: 74.2, y: 46.2)); p.addQuadCurve(to: CGPoint(x: 62.4, y: 51.8), control: CGPoint(x: 68.0, y: 44.8))
+            }
+            .stroke(Color.white.opacity(0.58), style: StrokeStyle(lineWidth: 1.05, lineCap: .round))
+            Circle().fill(Color.white).frame(width: 2.7, height: 2.7).position(x: 60, y: 54.2)
+        }
+    }
+}
+
 private struct AirplaneDroppingPantsView: View {
     let pink: Color
-    let pullProgress: CGFloat
+    let offsetY: CGFloat
+    let scaleX: CGFloat
+    let scaleY: CGFloat
     let scrunchOpacity: Double
     let opacity: Double
 
@@ -7168,43 +7411,38 @@ private struct AirplaneDroppingPantsView: View {
             .stroke(Color.white.opacity(0.76), style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
 
             Path { p in
-                p.move(to: CGPoint(x: 42.8, y: 81.8))
-                p.addCurve(to: CGPoint(x: 45.2, y: 91), control1: CGPoint(x: 47.2, y: 83.8), control2: CGPoint(x: 48.2, y: 88))
-                p.move(to: CGPoint(x: 77.2, y: 81.8))
-                p.addCurve(to: CGPoint(x: 74.8, y: 91), control1: CGPoint(x: 72.8, y: 83.8), control2: CGPoint(x: 71.8, y: 88))
+                p.move(to: CGPoint(x: 42.8, y: 81.8)); p.addCurve(to: CGPoint(x: 45.2, y: 91), control1: CGPoint(x: 47.2, y: 83.8), control2: CGPoint(x: 48.2, y: 88))
+                p.move(to: CGPoint(x: 77.2, y: 81.8)); p.addCurve(to: CGPoint(x: 74.8, y: 91), control1: CGPoint(x: 72.8, y: 83.8), control2: CGPoint(x: 71.8, y: 88))
                 p.move(to: CGPoint(x: 52, y: 76.3)); p.addLine(to: CGPoint(x: 52, y: 80.3))
                 p.move(to: CGPoint(x: 68, y: 76.3)); p.addLine(to: CGPoint(x: 68, y: 80.3))
             }
             .stroke(Color.white.opacity(0.44), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
 
-            Circle()
-                .fill(Color.white)
-                .frame(width: 3.0, height: 3.0)
-                .position(x: 60, y: 80.3)
+            Circle().fill(Color.white).frame(width: 3.0, height: 3.0).position(x: 60, y: 80.3)
 
             Path { p in
                 p.move(to: CGPoint(x: 40.5, y: 89))
                 p.addQuadCurve(to: CGPoint(x: 60, y: 89), control: CGPoint(x: 50, y: 92.4))
                 p.addQuadCurve(to: CGPoint(x: 79.5, y: 89), control: CGPoint(x: 70, y: 92.4))
-                p.move(to: CGPoint(x: 43.5, y: 110))
-                p.addQuadCurve(to: CGPoint(x: 57.5, y: 110), control: CGPoint(x: 50.5, y: 113))
-                p.move(to: CGPoint(x: 62.5, y: 110))
-                p.addQuadCurve(to: CGPoint(x: 76.5, y: 110), control: CGPoint(x: 69.5, y: 113))
+                p.move(to: CGPoint(x: 43.5, y: 110)); p.addQuadCurve(to: CGPoint(x: 57.5, y: 110), control: CGPoint(x: 50.5, y: 113))
+                p.move(to: CGPoint(x: 62.5, y: 110)); p.addQuadCurve(to: CGPoint(x: 76.5, y: 110), control: CGPoint(x: 69.5, y: 113))
             }
             .stroke(Color.white.opacity(scrunchOpacity), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
         }
         .frame(width: 120, height: 164)
-        .scaleEffect(x: 1.0 + 0.06 * pullProgress, y: 1.0 - 0.60 * pullProgress, anchor: UnitPoint(x: 0.5, y: 132.0 / 164.0))
-        .offset(y: 25.0 * pullProgress)
+        .scaleEffect(x: scaleX, y: scaleY, anchor: UnitPoint(x: 0.5, y: 132.0 / 164.0))
+        .offset(y: offsetY)
         .opacity(opacity)
     }
 }
 
 private struct AirplanePooledAnklePantsView: View {
     let pink: Color
-    let twitchY: CGFloat
-    let flexX: CGFloat
-    let flexY: CGFloat
+    let offsetX: CGFloat
+    let offsetY: CGFloat
+    let angle: Double
+    let scaleX: CGFloat
+    let scaleY: CGFloat
     let opacity: Double
 
     private let darkFill = Color(red: 17.0 / 255.0, green: 17.0 / 255.0, blue: 22.0 / 255.0)
@@ -7226,11 +7464,7 @@ private struct AirplanePooledAnklePantsView: View {
 
     var body: some View {
         ZStack {
-            Ellipse()
-                .fill(Color.black.opacity(0.42))
-                .frame(width: 46, height: 4.4)
-                .position(x: 60, y: 159.0)
-
+            Ellipse().fill(Color.black.opacity(0.42)).frame(width: 46, height: 4.4).position(x: 60, y: 159.0)
             pooledPath.fill(darkFill.opacity(0.90))
             pooledPath.fill(pink.opacity(0.28))
             pooledPath.stroke(pink, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
@@ -7248,10 +7482,7 @@ private struct AirplanePooledAnklePantsView: View {
             }
             .stroke(Color.white.opacity(0.48), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
 
-            Circle()
-                .fill(Color.white)
-                .frame(width: 2.9, height: 2.9)
-                .position(x: 60, y: 141.0)
+            Circle().fill(Color.white).frame(width: 2.9, height: 2.9).position(x: 60, y: 141.0)
 
             Path { p in
                 p.move(to: CGPoint(x: 42.2, y: 145.2))
@@ -7260,17 +7491,314 @@ private struct AirplanePooledAnklePantsView: View {
                 p.move(to: CGPoint(x: 41.0, y: 151.0))
                 p.addQuadCurve(to: CGPoint(x: 59.5, y: 151.4), control: CGPoint(x: 50, y: 154.2))
                 p.addQuadCurve(to: CGPoint(x: 79.0, y: 151.0), control: CGPoint(x: 69, y: 154.2))
-                p.move(to: CGPoint(x: 44.0, y: 155.8))
-                p.addQuadCurve(to: CGPoint(x: 57.5, y: 155.4), control: CGPoint(x: 51.5, y: 157.8))
-                p.move(to: CGPoint(x: 62.5, y: 155.4))
-                p.addQuadCurve(to: CGPoint(x: 76.0, y: 155.8), control: CGPoint(x: 68.5, y: 157.8))
+                p.move(to: CGPoint(x: 44.0, y: 155.8)); p.addQuadCurve(to: CGPoint(x: 57.5, y: 155.4), control: CGPoint(x: 51.5, y: 157.8))
+                p.move(to: CGPoint(x: 62.5, y: 155.4)); p.addQuadCurve(to: CGPoint(x: 76.0, y: 155.8), control: CGPoint(x: 68.5, y: 157.8))
             }
             .stroke(Color.white.opacity(0.68), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
         }
         .frame(width: 120, height: 164)
-        .scaleEffect(x: flexX, y: flexY, anchor: UnitPoint(x: 0.5, y: 156.0 / 164.0))
-        .offset(y: twitchY)
+        .scaleEffect(x: scaleX, y: scaleY, anchor: UnitPoint(x: 0.5, y: 156.0 / 164.0))
+        .rotationEffect(.degrees(angle), anchor: UnitPoint(x: 0.5, y: 156.0 / 164.0))
+        .offset(x: offsetX, y: offsetY)
         .opacity(opacity)
+    }
+}
+
+private struct AirplaneChallengeSceneView: View {
+    let variant: PantsPullLoadingView.LoadingVariant
+    let pink: Color
+    @State private var startedAt = Date()
+
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            let pose = AirplaneChallengeTiming.sample(elapsed: max(0, timeline.date.timeIntervalSince(startedAt)))
+            ZStack {
+                yankCues(pose)
+                kickArcs(pose)
+
+                ZStack {
+                    hipsAndLegs(pose)
+                    upperTorsoGroup(pose)
+                }
+                .frame(width: 120, height: 164)
+                .offset(x: pose.hipShiftX, y: pose.hipShiftY)
+                .rotationEffect(.degrees(pose.hipAngle), anchor: UnitPoint(x: 0.5, y: 156.0 / 164.0))
+                .scaleEffect(x: pose.bodyJoltScaleX, y: pose.bodyJoltScaleY, anchor: UnitPoint(x: 0.5, y: 158.0 / 164.0))
+                .offset(y: pose.bodyJoltY)
+
+                AirplaneDroppingPantsView(
+                    pink: pink,
+                    offsetY: pose.dropPantsOffsetY,
+                    scaleX: pose.dropPantsScaleX,
+                    scaleY: pose.dropPantsScaleY,
+                    scrunchOpacity: pose.scrunchOpacity,
+                    opacity: pose.dropPantsOpacity
+                )
+
+                AirplanePooledAnklePantsView(
+                    pink: pink,
+                    offsetX: pose.poolOffsetX,
+                    offsetY: pose.poolOffsetY,
+                    angle: pose.poolAngle,
+                    scaleX: pose.poolScaleX,
+                    scaleY: pose.poolScaleY,
+                    opacity: pose.poolOpacity
+                )
+
+                MinimalHandsPair(
+                    leftX: 32.5,
+                    rightX: 87.5,
+                    y: 75,
+                    leftOffset: CGSize(width: pose.handsOffsetX, height: pose.handsOffsetY),
+                    rightOffset: CGSize(width: -pose.handsOffsetX, height: pose.handsOffsetY)
+                )
+                .opacity(pose.handsOpacity)
+            }
+            .frame(width: 120, height: 164)
+        }
+        .onAppear { startedAt = Date() }
+        .onChange(of: variant) { _ in startedAt = Date() }
+    }
+
+    private func yankCues(_ pose: AirplaneChallengeTiming) -> some View {
+        ZStack {
+            Path { p in
+                p.move(to: CGPoint(x: 16, y: 76)); p.addLine(to: CGPoint(x: 16, y: 98))
+                p.move(to: CGPoint(x: 11.5, y: 93)); p.addLine(to: CGPoint(x: 16, y: 99)); p.addLine(to: CGPoint(x: 20.5, y: 93))
+                p.move(to: CGPoint(x: 104, y: 76)); p.addLine(to: CGPoint(x: 104, y: 98))
+                p.move(to: CGPoint(x: 99.5, y: 93)); p.addLine(to: CGPoint(x: 104, y: 99)); p.addLine(to: CGPoint(x: 108.5, y: 93))
+            }
+            .stroke(pink, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+            .opacity(pose.downArrowOpacity)
+            .offset(y: pose.downArrowOffsetY)
+
+            Path { p in
+                p.move(to: CGPoint(x: 36, y: 80)); p.addLine(to: CGPoint(x: 36, y: 116))
+                p.move(to: CGPoint(x: 42, y: 94)); p.addLine(to: CGPoint(x: 42, y: 128))
+                p.move(to: CGPoint(x: 78, y: 94)); p.addLine(to: CGPoint(x: 78, y: 128))
+                p.move(to: CGPoint(x: 84, y: 80)); p.addLine(to: CGPoint(x: 84, y: 116))
+            }
+            .stroke(pink, style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
+            .opacity(pose.yankStreaksOpacity)
+            .offset(y: pose.yankStreaksOffsetY)
+        }
+    }
+
+    private func kickArcs(_ pose: AirplaneChallengeTiming) -> some View {
+        ZStack {
+            Path { p in
+                p.move(to: CGPoint(x: 29, y: 152))
+                p.addQuadCurve(to: CGPoint(x: 28, y: 129), control: CGPoint(x: 24, y: 140))
+                p.move(to: CGPoint(x: 24.5, y: 133.5)); p.addLine(to: CGPoint(x: 28, y: 128.5)); p.addLine(to: CGPoint(x: 31.2, y: 134))
+            }
+            .stroke(pink, style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round))
+            .opacity(pose.leftKickArcOpacity)
+            .offset(y: pose.leftKickArcY)
+
+            Path { p in
+                p.move(to: CGPoint(x: 91, y: 152))
+                p.addQuadCurve(to: CGPoint(x: 92, y: 129), control: CGPoint(x: 96, y: 140))
+                p.move(to: CGPoint(x: 88.8, y: 134)); p.addLine(to: CGPoint(x: 92, y: 128.5)); p.addLine(to: CGPoint(x: 95.5, y: 133.5))
+            }
+            .stroke(pink, style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round))
+            .opacity(pose.rightKickArcOpacity)
+            .offset(y: pose.rightKickArcY)
+        }
+    }
+
+    private func hipsAndLegs(_ pose: AirplaneChallengeTiming) -> some View {
+        ZStack {
+            // Pelvis & V-line
+            Group {
+                Path { p in
+                    p.move(to: CGPoint(x: 49.4, y: 70.5)); p.addCurve(to: CGPoint(x: 37.8, y: 86.5), control1: CGPoint(x: 44.5, y: 74.8), control2: CGPoint(x: 37.8, y: 79.8))
+                    p.move(to: CGPoint(x: 70.6, y: 70.5)); p.addCurve(to: CGPoint(x: 82.2, y: 86.5), control1: CGPoint(x: 75.5, y: 74.8), control2: CGPoint(x: 82.2, y: 79.8))
+                }
+                .stroke(Color.white, style: StrokeStyle(lineWidth: 2.05, lineCap: .round))
+
+                Path { p in
+                    p.move(to: CGPoint(x: 50.5, y: 79)); p.addCurve(to: CGPoint(x: 58.2, y: 90.8), control1: CGPoint(x: 53.4, y: 83.2), control2: CGPoint(x: 55.8, y: 87))
+                    p.move(to: CGPoint(x: 69.5, y: 79)); p.addCurve(to: CGPoint(x: 61.8, y: 90.8), control1: CGPoint(x: 66.6, y: 83.2), control2: CGPoint(x: 64.2, y: 87))
+                }
+                .stroke(Color(white: 0.92), style: StrokeStyle(lineWidth: 1.85, lineCap: .round))
+
+                Path { p in
+                    p.move(to: CGPoint(x: 60, y: 86.8)); p.addLine(to: CGPoint(x: 60, y: 90.8))
+                }
+                .stroke(Color.white, style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+
+                Path { p in
+                    p.move(to: CGPoint(x: 58.2, y: 90.8)); p.addQuadCurve(to: CGPoint(x: 61.8, y: 90.8), control: CGPoint(x: 60, y: 92.5))
+                }
+                .stroke(Color(white: 0.78), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+            }
+            .compositingGroup()
+            .opacity(0.46)
+
+            // Left leg (kicking up)
+            ZStack {
+                Path { p in
+                    p.move(to: CGPoint(x: 37.8, y: 86.5))
+                    p.addCurve(to: CGPoint(x: 45.8, y: 118.5), control1: CGPoint(x: 37.8, y: 97.5), control2: CGPoint(x: 41.6, y: 108.5))
+                    p.addCurve(to: CGPoint(x: 48.6, y: 151.5), control1: CGPoint(x: 44.4, y: 129.5), control2: CGPoint(x: 46.2, y: 141.5))
+                    p.addLine(to: CGPoint(x: 47.8, y: 158))
+                    p.addQuadCurve(to: CGPoint(x: 53.5, y: 158), control: CGPoint(x: 50.6, y: 160.2))
+                }
+                .stroke(Color.white, style: StrokeStyle(lineWidth: 2.05, lineCap: .round))
+                Path { p in
+                    p.move(to: CGPoint(x: 58.2, y: 90.8))
+                    p.addCurve(to: CGPoint(x: 55.2, y: 118.5), control1: CGPoint(x: 56.2, y: 101.5), control2: CGPoint(x: 55.4, y: 110.5))
+                    p.addCurve(to: CGPoint(x: 53.8, y: 151.5), control1: CGPoint(x: 56.4, y: 129.5), control2: CGPoint(x: 55.4, y: 141))
+                    p.addLine(to: CGPoint(x: 53.5, y: 158))
+                }
+                .stroke(Color(white: 0.78), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+            }
+            .compositingGroup()
+            .opacity(0.46)
+            .frame(width: 120, height: 164)
+            .scaleEffect(x: 1.0, y: pose.leftLegScaleY, anchor: UnitPoint(x: 48.0 / 120.0, y: 88.0 / 164.0))
+            .rotationEffect(.degrees(pose.leftLegAngle), anchor: UnitPoint(x: 48.0 / 120.0, y: 88.0 / 164.0))
+            .offset(x: pose.leftLegOffsetX, y: pose.leftLegOffsetY)
+
+            // Right leg (alternating kick up)
+            ZStack {
+                Path { p in
+                    p.move(to: CGPoint(x: 82.2, y: 86.5))
+                    p.addCurve(to: CGPoint(x: 74.2, y: 118.5), control1: CGPoint(x: 82.2, y: 97.5), control2: CGPoint(x: 78.4, y: 108.5))
+                    p.addCurve(to: CGPoint(x: 71.4, y: 151.5), control1: CGPoint(x: 75.6, y: 129.5), control2: CGPoint(x: 73.8, y: 141.5))
+                    p.addLine(to: CGPoint(x: 72.2, y: 158))
+                    p.addQuadCurve(to: CGPoint(x: 66.5, y: 158), control: CGPoint(x: 69.4, y: 160.2))
+                }
+                .stroke(Color.white, style: StrokeStyle(lineWidth: 2.05, lineCap: .round))
+                Path { p in
+                    p.move(to: CGPoint(x: 61.8, y: 90.8))
+                    p.addCurve(to: CGPoint(x: 64.8, y: 118.5), control1: CGPoint(x: 63.8, y: 101.5), control2: CGPoint(x: 64.6, y: 110.5))
+                    p.addCurve(to: CGPoint(x: 66.2, y: 151.5), control1: CGPoint(x: 63.6, y: 129.5), control2: CGPoint(x: 64.6, y: 141))
+                    p.addLine(to: CGPoint(x: 66.5, y: 158))
+                }
+                .stroke(Color(white: 0.78), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+            }
+            .compositingGroup()
+            .opacity(0.46)
+            .frame(width: 120, height: 164)
+            .scaleEffect(x: 1.0, y: pose.rightLegScaleY, anchor: UnitPoint(x: 72.0 / 120.0, y: 88.0 / 164.0))
+            .rotationEffect(.degrees(pose.rightLegAngle), anchor: UnitPoint(x: 72.0 / 120.0, y: 88.0 / 164.0))
+            .offset(x: pose.rightLegOffsetX, y: pose.rightLegOffsetY)
+        }
+    }
+
+    private func upperTorsoGroup(_ pose: AirplaneChallengeTiming) -> some View {
+        ZStack {
+            // Broomstick locked behind shoulders
+            Group {
+                Path { p in p.move(to: CGPoint(x: 6, y: 37.5)); p.addLine(to: CGPoint(x: 102, y: 37.5)) }
+                    .stroke(Color.white.opacity(0.62), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+                let collar = Path { p in
+                    p.move(to: CGPoint(x: 101.5, y: 34.5)); p.addLine(to: CGPoint(x: 106.5, y: 33.5))
+                    p.addLine(to: CGPoint(x: 106.5, y: 41.5)); p.addLine(to: CGPoint(x: 101.5, y: 40.5)); p.closeSubpath()
+                }
+                collar.fill(pink.opacity(0.45))
+                collar.stroke(pink, style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
+                let bristles = Path { p in
+                    p.move(to: CGPoint(x: 106.5, y: 33.5)); p.addLine(to: CGPoint(x: 116.5, y: 30.5))
+                    p.addLine(to: CGPoint(x: 117.5, y: 44.5)); p.addLine(to: CGPoint(x: 106.5, y: 41.5)); p.closeSubpath()
+                }
+                bristles.fill(pink.opacity(0.22))
+                bristles.stroke(pink, style: StrokeStyle(lineWidth: 1.8, lineJoin: .round))
+                Path { p in
+                    p.move(to: CGPoint(x: 107.5, y: 36)); p.addLine(to: CGPoint(x: 116.2, y: 34.5))
+                    p.move(to: CGPoint(x: 107.5, y: 38.5)); p.addLine(to: CGPoint(x: 116.8, y: 38.5))
+                    p.move(to: CGPoint(x: 107.5, y: 40.5)); p.addLine(to: CGPoint(x: 116.2, y: 42))
+                }
+                .stroke(Color.white.opacity(0.55), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+            }
+
+            // Upper silhouette: hair, head, T-pose arms, bust & cinched waist
+            Group {
+                Path { p in
+                    p.move(to: CGPoint(x: 60, y: 14.6))
+                    p.addCurve(to: CGPoint(x: 50.2, y: 26.5), control1: CGPoint(x: 52, y: 14.6), control2: CGPoint(x: 49.8, y: 19.6))
+                    p.addCurve(to: CGPoint(x: 44.4, y: 50.5), control1: CGPoint(x: 49.4, y: 34), control2: CGPoint(x: 46.8, y: 41.5))
+                    p.move(to: CGPoint(x: 60, y: 14.6))
+                    p.addCurve(to: CGPoint(x: 69.8, y: 26.5), control1: CGPoint(x: 68, y: 14.6), control2: CGPoint(x: 70.2, y: 19.6))
+                    p.addCurve(to: CGPoint(x: 75.6, y: 50.5), control1: CGPoint(x: 70.6, y: 34), control2: CGPoint(x: 73.2, y: 41.5))
+                }
+                .stroke(Color.white, style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+
+                Path { p in
+                    p.move(to: CGPoint(x: 54, y: 18.2)); p.addCurve(to: CGPoint(x: 50.4, y: 40), control1: CGPoint(x: 52.4, y: 23.5), control2: CGPoint(x: 51.8, y: 31.2))
+                    p.move(to: CGPoint(x: 66, y: 18.2)); p.addCurve(to: CGPoint(x: 69.6, y: 40), control1: CGPoint(x: 67.6, y: 23.5), control2: CGPoint(x: 68.2, y: 31.2))
+                    p.move(to: CGPoint(x: 55, y: 18.5)); p.addQuadCurve(to: CGPoint(x: 61.5, y: 18.1), control: CGPoint(x: 58.5, y: 20.6))
+                    p.addQuadCurve(to: CGPoint(x: 65.4, y: 18.9), control: CGPoint(x: 63.8, y: 20.1))
+                }
+                .stroke(Color(white: 0.90), style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
+
+                Path { p in
+                    p.move(to: CGPoint(x: 54.6, y: 22.8))
+                    p.addCurve(to: CGPoint(x: 65.4, y: 22.8), control1: CGPoint(x: 54.6, y: 16.5), control2: CGPoint(x: 65.4, y: 16.5))
+                    p.addCurve(to: CGPoint(x: 60, y: 30.6), control1: CGPoint(x: 65.4, y: 27.8), control2: CGPoint(x: 63, y: 30.6))
+                    p.addCurve(to: CGPoint(x: 54.6, y: 22.8), control1: CGPoint(x: 57, y: 30.6), control2: CGPoint(x: 54.6, y: 27.8))
+                    p.closeSubpath()
+                }
+                .stroke(Color.white, style: StrokeStyle(lineWidth: 1.9, lineCap: .round))
+
+                Path { p in
+                    p.move(to: CGPoint(x: 57.2, y: 30.2))
+                    p.addCurve(to: CGPoint(x: 46, y: 35), control1: CGPoint(x: 55, y: 33), control2: CGPoint(x: 51, y: 34.5))
+                    p.addLine(to: CGPoint(x: 23, y: 35.4))
+                    p.addCurve(to: CGPoint(x: 23, y: 39.6), control1: CGPoint(x: 19.5, y: 35.4), control2: CGPoint(x: 19.5, y: 39.6))
+                    p.addLine(to: CGPoint(x: 46.2, y: 41.0))
+                    p.addCurve(to: CGPoint(x: 50.4, y: 67.0), control1: CGPoint(x: 47.0, y: 50.0), control2: CGPoint(x: 50.6, y: 59.5))
+                    p.addCurve(to: CGPoint(x: 49.0, y: 71.8), control1: CGPoint(x: 50.0, y: 68.8), control2: CGPoint(x: 49.6, y: 70.2))
+
+                    p.move(to: CGPoint(x: 62.8, y: 30.2))
+                    p.addCurve(to: CGPoint(x: 74, y: 35), control1: CGPoint(x: 65, y: 33), control2: CGPoint(x: 69, y: 34.5))
+                    p.addLine(to: CGPoint(x: 97, y: 35.4))
+                    p.addCurve(to: CGPoint(x: 97, y: 39.6), control1: CGPoint(x: 100.5, y: 35.4), control2: CGPoint(x: 100.5, y: 39.6))
+                    p.addLine(to: CGPoint(x: 73.8, y: 41.0))
+                    p.addCurve(to: CGPoint(x: 69.6, y: 67.0), control1: CGPoint(x: 73.0, y: 50.0), control2: CGPoint(x: 69.4, y: 59.5))
+                    p.addCurve(to: CGPoint(x: 71.0, y: 71.8), control1: CGPoint(x: 70.0, y: 68.8), control2: CGPoint(x: 70.4, y: 70.2))
+                }
+                .stroke(Color.white, style: StrokeStyle(lineWidth: 2.05, lineCap: .round))
+
+                Path { p in
+                    p.move(to: CGPoint(x: 45.6, y: 42.2)); p.addCurve(to: CGPoint(x: 59.0, y: 52.8), control1: CGPoint(x: 37.8, y: 55.2), control2: CGPoint(x: 50.6, y: 64.2))
+                    p.move(to: CGPoint(x: 74.4, y: 42.2)); p.addCurve(to: CGPoint(x: 61.0, y: 52.8), control1: CGPoint(x: 82.2, y: 55.2), control2: CGPoint(x: 69.4, y: 64.2))
+                }
+                .stroke(Color.white, style: StrokeStyle(lineWidth: 2.05, lineCap: .round))
+
+                Circle().fill(pink).frame(width: 4.0, height: 4.0).position(x: 48.8, y: 54.2)
+                Circle().fill(pink).frame(width: 4.0, height: 4.0).position(x: 71.2, y: 54.2)
+                Circle().fill(Color.white).frame(width: 2.3, height: 2.3).position(x: 60, y: 71.0)
+            }
+            .compositingGroup()
+            .opacity(0.46)
+
+            // Cheek blush & optional shirt overlay (move locked with upper torso!)
+            AirplaneBlushView(pink: pink, opacity: pose.blushOpacity)
+            AirplaneTopOverlayView(variant: variant, pink: pink)
+
+            // Wrist ties + strain arcs
+            Path { p in
+                for x in [26.0, 36.0, 84.0, 94.0] {
+                    p.move(to: CGPoint(x: x, y: 34.2)); p.addLine(to: CGPoint(x: x, y: 40.8))
+                }
+            }
+            .stroke(pink, style: StrokeStyle(lineWidth: 2.1, lineCap: .round))
+
+            Path { p in
+                p.move(to: CGPoint(x: 22.5, y: 30.8)); p.addQuadCurve(to: CGPoint(x: 29.5, y: 30.8), control: CGPoint(x: 26.0, y: 28.4))
+                p.move(to: CGPoint(x: 22.5, y: 44.2)); p.addQuadCurve(to: CGPoint(x: 29.5, y: 44.2), control: CGPoint(x: 26.0, y: 46.6))
+                p.move(to: CGPoint(x: 90.5, y: 30.8)); p.addQuadCurve(to: CGPoint(x: 97.5, y: 30.8), control: CGPoint(x: 94.0, y: 28.4))
+                p.move(to: CGPoint(x: 90.5, y: 44.2)); p.addQuadCurve(to: CGPoint(x: 97.5, y: 44.2), control: CGPoint(x: 94.0, y: 46.6))
+            }
+            .stroke(pink, style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
+            .opacity(pose.strainOpacity)
+        }
+        .frame(width: 120, height: 164)
+        .scaleEffect(x: 1.0, y: pose.upperScaleY, anchor: UnitPoint(x: 0.5, y: 72.0 / 164.0))
+        .rotationEffect(.degrees(pose.upperAngle), anchor: UnitPoint(x: 0.5, y: 72.0 / 164.0))
+        .offset(x: pose.upperOffsetX, y: pose.upperOffsetY)
     }
 }
 
@@ -7454,7 +7982,6 @@ private struct PantsPullLoadingView: View {
     }
 
     @State private var pulled = false
-    @State private var airplaneStartedAt = Date()
     @State private var variant: LoadingVariant = LoadingVariant.nextRandom()
     private var activeVariant: LoadingVariant { forcedVariant ?? variant }
 
@@ -8550,454 +9077,7 @@ private struct PantsPullLoadingView: View {
                             .stroke(pink.opacity(0.58), style: StrokeStyle(lineWidth: 1.0, lineCap: .round))
                         }
                     } else if activeVariant.isAirplaneVariant {
-                        TimelineView(.animation) { timeline in
-                            let pose = AirplaneChallengeTiming.sample(elapsed: max(0, timeline.date.timeIntervalSince(airplaneStartedAt)))
-                            ZStack {
-                                // Initial downward pantsing cue arrows (flash on yank, then fade out)
-                                Path { p in
-                                    p.move(to: CGPoint(x: 16, y: 78)); p.addLine(to: CGPoint(x: 16, y: 98))
-                                    p.move(to: CGPoint(x: 11.5, y: 93)); p.addLine(to: CGPoint(x: 16, y: 99)); p.addLine(to: CGPoint(x: 20.5, y: 93))
-                                    p.move(to: CGPoint(x: 104, y: 78)); p.addLine(to: CGPoint(x: 104, y: 98))
-                                    p.move(to: CGPoint(x: 99.5, y: 93)); p.addLine(to: CGPoint(x: 104, y: 99)); p.addLine(to: CGPoint(x: 108.5, y: 93))
-                                }
-                                .stroke(pink, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
-                                .opacity(pose.downArrowOpacity)
-                                .offset(y: pose.downArrowOffsetY)
-
-                                // Upward struggle effort arrows flanking her ankles once pants drop
-                                Path { p in
-                                    p.move(to: CGPoint(x: 22, y: 141)); p.addLine(to: CGPoint(x: 22, y: 123))
-                                    p.move(to: CGPoint(x: 18.2, y: 128)); p.addLine(to: CGPoint(x: 22, y: 122.5)); p.addLine(to: CGPoint(x: 25.8, y: 128))
-                                    p.move(to: CGPoint(x: 98, y: 141)); p.addLine(to: CGPoint(x: 98, y: 123))
-                                    p.move(to: CGPoint(x: 94.2, y: 128)); p.addLine(to: CGPoint(x: 98, y: 122.5)); p.addLine(to: CGPoint(x: 101.8, y: 128))
-                                }
-                                .stroke(pink, style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
-                                .opacity(pose.upArrowOpacity)
-                                .offset(y: pose.upArrowOffsetY)
-
-                                // Struggling airplane challenge body: broom + curvy hourglass woman + optional shirt + blush + wrist ties
-                                ZStack {
-                            // Broom behind shoulders securing arms in T-shape
-                            Group {
-                                Path { p in
-                                    p.move(to: CGPoint(x: 6, y: 37.5))
-                                    p.addLine(to: CGPoint(x: 102, y: 37.5))
-                                }
-                                .stroke(Color.white.opacity(0.62), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
-
-                                Path { p in
-                                    p.move(to: CGPoint(x: 101.5, y: 34.5))
-                                    p.addLine(to: CGPoint(x: 106.5, y: 33.5))
-                                    p.addLine(to: CGPoint(x: 106.5, y: 41.5))
-                                    p.addLine(to: CGPoint(x: 101.5, y: 40.5))
-                                    p.closeSubpath()
-                                }
-                                .fill(pink.opacity(0.45))
-
-                                Path { p in
-                                    p.move(to: CGPoint(x: 101.5, y: 34.5))
-                                    p.addLine(to: CGPoint(x: 106.5, y: 33.5))
-                                    p.addLine(to: CGPoint(x: 106.5, y: 41.5))
-                                    p.addLine(to: CGPoint(x: 101.5, y: 40.5))
-                                    p.closeSubpath()
-                                }
-                                .stroke(pink, style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
-
-                                Path { p in
-                                    p.move(to: CGPoint(x: 106.5, y: 33.5))
-                                    p.addLine(to: CGPoint(x: 116.5, y: 30.5))
-                                    p.addLine(to: CGPoint(x: 117.5, y: 44.5))
-                                    p.addLine(to: CGPoint(x: 106.5, y: 41.5))
-                                    p.closeSubpath()
-                                }
-                                .fill(pink.opacity(0.22))
-
-                                Path { p in
-                                    p.move(to: CGPoint(x: 106.5, y: 33.5))
-                                    p.addLine(to: CGPoint(x: 116.5, y: 30.5))
-                                    p.addLine(to: CGPoint(x: 117.5, y: 44.5))
-                                    p.addLine(to: CGPoint(x: 106.5, y: 41.5))
-                                    p.closeSubpath()
-                                }
-                                .stroke(pink, style: StrokeStyle(lineWidth: 1.8, lineJoin: .round))
-
-                                Path { p in
-                                    p.move(to: CGPoint(x: 107.5, y: 36))
-                                    p.addLine(to: CGPoint(x: 116.2, y: 34.5))
-                                    p.move(to: CGPoint(x: 107.5, y: 38.5))
-                                    p.addLine(to: CGPoint(x: 116.8, y: 38.5))
-                                    p.move(to: CGPoint(x: 107.5, y: 40.5))
-                                    p.addLine(to: CGPoint(x: 116.2, y: 42))
-                                }
-                                .stroke(Color.white.opacity(0.55), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
-                            }
-
-                            // Unified compositingGroup: curvy proportional hourglass in T-pose + flowing hair
-                            Group {
-                                Path { p in
-                                    p.move(to: CGPoint(x: 60, y: 14.6))
-                                    p.addCurve(to: CGPoint(x: 50.2, y: 26.5), control1: CGPoint(x: 52, y: 14.6), control2: CGPoint(x: 49.8, y: 19.6))
-                                    p.addCurve(to: CGPoint(x: 44.4, y: 50.5), control1: CGPoint(x: 49.4, y: 34), control2: CGPoint(x: 46.8, y: 41.5))
-
-                                    p.move(to: CGPoint(x: 60, y: 14.6))
-                                    p.addCurve(to: CGPoint(x: 69.8, y: 26.5), control1: CGPoint(x: 68, y: 14.6), control2: CGPoint(x: 70.2, y: 19.6))
-                                    p.addCurve(to: CGPoint(x: 75.6, y: 50.5), control1: CGPoint(x: 70.6, y: 34), control2: CGPoint(x: 73.2, y: 41.5))
-                                }
-                                .stroke(Color.white, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
-
-                                Path { p in
-                                    p.move(to: CGPoint(x: 54, y: 18.2))
-                                    p.addCurve(to: CGPoint(x: 50.4, y: 40), control1: CGPoint(x: 52.4, y: 23.5), control2: CGPoint(x: 51.8, y: 31.2))
-                                    p.move(to: CGPoint(x: 66, y: 18.2))
-                                    p.addCurve(to: CGPoint(x: 69.6, y: 40), control1: CGPoint(x: 67.6, y: 23.5), control2: CGPoint(x: 68.2, y: 31.2))
-                                    p.move(to: CGPoint(x: 55, y: 18.5))
-                                    p.addQuadCurve(to: CGPoint(x: 61.5, y: 18.1), control: CGPoint(x: 58.5, y: 20.6))
-                                    p.addQuadCurve(to: CGPoint(x: 65.4, y: 18.9), control: CGPoint(x: 63.8, y: 20.1))
-                                }
-                                .stroke(Color(white: 0.9), style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round))
-
-                                Path { p in
-                                    p.move(to: CGPoint(x: 54.6, y: 22.8))
-                                    p.addCurve(to: CGPoint(x: 65.4, y: 22.8), control1: CGPoint(x: 54.6, y: 16.5), control2: CGPoint(x: 65.4, y: 16.5))
-                                    p.addCurve(to: CGPoint(x: 60, y: 30.6), control1: CGPoint(x: 65.4, y: 27.8), control2: CGPoint(x: 63, y: 30.6))
-                                    p.addCurve(to: CGPoint(x: 54.6, y: 22.8), control1: CGPoint(x: 57, y: 30.6), control2: CGPoint(x: 54.6, y: 27.8))
-                                    p.closeSubpath()
-                                }
-                                .stroke(Color.white, style: StrokeStyle(lineWidth: 1.9, lineCap: .round, lineJoin: .round))
-
-                                // Delicate collarbones
-                                Path { p in
-                                    p.move(to: CGPoint(x: 56.6, y: 32.8))
-                                    p.addQuadCurve(to: CGPoint(x: 47.4, y: 34.9), control: CGPoint(x: 51.6, y: 34.7))
-                                    p.move(to: CGPoint(x: 63.4, y: 32.8))
-                                    p.addQuadCurve(to: CGPoint(x: 72.6, y: 34.9), control: CGPoint(x: 68.4, y: 34.7))
-                                }
-                                .stroke(Color(white: 0.8), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
-
-                                // Continuous neck, T-pose arms, cinched hourglass waist, full rounded hips, shapely thighs & sculpted calves
-                                Path { p in
-                                    p.move(to: CGPoint(x: 57.2, y: 30.2))
-                                    p.addCurve(to: CGPoint(x: 46, y: 35), control1: CGPoint(x: 55, y: 33), control2: CGPoint(x: 51, y: 34.5))
-                                    p.addLine(to: CGPoint(x: 23, y: 35.4))
-                                    p.addCurve(to: CGPoint(x: 23, y: 39.6), control1: CGPoint(x: 19.5, y: 35.4), control2: CGPoint(x: 19.5, y: 39.6))
-                                    p.addLine(to: CGPoint(x: 46.2, y: 41.0))
-                                    p.addCurve(to: CGPoint(x: 50.4, y: 67.0), control1: CGPoint(x: 47.0, y: 50.0), control2: CGPoint(x: 50.6, y: 59.5))
-                                    p.addCurve(to: CGPoint(x: 37.8, y: 86.5), control1: CGPoint(x: 45.2, y: 73.2), control2: CGPoint(x: 37.8, y: 79.0))
-                                    p.addCurve(to: CGPoint(x: 45.8, y: 118.5), control1: CGPoint(x: 37.8, y: 97.5), control2: CGPoint(x: 41.6, y: 108.5))
-                                    p.addCurve(to: CGPoint(x: 48.6, y: 151.5), control1: CGPoint(x: 44.4, y: 129.5), control2: CGPoint(x: 46.2, y: 141.5))
-                                    p.addLine(to: CGPoint(x: 47.8, y: 158))
-
-                                    p.move(to: CGPoint(x: 62.8, y: 30.2))
-                                    p.addCurve(to: CGPoint(x: 74, y: 35), control1: CGPoint(x: 65, y: 33), control2: CGPoint(x: 69, y: 34.5))
-                                    p.addLine(to: CGPoint(x: 97, y: 35.4))
-                                    p.addCurve(to: CGPoint(x: 97, y: 39.6), control1: CGPoint(x: 100.5, y: 35.4), control2: CGPoint(x: 100.5, y: 39.6))
-                                    p.addLine(to: CGPoint(x: 73.8, y: 41.0))
-                                    p.addCurve(to: CGPoint(x: 69.6, y: 67.0), control1: CGPoint(x: 73.0, y: 50.0), control2: CGPoint(x: 69.4, y: 59.5))
-                                    p.addCurve(to: CGPoint(x: 82.2, y: 86.5), control1: CGPoint(x: 74.8, y: 73.2), control2: CGPoint(x: 82.2, y: 79.0))
-                                    p.addCurve(to: CGPoint(x: 74.2, y: 118.5), control1: CGPoint(x: 82.2, y: 97.5), control2: CGPoint(x: 78.4, y: 108.5))
-                                    p.addCurve(to: CGPoint(x: 71.4, y: 151.5), control1: CGPoint(x: 75.6, y: 129.5), control2: CGPoint(x: 73.8, y: 141.5))
-                                    p.addLine(to: CGPoint(x: 72.2, y: 158))
-                                }
-                                .stroke(Color.white, style: StrokeStyle(lineWidth: 2.05, lineCap: .round, lineJoin: .round))
-
-                                // Full natural rounded bust & soft cleavage
-                                Path { p in
-                                    p.move(to: CGPoint(x: 45.6, y: 42.2))
-                                    p.addCurve(to: CGPoint(x: 59.0, y: 52.8), control1: CGPoint(x: 37.8, y: 55.2), control2: CGPoint(x: 50.6, y: 64.2))
-                                    p.move(to: CGPoint(x: 74.4, y: 42.2))
-                                    p.addCurve(to: CGPoint(x: 61.0, y: 52.8), control1: CGPoint(x: 82.2, y: 55.2), control2: CGPoint(x: 69.4, y: 64.2))
-                                }
-                                .stroke(Color.white, style: StrokeStyle(lineWidth: 2.05, lineCap: .round))
-
-                                Path { p in
-                                    p.move(to: CGPoint(x: 58.3, y: 45.2))
-                                    p.addCurve(to: CGPoint(x: 59.0, y: 53.0), control1: CGPoint(x: 59.2, y: 48.2), control2: CGPoint(x: 59.3, y: 50.8))
-                                    p.move(to: CGPoint(x: 61.7, y: 45.2))
-                                    p.addCurve(to: CGPoint(x: 61.0, y: 53.0), control1: CGPoint(x: 60.8, y: 48.2), control2: CGPoint(x: 60.7, y: 50.8))
-                                }
-                                .stroke(Color(white: 0.78), style: StrokeStyle(lineWidth: 1.25, lineCap: .round))
-
-                                Circle()
-                                    .fill(pink)
-                                    .frame(width: 3.9, height: 3.9)
-                                    .position(x: 48.8, y: 54.2)
-                                Circle()
-                                    .fill(pink)
-                                    .frame(width: 3.9, height: 3.9)
-                                    .position(x: 71.2, y: 54.2)
-
-                                Circle()
-                                    .fill(Color.white)
-                                    .frame(width: 2.3, height: 2.3)
-                                    .position(x: 60, y: 71.0)
-
-                                Path { p in
-                                    p.move(to: CGPoint(x: 51.5, y: 79))
-                                    p.addCurve(to: CGPoint(x: 58.2, y: 90.5), control1: CGPoint(x: 53.8, y: 83), control2: CGPoint(x: 56, y: 86.8))
-                                    p.move(to: CGPoint(x: 68.5, y: 79))
-                                    p.addCurve(to: CGPoint(x: 61.8, y: 90.5), control1: CGPoint(x: 66.2, y: 83), control2: CGPoint(x: 64, y: 86.8))
-                                }
-                                .stroke(Color(white: 0.92), style: StrokeStyle(lineWidth: 1.85, lineCap: .round))
-
-                                Path { p in
-                                    p.move(to: CGPoint(x: 60, y: 86.5))
-                                    p.addLine(to: CGPoint(x: 60, y: 90.5))
-                                }
-                                .stroke(Color.white, style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
-
-                                Path { p in
-                                    p.move(to: CGPoint(x: 58.2, y: 90.5))
-                                    p.addQuadCurve(to: CGPoint(x: 61.8, y: 90.5), control: CGPoint(x: 60, y: 92.2))
-                                    p.move(to: CGPoint(x: 58.2, y: 90.5))
-                                    p.addCurve(to: CGPoint(x: 55.4, y: 120), control1: CGPoint(x: 56.8, y: 102), control2: CGPoint(x: 55.8, y: 111))
-                                    p.addCurve(to: CGPoint(x: 53.6, y: 152), control1: CGPoint(x: 56, y: 130), control2: CGPoint(x: 55.4, y: 141))
-                                    p.addLine(to: CGPoint(x: 53.4, y: 158))
-                                    p.move(to: CGPoint(x: 61.8, y: 90.5))
-                                    p.addCurve(to: CGPoint(x: 64.6, y: 120), control1: CGPoint(x: 63.2, y: 102), control2: CGPoint(x: 64.2, y: 111))
-                                    p.addCurve(to: CGPoint(x: 66.4, y: 152), control1: CGPoint(x: 64, y: 130), control2: CGPoint(x: 64.6, y: 141))
-                                    p.addLine(to: CGPoint(x: 66.6, y: 158))
-                                }
-                                .stroke(Color(white: 0.78), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
-                            }
-                            .compositingGroup()
-                            .opacity(0.46)
-
-                            // Optional Airplane Challenge top/shirt variation (Crop Top, Sweater, T-Shirt, or Bra)
-                            if activeVariant == .airplaneCropTop {
-                                let cropShape = Path { p in
-                                    p.move(to: CGPoint(x: 54.2, y: 33.4))
-                                    p.addQuadCurve(to: CGPoint(x: 65.8, y: 33.4), control: CGPoint(x: 60, y: 39.2))
-                                    p.addLine(to: CGPoint(x: 74.2, y: 34.6))
-                                    p.addLine(to: CGPoint(x: 82.8, y: 34.9))
-                                    p.addLine(to: CGPoint(x: 82.8, y: 40.3))
-                                    p.addLine(to: CGPoint(x: 74.4, y: 40.9))
-                                    p.addCurve(to: CGPoint(x: 73.8, y: 58.2), control1: CGPoint(x: 76.6, y: 47.0), control2: CGPoint(x: 77.6, y: 52.8))
-                                    p.addQuadCurve(to: CGPoint(x: 46.2, y: 58.2), control: CGPoint(x: 60, y: 60.4))
-                                    p.addCurve(to: CGPoint(x: 45.6, y: 40.9), control1: CGPoint(x: 42.4, y: 52.8), control2: CGPoint(x: 43.4, y: 47.0))
-                                    p.addLine(to: CGPoint(x: 37.2, y: 40.3))
-                                    p.addLine(to: CGPoint(x: 37.2, y: 34.9))
-                                    p.addLine(to: CGPoint(x: 45.8, y: 34.6))
-                                    p.closeSubpath()
-                                }
-                                Group {
-                                    cropShape.fill(Color(red: 17.0 / 255.0, green: 17.0 / 255.0, blue: 21.0 / 255.0).opacity(0.86))
-                                    cropShape.fill(pink.opacity(0.24))
-                                    cropShape.stroke(pink, style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
-                                    Path { p in
-                                        p.move(to: CGPoint(x: 54.5, y: 34.6))
-                                        p.addQuadCurve(to: CGPoint(x: 65.5, y: 34.6), control: CGPoint(x: 60, y: 40.3))
-                                        p.move(to: CGPoint(x: 46.8, y: 56.6))
-                                        p.addQuadCurve(to: CGPoint(x: 73.2, y: 56.6), control: CGPoint(x: 60, y: 58.8))
-                                        p.move(to: CGPoint(x: 38.5, y: 35.1))
-                                        p.addLine(to: CGPoint(x: 38.5, y: 40.1))
-                                        p.move(to: CGPoint(x: 81.5, y: 35.1))
-                                        p.addLine(to: CGPoint(x: 81.5, y: 40.1))
-                                    }
-                                    .stroke(Color.white.opacity(0.62), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
-                                    Path { p in
-                                        p.move(to: CGPoint(x: 46.5, y: 52.8))
-                                        p.addQuadCurve(to: CGPoint(x: 58.8, y: 53.0), control: CGPoint(x: 53, y: 56.4))
-                                        p.move(to: CGPoint(x: 73.5, y: 52.8))
-                                        p.addQuadCurve(to: CGPoint(x: 61.2, y: 53.0), control: CGPoint(x: 67, y: 56.4))
-                                    }
-                                    .stroke(Color.white.opacity(0.34), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
-                                }
-                            } else if activeVariant == .airplaneSweater {
-                                let sweaterShape = Path { p in
-                                    p.move(to: CGPoint(x: 54.6, y: 31.8))
-                                    p.addQuadCurve(to: CGPoint(x: 65.4, y: 31.8), control: CGPoint(x: 60, y: 35.6))
-                                    p.addLine(to: CGPoint(x: 74.5, y: 34.0))
-                                    p.addLine(to: CGPoint(x: 95.8, y: 34.6))
-                                    p.addLine(to: CGPoint(x: 95.8, y: 40.6))
-                                    p.addLine(to: CGPoint(x: 75.2, y: 41.8))
-                                    p.addCurve(to: CGPoint(x: 72.4, y: 72.4), control1: CGPoint(x: 76.6, y: 50.2), control2: CGPoint(x: 74.2, y: 61.0))
-                                    p.addQuadCurve(to: CGPoint(x: 47.6, y: 72.4), control: CGPoint(x: 60, y: 74.6))
-                                    p.addCurve(to: CGPoint(x: 44.8, y: 41.8), control1: CGPoint(x: 45.8, y: 61.0), control2: CGPoint(x: 43.4, y: 50.2))
-                                    p.addLine(to: CGPoint(x: 24.2, y: 40.6))
-                                    p.addLine(to: CGPoint(x: 24.2, y: 34.6))
-                                    p.addLine(to: CGPoint(x: 45.5, y: 34.0))
-                                    p.closeSubpath()
-                                }
-                                Group {
-                                    sweaterShape.fill(Color(red: 17.0 / 255.0, green: 17.0 / 255.0, blue: 21.0 / 255.0).opacity(0.88))
-                                    sweaterShape.fill(pink.opacity(0.28))
-                                    sweaterShape.stroke(pink, style: StrokeStyle(lineWidth: 2.1, lineCap: .round, lineJoin: .round))
-                                    Path { p in
-                                        p.move(to: CGPoint(x: 53.8, y: 33.4))
-                                        p.addQuadCurve(to: CGPoint(x: 66.2, y: 33.4), control: CGPoint(x: 60, y: 37.8))
-                                        p.move(to: CGPoint(x: 48.1, y: 69.2))
-                                        p.addQuadCurve(to: CGPoint(x: 71.9, y: 69.2), control: CGPoint(x: 60, y: 71.2))
-                                        p.move(to: CGPoint(x: 27.8, y: 34.9))
-                                        p.addLine(to: CGPoint(x: 27.8, y: 40.3))
-                                        p.move(to: CGPoint(x: 92.2, y: 34.9))
-                                        p.addLine(to: CGPoint(x: 92.2, y: 40.3))
-                                    }
-                                    .stroke(Color.white.opacity(0.66), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
-                                    Path { p in
-                                        for (x, y1, y2) in [(51.0, 69.8, 72.6), (55.5, 70.4, 73.1), (60.0, 70.6, 73.3), (64.5, 70.4, 73.1), (69.0, 69.8, 72.6)] {
-                                            p.move(to: CGPoint(x: x, y: y1))
-                                            p.addLine(to: CGPoint(x: x, y: y2))
-                                        }
-                                    }
-                                    .stroke(Color.white.opacity(0.42), style: StrokeStyle(lineWidth: 1.0, lineCap: .round))
-                                    Path { p in
-                                        p.move(to: CGPoint(x: 46.8, y: 53.5))
-                                        p.addQuadCurve(to: CGPoint(x: 59.0, y: 54.0), control: CGPoint(x: 53.5, y: 57.5))
-                                        p.move(to: CGPoint(x: 73.2, y: 53.5))
-                                        p.addQuadCurve(to: CGPoint(x: 61.0, y: 54.0), control: CGPoint(x: 66.5, y: 57.5))
-                                        p.move(to: CGPoint(x: 49.0, y: 62.5))
-                                        p.addQuadCurve(to: CGPoint(x: 58.2, y: 62.2), control: CGPoint(x: 54.5, y: 64.2))
-                                        p.move(to: CGPoint(x: 71.0, y: 62.5))
-                                        p.addQuadCurve(to: CGPoint(x: 61.8, y: 62.2), control: CGPoint(x: 65.5, y: 64.2))
-                                    }
-                                    .stroke(Color.white.opacity(0.34), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
-                                }
-                            } else if activeVariant == .airplaneTShirt {
-                                let teeShape = Path { p in
-                                    p.move(to: CGPoint(x: 54.8, y: 32.6))
-                                    p.addQuadCurve(to: CGPoint(x: 65.2, y: 32.6), control: CGPoint(x: 60, y: 37.4))
-                                    p.addLine(to: CGPoint(x: 74.2, y: 34.4))
-                                    p.addLine(to: CGPoint(x: 87.0, y: 34.8))
-                                    p.addLine(to: CGPoint(x: 87.0, y: 40.4))
-                                    p.addLine(to: CGPoint(x: 74.6, y: 41.2))
-                                    p.addCurve(to: CGPoint(x: 71.8, y: 72.2), control1: CGPoint(x: 75.4, y: 49.8), control2: CGPoint(x: 73.0, y: 60.4))
-                                    p.addQuadCurve(to: CGPoint(x: 48.2, y: 72.2), control: CGPoint(x: 60, y: 74.2))
-                                    p.addCurve(to: CGPoint(x: 45.4, y: 41.2), control1: CGPoint(x: 47.0, y: 60.4), control2: CGPoint(x: 44.6, y: 49.8))
-                                    p.addLine(to: CGPoint(x: 33.0, y: 40.4))
-                                    p.addLine(to: CGPoint(x: 33.0, y: 34.8))
-                                    p.addLine(to: CGPoint(x: 45.8, y: 34.4))
-                                    p.closeSubpath()
-                                }
-                                Group {
-                                    teeShape.fill(Color(red: 17.0 / 255.0, green: 17.0 / 255.0, blue: 21.0 / 255.0).opacity(0.86))
-                                    teeShape.fill(pink.opacity(0.22))
-                                    teeShape.stroke(pink, style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
-                                    Path { p in
-                                        p.move(to: CGPoint(x: 54.6, y: 34.0))
-                                        p.addQuadCurve(to: CGPoint(x: 65.4, y: 34.0), control: CGPoint(x: 60, y: 38.8))
-                                        p.move(to: CGPoint(x: 34.6, y: 35.0))
-                                        p.addLine(to: CGPoint(x: 34.6, y: 40.2))
-                                        p.move(to: CGPoint(x: 85.4, y: 35.0))
-                                        p.addLine(to: CGPoint(x: 85.4, y: 40.2))
-                                        p.move(to: CGPoint(x: 48.5, y: 70.4))
-                                        p.addQuadCurve(to: CGPoint(x: 71.5, y: 70.4), control: CGPoint(x: 60, y: 72.3))
-                                    }
-                                    .stroke(Color.white.opacity(0.64), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
-                                    Path { p in
-                                        p.move(to: CGPoint(x: 46.8, y: 53.6))
-                                        p.addQuadCurve(to: CGPoint(x: 59.0, y: 53.8), control: CGPoint(x: 53.5, y: 57.2))
-                                        p.move(to: CGPoint(x: 73.2, y: 53.6))
-                                        p.addQuadCurve(to: CGPoint(x: 61.0, y: 53.8), control: CGPoint(x: 66.5, y: 57.2))
-                                    }
-                                    .stroke(Color.white.opacity(0.34), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
-                                }
-                            } else if activeVariant == .airplaneBra {
-                                let braCups = Path { p in
-                                    p.move(to: CGPoint(x: 45.0, y: 44.2))
-                                    p.addQuadCurve(to: CGPoint(x: 58.7, y: 51.8), control: CGPoint(x: 52.0, y: 42.4))
-                                    p.addCurve(to: CGPoint(x: 42.8, y: 50.8), control1: CGPoint(x: 54.2, y: 60.8), control2: CGPoint(x: 42.0, y: 60.4))
-                                    p.addCurve(to: CGPoint(x: 45.0, y: 44.2), control1: CGPoint(x: 43.1, y: 47.6), control2: CGPoint(x: 43.9, y: 45.6))
-                                    p.closeSubpath()
-
-                                    p.move(to: CGPoint(x: 75.0, y: 44.2))
-                                    p.addQuadCurve(to: CGPoint(x: 61.3, y: 51.8), control: CGPoint(x: 68.0, y: 42.4))
-                                    p.addCurve(to: CGPoint(x: 77.2, y: 50.8), control1: CGPoint(x: 65.8, y: 60.8), control2: CGPoint(x: 78.0, y: 60.4))
-                                    p.addCurve(to: CGPoint(x: 75.0, y: 44.2), control1: CGPoint(x: 76.9, y: 47.6), control2: CGPoint(x: 76.1, y: 45.6))
-                                    p.closeSubpath()
-                                }
-                                Group {
-                                    Path { p in
-                                        p.move(to: CGPoint(x: 50.0, y: 34.4))
-                                        p.addCurve(to: CGPoint(x: 48.4, y: 44.2), control1: CGPoint(x: 49.4, y: 37.8), control2: CGPoint(x: 48.8, y: 41.0))
-                                        p.move(to: CGPoint(x: 70.0, y: 34.4))
-                                        p.addCurve(to: CGPoint(x: 71.6, y: 44.2), control1: CGPoint(x: 70.6, y: 37.8), control2: CGPoint(x: 71.2, y: 41.0))
-                                    }
-                                    .stroke(pink, style: StrokeStyle(lineWidth: 1.65, lineCap: .round))
-                                    braCups.fill(Color(red: 17.0 / 255.0, green: 17.0 / 255.0, blue: 21.0 / 255.0).opacity(0.88))
-                                    braCups.fill(pink.opacity(0.32))
-                                    braCups.stroke(pink, style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
-                                    Path { p in
-                                        p.move(to: CGPoint(x: 58.4, y: 52.6))
-                                        p.addQuadCurve(to: CGPoint(x: 61.6, y: 52.6), control: CGPoint(x: 60, y: 54.0))
-                                        p.move(to: CGPoint(x: 44.8, y: 57.6))
-                                        p.addQuadCurve(to: CGPoint(x: 75.2, y: 57.6), control: CGPoint(x: 60, y: 60.2))
-                                    }
-                                    .stroke(pink, style: StrokeStyle(lineWidth: 1.95, lineCap: .round))
-                                    Path { p in
-                                        p.move(to: CGPoint(x: 45.8, y: 46.2))
-                                        p.addQuadCurve(to: CGPoint(x: 57.6, y: 51.8), control: CGPoint(x: 52.0, y: 44.8))
-                                        p.move(to: CGPoint(x: 74.2, y: 46.2))
-                                        p.addQuadCurve(to: CGPoint(x: 62.4, y: 51.8), control: CGPoint(x: 68.0, y: 44.8))
-                                    }
-                                    .stroke(Color.white.opacity(0.58), style: StrokeStyle(lineWidth: 1.05, lineCap: .round))
-                                    Circle()
-                                        .fill(Color.white)
-                                        .frame(width: 2.7, height: 2.7)
-                                        .position(x: 60, y: 54.2)
-                                }
-                            }
-
-                            // Securing ties holding wrists & forearms to the broomstick
-                            Path { p in
-                                for x in [26.0, 36.0, 84.0, 94.0] {
-                                    p.move(to: CGPoint(x: x, y: 34.2))
-                                    p.addLine(to: CGPoint(x: x, y: 40.8))
-                                }
-                            }
-                            .stroke(pink, style: StrokeStyle(lineWidth: 2.1, lineCap: .round))
-
-                                    // Embarrassed cheek blush blooming as her pants get yanked down
-                                    AirplaneBlushView(pink: pink, opacity: pose.blushOpacity)
-
-                                    // Wrist-tie tension arcs pulsing as she strains against the broomstick
-                                    Path { p in
-                                        p.move(to: CGPoint(x: 22.5, y: 30.8))
-                                        p.addQuadCurve(to: CGPoint(x: 29.5, y: 30.8), control: CGPoint(x: 26.0, y: 28.4))
-                                        p.move(to: CGPoint(x: 22.5, y: 44.2))
-                                        p.addQuadCurve(to: CGPoint(x: 29.5, y: 44.2), control: CGPoint(x: 26.0, y: 46.6))
-                                        p.move(to: CGPoint(x: 90.5, y: 30.8))
-                                        p.addQuadCurve(to: CGPoint(x: 97.5, y: 30.8), control: CGPoint(x: 94.0, y: 28.4))
-                                        p.move(to: CGPoint(x: 90.5, y: 44.2))
-                                        p.addQuadCurve(to: CGPoint(x: 97.5, y: 44.2), control: CGPoint(x: 94.0, y: 46.6))
-                                    }
-                                    .stroke(pink, style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
-                                    .opacity(pose.strain)
-                                }
-                                .frame(width: 120, height: 164)
-                                .scaleEffect(x: pose.scaleX, y: pose.scaleY, anchor: UnitPoint(x: 0.5, y: 158.0 / 164.0))
-                                .rotationEffect(.degrees(pose.angle), anchor: UnitPoint(x: 0.5, y: 158.0 / 164.0))
-
-                                // One-shot pantsing drop (starts on hips, yanks down into ankle pool)
-                                AirplaneDroppingPantsView(
-                                    pink: pink,
-                                    pullProgress: pose.pullProgress,
-                                    scrunchOpacity: pose.scrunchOpacity,
-                                    opacity: pose.dropPantsOpacity
-                                )
-
-                                // Pink pants remain pooled around her ankles permanently (never pulled back up)
-                                AirplanePooledAnklePantsView(
-                                    pink: pink,
-                                    twitchY: pose.poolTwitchY,
-                                    flexX: pose.poolFlexX,
-                                    flexY: pose.poolFlexY,
-                                    opacity: pose.poolPantsOpacity
-                                )
-
-                                // Translucent gripping hands yank waistband down, then release & fade out
-                                MinimalHandsPair(
-                                    leftX: 32.5,
-                                    rightX: 87.5,
-                                    y: 75,
-                                    leftOffset: CGSize(width: pose.handsOffsetX, height: pose.handsOffsetY),
-                                    rightOffset: CGSize(width: -pose.handsOffsetX, height: pose.handsOffsetY)
-                                )
-                                .opacity(pose.handsOpacity)
-                            }
-                            .frame(width: 120, height: 164)
-                        }
-                        .onAppear { airplaneStartedAt = Date() }
-                        .onChange(of: activeVariant) { _ in airplaneStartedAt = Date() }
+                        AirplaneChallengeSceneView(variant: activeVariant, pink: pink)
                     } else if activeVariant == .lockerHallway {
                         LockerHallwaySceneView(pulled: pulled, pink: pink)
                     } else {
