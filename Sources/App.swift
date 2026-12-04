@@ -7033,9 +7033,12 @@ private struct LockerHallwayPhase {
     let pooled: CGFloat      // 0 -> 1 cross-fade to ankle-pooled pants
     let waddlePhase: Double  // continuous sine angle during 0.24..0.88
     let waddleEnv: CGFloat   // smooth envelope for hallway waddle
-    let hallScale: CGFloat   // corridor perspective glide 1.0 -> 1.15
-    let floorPass1: CGFloat  // 0..1 floor tile bar 1
-    let floorPass2: CGFloat  // 0..1 floor tile bar 2
+    let hallProgress: CGFloat // 0..1 forward waddle progression
+    let hallScale: CGFloat    // corridor recedes 1.08 -> 0.945 behind her
+    let bodyScale: CGFloat    // figure advances 0.96 -> 1.055 toward viewer
+    let bodyForwardY: CGFloat // subtle downward foreground advance
+    let floorPass1: CGFloat   // 0..1 floor tile sweep (bottom -> horizon)
+    let floorPass2: CGFloat   // 0..1 staggered floor tile sweep
     let handOpacity: Double
     let handY: CGFloat
     let handOutX: CGFloat
@@ -7079,11 +7082,12 @@ private struct LockerHallwayPhase {
             if cycle < 0.88 { return CGFloat((cycle - 0.22) / 0.66) }
             return CGFloat(max(0.0, 1.0 - (cycle - 0.88) / 0.08))
         }()
-        let hallScale: CGFloat = 1.0 + hallProgress * 0.14
+        let hallScale: CGFloat = 1.08 - hallProgress * 0.135
+        let bodyScale: CGFloat = 0.96 + hallProgress * 0.095
+        let bodyForwardY: CGFloat = -1.0 + hallProgress * 3.8
 
-        let f1 = CGFloat((t / 1.15).truncatingRemainder(dividingBy: 1.0))
-        let floorPass1 = f1 < 0 ? f1 + 1.0 : f1
-        let floorPass2 = (floorPass1 + 0.5).truncatingRemainder(dividingBy: 1.0)
+        let floorPass1 = (hallProgress * 2.0).truncatingRemainder(dividingBy: 1.0)
+        let floorPass2 = ((hallProgress * 2.0) + 0.5).truncatingRemainder(dividingBy: 1.0)
 
         let handOpacity: Double = {
             if cycle < 0.07 { return clamp01(cycle / 0.07) * 0.96 }
@@ -7122,7 +7126,10 @@ private struct LockerHallwayPhase {
             pooled: pooled,
             waddlePhase: waddlePhase,
             waddleEnv: waddleEnv,
+            hallProgress: hallProgress,
             hallScale: hallScale,
+            bodyScale: bodyScale,
+            bodyForwardY: bodyForwardY,
             floorPass1: floorPass1,
             floorPass2: floorPass2,
             handOpacity: handOpacity,
@@ -7163,7 +7170,8 @@ private struct LockerHallwaySceneView: View {
                     waistbandHands(phase: ph)
                 }
                 .frame(width: 120, height: 164)
-                .offset(x: sway * 3.2, y: bob + startleJump)
+                .scaleEffect(ph.bodyScale, anchor: UnitPoint(x: 0.5, y: 148.0 / 164.0))
+                .offset(x: sway * 3.2, y: bob + startleJump + ph.bodyForwardY)
                 .rotationEffect(.degrees(Double(sway) * 4.8), anchor: UnitPoint(x: 0.5, y: 148.0 / 164.0))
             }
             .frame(width: 120, height: 164)
@@ -7215,15 +7223,19 @@ private struct LockerHallwaySceneView: View {
             }
             .stroke(Color.white.opacity(0.68), style: StrokeStyle(lineWidth: 0.95, lineCap: .round))
 
-            // Gliding horizontal corridor floor seams showing forward waddle motion
-            ForEach([ph.floorPass1, ph.floorPass2], id: \.self) { fp in
-                let y = 143.0 + fp * 18.0
-                let halfW = 23.0 + fp * 26.0
-                Path { p in
-                    p.move(to: CGPoint(x: 60.0 - halfW, y: y))
-                    p.addLine(to: CGPoint(x: 60.0 + halfW, y: y))
+            // Floor seams sweep backward (bottom -> horizon) under her shoes as she waddles forward
+            if ph.waddleEnv > 0.01 {
+                ForEach(Array([ph.floorPass1, ph.floorPass2].enumerated()), id: \.offset) { _, fp in
+                    let back = 1.0 - fp
+                    let y = 143.0 + back * 18.0
+                    let halfW = 23.0 + back * 25.5
+                    let alpha = Double(min(1.0, fp * 4.0) * min(1.0, back * 3.0) * 0.72 * ph.waddleEnv)
+                    Path { p in
+                        p.move(to: CGPoint(x: 60.0 - halfW, y: y))
+                        p.addLine(to: CGPoint(x: 60.0 + halfW, y: y))
+                    }
+                    .stroke(Color.white.opacity(alpha), lineWidth: 1.0)
                 }
-                .stroke(Color.white.opacity(Double(min(1.0, fp * 3.0) * (1.0 - fp) * 0.7)), lineWidth: 1.0)
             }
 
             Path { p in
@@ -7242,7 +7254,9 @@ private struct LockerHallwaySceneView: View {
     }
 
     private func bystanderStudents(phase ph: LockerHallwayPhase) -> some View {
-        let passOffset = (ph.hallScale - 1.0) * 26.0
+        let passInward = ph.hallProgress * 6.8
+        let passUp = -ph.hallProgress * 4.2
+        let crowdScale = 1.0 - ph.hallProgress * 0.12
         return ZStack {
             ZStack {
                 Circle().fill(darkFill).overlay(Circle().stroke(Color(white: 0.85), lineWidth: 1.25))
@@ -7266,7 +7280,8 @@ private struct LockerHallwaySceneView: View {
                     .position(x: 31.0, y: 53.6).opacity(ph.phoneFlash)
             }
             .frame(width: 120, height: 164)
-            .offset(x: -passOffset, y: passOffset * 0.45)
+            .scaleEffect(crowdScale, anchor: UnitPoint(x: 20.0 / 120.0, y: 144.0 / 164.0))
+            .offset(x: passInward, y: passUp)
 
             ZStack {
                 Circle().fill(darkFill).overlay(Circle().stroke(Color(white: 0.85), lineWidth: 1.25))
@@ -7290,7 +7305,8 @@ private struct LockerHallwaySceneView: View {
                     .position(x: 89.0, y: 53.6).opacity(ph.phoneFlash)
             }
             .frame(width: 120, height: 164)
-            .offset(x: passOffset, y: passOffset * 0.45)
+            .scaleEffect(crowdScale, anchor: UnitPoint(x: 100.0 / 120.0, y: 144.0 / 164.0))
+            .offset(x: -passInward, y: passUp)
         }
         .compositingGroup()
         .opacity(0.38)
