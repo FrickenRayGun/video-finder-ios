@@ -7194,8 +7194,7 @@ private struct LockerHallwaySceneView: View {
                     pigtailScrunchies
                     knottedLongSleeveShirt(phase: ph, sway: sway)
                     animatedPantsAndPool(phase: ph, sway: sway)
-                    lacedHandsBehindHeadAndEmbarrassed(phase: ph, pink: pink)
-                    skimpySchoolgirlTop(pink: pink)
+                    waistbandHands(phase: ph)
                 }
                 .frame(width: 120, height: 164)
                 .scaleEffect(ph.bodyScale, anchor: UnitPoint(x: 0.5, y: 148.0 / 164.0))
