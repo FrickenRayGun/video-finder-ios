@@ -2082,7 +2082,12 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     @Published var isLandscape = false
     @Published var isTempFastSpeed = false
     @Published var isSettingsMenuOpen = false
+    @Published var isScreenLocked = false
+    @Published var isMomentsOnly = false
+    @Published var loopA: Double? = nil
+    @Published var loopB: Double? = nil
     @Published private(set) var isScrubbing = false
+    private var lastAutoJumpAt: Date = .distantPast
     @Published var errorMessage: String?
     @Published var seekFeedbackText: String?
     @Published var seekFeedbackIsForward = true
@@ -2269,6 +2274,10 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             self.isPiPActive = false
             self.isTempFastSpeed = false
             self.isSettingsMenuOpen = false
+            self.isScreenLocked = false
+            self.isMomentsOnly = false
+            self.loopA = nil
+            self.loopB = nil
             self.aspectFeedbackText = nil
             self.currentTime = request.startTime
             self.duration = 0
@@ -2357,6 +2366,10 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             self.isPiPActive = false
             self.isTempFastSpeed = false
             self.isSettingsMenuOpen = false
+            self.isScreenLocked = false
+            self.isMomentsOnly = false
+            self.loopA = nil
+            self.loopB = nil
             self.isScrubbing = false
             self.errorMessage = nil
             self.seekFeedbackText = nil
@@ -2522,6 +2535,124 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         scheduleAutoHideControls()
     }
 
+    var hasActiveABLoop: Bool {
+        if let a = loopA, let b = loopB, b > a + 0.4 { return true }
+        return false
+    }
+
+    func setScreenLocked(_ locked: Bool) {
+        isScreenLocked = locked
+        if locked {
+            isSettingsMenuOpen = false
+            endTemporaryFastSpeed()
+            showControls = true
+            scheduleAutoHideControls()
+        } else {
+            showControls = true
+            scheduleAutoHideControls()
+        }
+    }
+
+    func toggleMomentsOnly() {
+        let windows = mergedMomentWindows()
+        guard !windows.isEmpty else { return }
+        isMomentsOnly.toggle()
+        if isMomentsOnly {
+            loopA = nil
+            loopB = nil
+            let sec = currentTime
+            let inside = windows.contains { sec >= $0.0 && sec <= $0.1 }
+            if !inside, let first = windows.first {
+                jumpSilently(to: first.0)
+            }
+            if !isPlaying {
+                activatePlaybackAudioSession()
+                player.playImmediately(atRate: playbackRate)
+            }
+        }
+        scheduleAutoHideControls()
+    }
+
+    func setLoopPointA() {
+        let sec = max(0, currentTime)
+        loopA = sec
+        if let b = loopB, b <= sec + 0.4 {
+            loopB = nil
+        }
+        isMomentsOnly = false
+        scheduleAutoHideControls()
+    }
+
+    func setLoopPointB() {
+        let sec = max(0, currentTime)
+        let startA = loopA ?? max(0, sec - 6.0)
+        guard sec > startA + 0.4 else { return }
+        loopA = startA
+        loopB = sec
+        isMomentsOnly = false
+        jumpSilently(to: startA)
+        if !isPlaying {
+            activatePlaybackAudioSession()
+            player.playImmediately(atRate: playbackRate)
+        }
+        scheduleAutoHideControls()
+    }
+
+    func clearABLoop() {
+        loopA = nil
+        loopB = nil
+        isMomentsOnly = false
+        scheduleAutoHideControls()
+    }
+
+    private func mergedMomentWindows() -> [(Double, Double)] {
+        guard let markers = activeRequest?.markers, !markers.isEmpty else { return [] }
+        let sorted = markers.map(\.time).filter { $0.isFinite && $0 >= 0 }.sorted()
+        guard !sorted.isEmpty else { return [] }
+        let cap = duration > 0 ? duration : Double.greatestFiniteMagnitude
+        var windows: [(Double, Double)] = []
+        for t in sorted {
+            let s = max(0.0, t - 4.0)
+            let e = min(cap, t + 8.0)
+            if let last = windows.last, s <= last.1 + 0.5 {
+                windows[windows.count - 1] = (last.0, max(last.1, e))
+            } else {
+                windows.append((s, e))
+            }
+        }
+        return windows
+    }
+
+    private func jumpSilently(to seconds: Double) {
+        let clamped = max(0.0, seconds)
+        lastAutoJumpAt = Date()
+        let target = CMTime(seconds: clamped, preferredTimescale: 600)
+        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+        currentTime = clamped
+    }
+
+    private func handlePlaybackAutomation(at sec: Double) {
+        guard Date().timeIntervalSince(lastAutoJumpAt) >= 0.45 else { return }
+        if let a = loopA, let b = loopB, b > a + 0.4 {
+            if sec >= b || sec < a - 0.6 {
+                jumpSilently(to: a)
+            }
+            return
+        }
+        if isMomentsOnly {
+            let windows = mergedMomentWindows()
+            guard !windows.isEmpty else {
+                isMomentsOnly = false
+                return
+            }
+            let inWindow = windows.contains { sec >= $0.0 - 0.35 && sec <= $0.1 }
+            if !inWindow {
+                let next = windows.first { $0.0 > sec } ?? windows[0]
+                jumpSilently(to: next.0)
+            }
+        }
+    }
+
     func setAspectFill(_ fill: Bool, showBadge: Bool = false) {
         guard isAspectFill != fill || !showBadge else { return }
         isAspectFill = fill
@@ -2608,6 +2739,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             let sec = CMTimeGetSeconds(time)
             if sec.isFinite && sec >= 0 {
                 self.currentTime = sec
+                self.handlePlaybackAutomation(at: sec)
                 // Auto-sync remote playback position back to WKWebView every ~5s.
                 if self.activeRequest?.isLocalOfflineFile == false, abs(sec - self.lastSyncedWebTime) >= 5.0 {
                     self.lastSyncedWebTime = sec
@@ -3050,9 +3182,14 @@ struct NativePlayerOverlayView: View {
                 // Native UIKit gesture surface: tap/double-tap seek, hold-for-2x speed, pinch-to-zoom Fit/Fill.
                 PlayerGestureOverlay(
                     onTap: { location, size in
-                        handleSurfaceTap(at: location, in: size)
+                        if controller.isScreenLocked {
+                            controller.toggleControls()
+                        } else {
+                            handleSurfaceTap(at: location, in: size)
+                        }
                     },
                     onLongPressChanged: { active in
+                        guard !controller.isScreenLocked else { return }
                         if active {
                             pendingSingleTap?.cancel()
                             pendingSingleTap = nil
@@ -3062,6 +3199,7 @@ struct NativePlayerOverlayView: View {
                         }
                     },
                     onPinchZoom: { fill in
+                        guard !controller.isScreenLocked else { return }
                         controller.setAspectFill(fill, showBadge: true)
                     }
                 )
@@ -3111,8 +3249,33 @@ struct NativePlayerOverlayView: View {
                         .allowsHitTesting(false)
                 }
 
+                // Floating unlock pill when Screen Lock is active.
+                if controller.isScreenLocked && controller.showControls && controller.errorMessage == nil {
+                    VStack {
+                        Spacer()
+                        Button {
+                            controller.setScreenLocked(false)
+                        } label: {
+                            HStack(spacing: 7) {
+                                Image(systemName: "lock.fill")
+                                    .font(.system(size: 13, weight: .bold))
+                                Text("Screen Locked • Tap to Unlock")
+                                    .font(.caption.weight(.bold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(Color.black.opacity(0.76), in: Capsule())
+                            .overlay(Capsule().stroke(Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0).opacity(0.65), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.bottom, 30)
+                    }
+                    .transition(.opacity)
+                }
+
                 // Main YouTube iOS-style translucent scrim + controls.
-                if controller.showControls && controller.errorMessage == nil && !controller.isTempFastSpeed {
+                if controller.showControls && controller.errorMessage == nil && !controller.isTempFastSpeed && !controller.isScreenLocked {
                     ZStack {
                         Color.black.opacity(0.36)
                             .ignoresSafeArea()
@@ -3228,7 +3391,7 @@ struct NativePlayerOverlayView: View {
             .simultaneousGesture(
                 DragGesture(minimumDistance: 24)
                     .onChanged { value in
-                        guard !controller.isScrubbing, !controller.isTempFastSpeed, !controller.isSettingsMenuOpen else { return }
+                        guard !controller.isScrubbing, !controller.isTempFastSpeed, !controller.isSettingsMenuOpen, !controller.isScreenLocked else { return }
                         let dy = value.translation.height
                         let dx = abs(value.translation.width)
                         if dy > 0 && dy > dx * 1.4 {
@@ -3303,6 +3466,73 @@ struct NativePlayerOverlayView: View {
                                     .padding(.horizontal, 14)
                                     .frame(height: 34)
                                     .background(selected ? finderPink : Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            Divider().overlay(Color.white.opacity(0.12))
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("HIGHLIGHTS & A-B LOOP")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white.opacity(0.6))
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        if let markers = activeReq?.markers, !markers.isEmpty {
+                            Button {
+                                controller.toggleMomentsOnly()
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "sparkles")
+                                    Text("Moments (\(markers.count))")
+                                }
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(controller.isMomentsOnly ? .black : .white)
+                                .padding(.horizontal, 12)
+                                .frame(height: 34)
+                                .background(controller.isMomentsOnly ? finderPink : Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        Button {
+                            controller.setLoopPointA()
+                        } label: {
+                            Text(controller.loopA.map { "A: \(formatTime($0))" } ?? "Set A")
+                                .font(.caption.weight(.bold).monospacedDigit())
+                                .foregroundStyle(controller.loopA != nil ? .black : .white)
+                                .padding(.horizontal, 12)
+                                .frame(height: 34)
+                                .background(controller.loopA != nil ? finderPink : Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            controller.setLoopPointB()
+                        } label: {
+                            Text(controller.loopB.map { "B: \(formatTime($0))" } ?? "Set B")
+                                .font(.caption.weight(.bold).monospacedDigit())
+                                .foregroundStyle(controller.loopB != nil ? .black : .white)
+                                .padding(.horizontal, 12)
+                                .frame(height: 34)
+                                .background(controller.loopB != nil ? finderPink : Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                        }
+                        .buttonStyle(.plain)
+
+                        if controller.isMomentsOnly || controller.loopA != nil || controller.loopB != nil {
+                            Button {
+                                controller.clearABLoop()
+                            } label: {
+                                Text("Clear")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 12)
+                                    .frame(height: 34)
+                                    .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
                             }
                             .buttonStyle(.plain)
                         }
@@ -3447,6 +3677,16 @@ struct NativePlayerOverlayView: View {
                 .padding(.horizontal, 9)
                 .frame(height: 30)
                 .background(Color.black.opacity(0.55), in: Capsule())
+            }
+
+            Button {
+                controller.setScreenLocked(true)
+            } label: {
+                Image(systemName: "lock.open")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .contentShape(Circle())
             }
 
             Button {
