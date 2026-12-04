@@ -267,6 +267,36 @@ struct VideoTimelineMarker: Equatable {
     let kind: String
 }
 
+struct StoryboardSpriteMeta: Decodable {
+    let tileW: Int
+    let tileH: Int
+    let cols: Int
+    let rows: Int
+    let count: Int
+    let interval: Double
+}
+
+struct StoryboardSpriteData {
+    let meta: StoryboardSpriteMeta
+    let image: UIImage
+
+    func tile(for seconds: Double) -> UIImage? {
+        guard meta.count > 0, meta.cols > 0, meta.tileW > 0, meta.tileH > 0, let cg = image.cgImage else {
+            return nil
+        }
+        let step = max(0.5, meta.interval)
+        let idx = min(meta.count - 1, max(0, Int(floor(max(0, seconds) / step))))
+        let col = idx % meta.cols
+        let row = idx / meta.cols
+        let rect = CGRect(x: col * meta.tileW, y: row * meta.tileH, width: meta.tileW, height: meta.tileH)
+        guard rect.maxX <= CGFloat(cg.width) && rect.maxY <= CGFloat(cg.height),
+              let cropped = cg.cropping(to: rect) else {
+            return nil
+        }
+        return UIImage(cgImage: cropped)
+    }
+}
+
 struct NativeVideoRequest: Equatable {
     let id = UUID()
     let url: URL
@@ -2086,8 +2116,11 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     @Published var isMomentsOnly = false
     @Published var loopA: Double? = nil
     @Published var loopB: Double? = nil
+    @Published var storyboardSprite: StoryboardSpriteData? = nil
+    @Published var isGrabbingFrame = false
     @Published private(set) var isScrubbing = false
     private var lastAutoJumpAt: Date = .distantPast
+    private var spriteLoadTask: Task<Void, Never>? = nil
     @Published var errorMessage: String?
     @Published var seekFeedbackText: String?
     @Published var seekFeedbackIsForward = true
@@ -2278,7 +2311,12 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             self.isMomentsOnly = false
             self.loopA = nil
             self.loopB = nil
+            self.spriteLoadTask?.cancel()
+            self.spriteLoadTask = nil
+            self.storyboardSprite = nil
+            self.isGrabbingFrame = false
             self.aspectFeedbackText = nil
+            self.loadStoryboardSprite(for: request)
             self.currentTime = request.startTime
             self.duration = 0
             self.bufferedDuration = 0
@@ -2370,6 +2408,10 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             self.isMomentsOnly = false
             self.loopA = nil
             self.loopB = nil
+            self.spriteLoadTask?.cancel()
+            self.spriteLoadTask = nil
+            self.storyboardSprite = nil
+            self.isGrabbingFrame = false
             self.isScrubbing = false
             self.errorMessage = nil
             self.seekFeedbackText = nil
@@ -2603,6 +2645,107 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         loopB = nil
         isMomentsOnly = false
         scheduleAutoHideControls()
+    }
+
+    private func videoIdentifier(from url: URL) -> String? {
+        let comps = url.pathComponents
+        if let idx = comps.firstIndex(of: "video"), idx + 1 < comps.count {
+            let vid = comps[idx + 1]
+            return vid.isEmpty ? nil : vid
+        }
+        return nil
+    }
+
+    private func serverOrigin(from url: URL) -> String? {
+        guard let scheme = url.scheme, let host = url.host else { return nil }
+        if let port = url.port {
+            return "\(scheme)://\(host):\(port)"
+        }
+        return "\(scheme)://\(host)"
+    }
+
+    private func loadStoryboardSprite(for request: NativeVideoRequest) {
+        guard !request.isLocalOfflineFile,
+              let vid = videoIdentifier(from: request.url),
+              let origin = serverOrigin(from: request.url),
+              let metaURL = URL(string: "\(origin)/thumb/\(vid)?sprite=meta"),
+              let imgURL = URL(string: "\(origin)/thumb/\(vid)?sprite=1") else {
+            return
+        }
+        let reqID = request.id
+        let headers = request.headers
+        spriteLoadTask?.cancel()
+        spriteLoadTask = Task.detached(priority: .utility) { [weak self] in
+            var metaReq = URLRequest(url: metaURL)
+            metaReq.timeoutInterval = 35
+            for (k, v) in headers { metaReq.setValue(v, forHTTPHeaderField: k) }
+            guard let (metaData, metaResp) = try? await URLSession.shared.data(for: metaReq),
+                  let httpMeta = metaResp as? HTTPURLResponse, httpMeta.statusCode == 200,
+                  let meta = try? JSONDecoder().decode(StoryboardSpriteMeta.self, from: metaData),
+                  !Task.isCancelled else {
+                return
+            }
+            var imgReq = URLRequest(url: imgURL)
+            imgReq.timeoutInterval = 35
+            for (k, v) in headers { imgReq.setValue(v, forHTTPHeaderField: k) }
+            guard let (imgData, imgResp) = try? await URLSession.shared.data(for: imgReq),
+                  let httpImg = imgResp as? HTTPURLResponse, httpImg.statusCode == 200,
+                  let image = UIImage(data: imgData),
+                  !Task.isCancelled else {
+                return
+            }
+            await MainActor.run {
+                guard let self = self, self.activeRequest?.id == reqID else { return }
+                self.storyboardSprite = StoryboardSpriteData(meta: meta, image: image)
+            }
+        }
+    }
+
+    func showTransientFeedback(_ text: String) {
+        aspectFeedbackText = text
+        aspectFeedbackWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.aspectFeedbackText = nil
+        }
+        aspectFeedbackWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: item)
+    }
+
+    func grabCurrentFrameToPosts() {
+        guard !isGrabbingFrame,
+              let req = activeRequest,
+              !req.isLocalOfflineFile,
+              let vid = videoIdentifier(from: req.url),
+              let origin = serverOrigin(from: req.url),
+              let endpoint = URL(string: "\(origin)/api/video/frame-grab") else {
+            return
+        }
+        let sec = max(0, currentTime)
+        isGrabbingFrame = true
+        setSettingsMenuOpen(false)
+        showTransientFeedback("Saving frame to Posts...")
+
+        var urlReq = URLRequest(url: endpoint)
+        urlReq.httpMethod = "POST"
+        urlReq.timeoutInterval = 25
+        urlReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        urlReq.setValue(origin, forHTTPHeaderField: "Origin")
+        for (k, v) in req.headers { urlReq.setValue(v, forHTTPHeaderField: k) }
+        urlReq.httpBody = try? JSONSerialization.data(withJSONObject: ["id": vid, "time": sec])
+
+        Task.detached { [weak self] in
+            var msg = "Frame grab failed"
+            if let (_, resp) = try? await URLSession.shared.data(for: urlReq),
+               let http = resp as? HTTPURLResponse,
+               (200...299).contains(http.statusCode) {
+                msg = "Saved frame to Posts"
+            }
+            await MainActor.run {
+                guard let self = self else { return }
+                self.isGrabbingFrame = false
+                self.showTransientFeedback(msg)
+            }
+        }
     }
 
     private func mergedMomentWindows() -> [(Double, Double)] {
@@ -3541,6 +3684,24 @@ struct NativePlayerOverlayView: View {
             }
 
             if let req = activeReq {
+                if !req.isLocalOfflineFile {
+                    Button {
+                        controller.grabCurrentFrameToPosts()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "camera.viewfinder")
+                            Text(controller.isGrabbingFrame ? "Saving Frame..." : "Grab Frame to Posts")
+                            Spacer()
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.white)
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(controller.isGrabbingFrame)
+                }
+
                 Divider().overlay(Color.white.opacity(0.12))
 
                 VStack(spacing: 6) {
@@ -3827,6 +3988,7 @@ struct NativePlayerOverlayView: View {
                 bufferedTime: controller.bufferedDuration,
                 duration: controller.duration,
                 markers: controller.activeRequest?.markers ?? [],
+                sprite: controller.storyboardSprite,
                 formatTime: formatTime,
                 onScrubStart: { controller.beginScrubbing() },
                 onScrubChange: { controller.updateScrubbing(to: $0) },
@@ -4018,6 +4180,7 @@ struct ScrubProgressBar: View {
     let bufferedTime: Double
     let duration: Double
     let markers: [VideoTimelineMarker]
+    var sprite: StoryboardSpriteData? = nil
     let formatTime: (Double) -> String
     let onScrubStart: () -> Void
     let onScrubChange: (Double) -> Void
@@ -4043,15 +4206,37 @@ struct ScrubProgressBar: View {
 
             ZStack(alignment: .leading) {
                 if isDragging && duration > 0 {
-                    Text(formatTime(currentTime))
-                        .font(.caption.weight(.bold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color.black.opacity(0.85), in: Capsule())
-                        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.5))
-                        .position(x: pillCenterX, y: -18)
+                    if let tile = sprite?.tile(for: currentTime) {
+                        let cardX = min(max(68, width * progress), max(68, width - 68))
+                        VStack(spacing: 4) {
+                            Image(uiImage: tile)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(width: 128, height: 72)
+                                .background(Color.black)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.28), lineWidth: 1))
+                                .shadow(color: .black.opacity(0.65), radius: 8, y: 3)
+                            Text(formatTime(currentTime))
+                                .font(.caption2.weight(.bold).monospacedDigit())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.black.opacity(0.86), in: Capsule())
+                        }
+                        .position(x: cardX, y: -56)
                         .allowsHitTesting(false)
+                    } else {
+                        Text(formatTime(currentTime))
+                            .font(.caption.weight(.bold).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.black.opacity(0.85), in: Capsule())
+                            .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.5))
+                            .position(x: pillCenterX, y: -18)
+                            .allowsHitTesting(false)
+                    }
                 }
 
                 Capsule()
