@@ -2363,6 +2363,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     private var hasSeenLandscapeDeviceOrientation = false
     private var orientationApplied = false
     private var openedAt: Date = .distantPast
+    private var fallbackAttemptedForCurrentRequest = false
     private var deviceOrientationObserver: NSObjectProtocol?
     private var audioInterruptionObserver: NSObjectProtocol?
     private var playerObservations: [NSKeyValueObservation] = []
@@ -2518,6 +2519,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
 
             self.activeRequest = request
             self.openedAt = Date()
+            self.fallbackAttemptedForCurrentRequest = false
             self.isPortraitVideo = request.isPortraitVideo
             let devOrient = UIDevice.current.orientation
             self.hasSeenLandscapeDeviceOrientation = (devOrient == .landscapeLeft || devOrient == .landscapeRight)
@@ -3171,6 +3173,31 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                     self.errorMessage = nil
                     self.updateNowPlayingInfo()
                 case .failed:
+                    if !self.fallbackAttemptedForCurrentRequest, let req = self.activeRequest, !req.isLocalOfflineFile {
+                        self.fallbackAttemptedForCurrentRequest = true
+                        let rawPath = req.url.path
+                        if let match = rawPath.range(of: #"^/video/([^/?#]+)"#, options: .regularExpression) {
+                            let videoId = String(rawPath[match].dropFirst("/video/".count))
+                            var comps = URLComponents(url: req.url, resolvingAgainstBaseURL: false)
+                            comps?.path = "/video-hls/\(videoId)/index.m3u8"
+                            if let hlsURL = comps?.url, hlsURL != req.url {
+                                let opts: [String: Any]? = !req.headers.isEmpty ? ["AVURLAssetHTTPHeaderFieldsKey": req.headers] : nil
+                                let hlsItem = AVPlayerItem(asset: AVURLAsset(url: hlsURL, options: opts))
+                                hlsItem.preferredForwardBufferDuration = 12
+                                self.clearItemObservers()
+                                self.observeItem(hlsItem)
+                                self.player.replaceCurrentItem(with: hlsItem)
+                                if self.currentTime > 0.5 {
+                                    self.player.seek(to: CMTime(seconds: self.currentTime, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                                        self?.player.playImmediately(atRate: self?.playbackRate ?? 1.0)
+                                    }
+                                } else {
+                                    self.player.playImmediately(atRate: self.playbackRate)
+                                }
+                                return
+                            }
+                        }
+                    }
                     self.isBuffering = false
                     self.isPlaying = false
                     self.showControls = true
