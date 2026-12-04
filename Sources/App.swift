@@ -1489,10 +1489,10 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             if ((video.dataset && video.dataset.vfBypassNative === '1') || video.getAttribute('data-vf-bypass-native') === '1') {
               return true;
             }
-            if (video.classList.contains('hover-video') || video.classList.contains('yt-short-video')) {
+            if (video.classList.contains('hover-video') || video.classList.contains('yt-short-video') || video.classList.contains('vf-miniplayer-video')) {
               return true;
             }
-            if (video.closest && video.closest('.thumb, .yt-thumb, .yt-home-short-poster, .peek-media, .nested-peek, .highlight-card, .yt-short-frame, .preview-card, .duplicate-card')) {
+            if (video.closest && video.closest('#vfMiniplayer, .vf-miniplayer, .thumb, .yt-thumb, .yt-home-short-poster, .peek-media, .nested-peek, .highlight-card, .yt-short-frame, .preview-card, .duplicate-card')) {
               return true;
             }
             if (video.classList.contains('preview-player')) {
@@ -1517,7 +1517,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
               const modalOpen = Boolean(document.querySelector('dialog[open]'));
               window.webkit.messageHandlers.uiState.postMessage({
                 guideOpen: guideOpen,
-                disablePullRefresh: guideOpen || page === 'shorts' || page === 'duplicates' || modalOpen
+                disablePullRefresh: guideOpen || page === 'shorts' || page === 'duplicates' || page === 'watch' || modalOpen
               });
             } catch (_) {}
           }
