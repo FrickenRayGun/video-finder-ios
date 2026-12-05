@@ -8320,9 +8320,13 @@ private struct AirplaneChallengeSceneView: View {
 
     var body: some View {
         TimelineView(.animation) { timeline in
-            let pose = AirplaneChallengeTiming.sample(elapsed: max(0, timeline.date.timeIntervalSince(startedAt)))
+            let elapsed = max(0, timeline.date.timeIntervalSince(startedAt))
+            let pose = AirplaneChallengeTiming.sample(elapsed: elapsed)
             ZStack {
-                yankCues(pose)
+                stageBackdrop(elapsed)
+
+                ZStack {
+                    yankCues(pose)
                 kickArcs(pose)
 
                 ZStack {
@@ -8354,19 +8358,175 @@ private struct AirplaneChallengeSceneView: View {
                     opacity: pose.poolOpacity
                 )
 
-                MinimalHandsPair(
-                    leftX: 32.5,
-                    rightX: 87.5,
-                    y: 75,
-                    leftOffset: CGSize(width: pose.handsOffsetX, height: pose.handsOffsetY),
-                    rightOffset: CGSize(width: -pose.handsOffsetX, height: pose.handsOffsetY)
-                )
-                .opacity(pose.handsOpacity)
+                    MinimalHandsPair(
+                        leftX: 32.5,
+                        rightX: 87.5,
+                        y: 75,
+                        leftOffset: CGSize(width: pose.handsOffsetX, height: pose.handsOffsetY),
+                        rightOffset: CGSize(width: -pose.handsOffsetX, height: pose.handsOffsetY)
+                    )
+                    .opacity(pose.handsOpacity)
+                }
+                .frame(width: 120, height: 164)
+                .scaleEffect(0.84, anchor: UnitPoint(x: 0.5, y: 10.0 / 164.0))
+
+                stageAudienceForeground(elapsed)
             }
             .frame(width: 120, height: 164)
+            .clipped()
         }
         .onAppear { startedAt = Date() }
         .onChange(of: variant) { _ in startedAt = Date() }
+    }
+
+    private func stageBackdrop(_ elapsed: Double) -> some View {
+        let spotOp = 0.16 + 0.11 * (0.5 + 0.5 * sin(elapsed * 2.4))
+        return ZStack {
+            Path { p in
+                p.move(to: CGPoint(x: 36, y: 6)); p.addLine(to: CGPoint(x: 84, y: 6))
+                p.addLine(to: CGPoint(x: 112, y: 138)); p.addLine(to: CGPoint(x: 8, y: 138)); p.closeSubpath()
+            }
+            .fill(pink.opacity(spotOp))
+
+            Path { p in
+                p.move(to: CGPoint(x: 0, y: 6)); p.addLine(to: CGPoint(x: 13, y: 6))
+                p.addCurve(to: CGPoint(x: 8, y: 136), control1: CGPoint(x: 9, y: 46), control2: CGPoint(x: 12, y: 92))
+                p.addLine(to: CGPoint(x: 0, y: 136)); p.closeSubpath()
+                p.move(to: CGPoint(x: 120, y: 6)); p.addLine(to: CGPoint(x: 107, y: 6))
+                p.addCurve(to: CGPoint(x: 112, y: 136), control1: CGPoint(x: 111, y: 46), control2: CGPoint(x: 108, y: 92))
+                p.addLine(to: CGPoint(x: 120, y: 136)); p.closeSubpath()
+            }
+            .fill(Color(red: 19.0 / 255.0, green: 14.0 / 255.0, blue: 22.0 / 255.0).opacity(0.88))
+            .overlay(
+                Path { p in
+                    p.move(to: CGPoint(x: 13, y: 6)); p.addCurve(to: CGPoint(x: 8, y: 136), control1: CGPoint(x: 9, y: 46), control2: CGPoint(x: 12, y: 92))
+                    p.move(to: CGPoint(x: 107, y: 6)); p.addCurve(to: CGPoint(x: 112, y: 136), control1: CGPoint(x: 111, y: 46), control2: CGPoint(x: 108, y: 92))
+                }.stroke(pink.opacity(0.42), lineWidth: 1.15)
+            )
+
+            Path { p in p.move(to: CGPoint(x: 4, y: 4.5)); p.addLine(to: CGPoint(x: 116, y: 4.5)) }
+                .stroke(Color.white.opacity(0.36), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            ForEach([CGFloat(34.0), CGFloat(60.0), CGFloat(86.0)], id: \.self) { lx in
+                Capsule().fill(pink.opacity(0.85)).frame(width: 7.5, height: 3.4).position(x: lx, y: 6.2)
+            }
+
+            Path { p in
+                p.move(to: CGPoint(x: 10, y: 124)); p.addLine(to: CGPoint(x: 110, y: 124))
+                p.addLine(to: CGPoint(x: 120, y: 139)); p.addLine(to: CGPoint(x: 0, y: 139)); p.closeSubpath()
+            }
+            .fill(Color(red: 18.0 / 255.0, green: 16.0 / 255.0, blue: 22.0 / 255.0).opacity(0.92))
+            .overlay(
+                Path { p in
+                    p.move(to: CGPoint(x: 10, y: 124)); p.addLine(to: CGPoint(x: 110, y: 124))
+                    p.move(to: CGPoint(x: 34, y: 124)); p.addLine(to: CGPoint(x: 22, y: 139))
+                    p.move(to: CGPoint(x: 60, y: 124)); p.addLine(to: CGPoint(x: 60, y: 139))
+                    p.move(to: CGPoint(x: 86, y: 124)); p.addLine(to: CGPoint(x: 98, y: 139))
+                }.stroke(Color.white.opacity(0.24), lineWidth: 1.0)
+            )
+            Path { p in p.move(to: CGPoint(x: 0, y: 139)); p.addLine(to: CGPoint(x: 120, y: 139)) }
+                .stroke(pink.opacity(0.82), lineWidth: 1.8)
+        }
+    }
+
+    private func stageAudienceForeground(_ elapsed: Double) -> some View {
+        let laughEnv = min(1.0, max(0.0, (elapsed - 0.42) / 0.16))
+        let bobA = CGFloat(-abs(sin(elapsed * 13.0))) * 2.5 * CGFloat(laughEnv)
+        let tiltA = sin(elapsed * 13.0) * 3.0 * laughEnv
+        let bobB = CGFloat(-abs(sin(elapsed * 12.0 + 1.1))) * 2.6 * CGFloat(laughEnv)
+        let tiltB = -sin(elapsed * 12.0 + 1.1) * 3.0 * laughEnv
+        let bobC = CGFloat(-abs(sin(elapsed * 14.0 + 0.5))) * 2.2 * CGFloat(laughEnv)
+        let recOn = sin(elapsed * 7.0) > 0
+
+        let lp1 = ((elapsed + 0.1).truncatingRemainder(dividingBy: 1.3)) / 1.3
+        let lp2 = ((elapsed + 0.7).truncatingRemainder(dividingBy: 1.3)) / 1.3
+        let laughOp1 = laughEnv * sin(lp1 * .pi)
+        let laughOp2 = laughEnv * sin(lp2 * .pi)
+
+        let f1p = (elapsed.truncatingRemainder(dividingBy: 1.5)) / 1.5
+        let f2p = ((elapsed + 0.55).truncatingRemainder(dividingBy: 1.7)) / 1.7
+        let f3p = ((elapsed + 1.05).truncatingRemainder(dividingBy: 1.9)) / 1.9
+        let f1 = (f1p > 0.12 && f1p < 0.34) ? laughEnv * sin(((f1p - 0.12) / 0.22) * .pi) : 0.0
+        let f2 = (f2p > 0.12 && f2p < 0.34) ? laughEnv * sin(((f2p - 0.12) / 0.22) * .pi) : 0.0
+        let f3 = (f3p > 0.12 && f3p < 0.34) ? laughEnv * sin(((f3p - 0.12) / 0.22) * .pi) : 0.0
+        let audFill = Color(red: 14.0 / 255.0, green: 14.0 / 255.0, blue: 19.0 / 255.0)
+
+        func spectator(cx: CGFloat, cy: CGFloat, r: CGFloat) -> some View {
+            ZStack {
+                Path { p in
+                    p.move(to: CGPoint(x: cx - r * 2.0, y: 164))
+                    p.addQuadCurve(to: CGPoint(x: cx + r * 2.0, y: 164), control: CGPoint(x: cx, y: cy + r * 0.8))
+                    p.closeSubpath()
+                }
+                .fill(audFill)
+                .overlay(
+                    Path { p in
+                        p.move(to: CGPoint(x: cx - r * 1.9, y: 164))
+                        p.addQuadCurve(to: CGPoint(x: cx + r * 1.9, y: 164), control: CGPoint(x: cx, y: cy + r * 0.9))
+                    }.stroke(Color.white.opacity(0.62), lineWidth: 1.2)
+                )
+                Circle().fill(audFill).overlay(Circle().stroke(pink.opacity(0.75), lineWidth: 1.15))
+                    .frame(width: r * 2.0, height: r * 2.0).position(x: cx, y: cy)
+            }
+        }
+
+        func phone(x: CGFloat, y: CGFloat, tilt: Double) -> some View {
+            ZStack {
+                RoundedRectangle(cornerRadius: 1.1).fill(audFill)
+                    .overlay(RoundedRectangle(cornerRadius: 1.1).fill(pink.opacity(0.45)))
+                    .overlay(RoundedRectangle(cornerRadius: 1.1).stroke(pink, lineWidth: 1.15))
+                    .frame(width: 5.2, height: 8.2)
+                Circle().fill(Color.white.opacity(recOn ? 0.95 : 0.25))
+                    .frame(width: 1.8, height: 1.8).offset(x: 1.0, y: -2.0)
+            }
+            .rotationEffect(.degrees(tilt))
+            .position(x: x, y: y)
+        }
+
+        return ZStack {
+            ZStack {
+                spectator(cx: 12, cy: 149, r: 4.5)
+                spectator(cx: 35, cy: 151, r: 4.6)
+                Path { p in p.move(to: CGPoint(x: 16, y: 154)); p.addLine(to: CGPoint(x: 22, y: 140)) }
+                    .stroke(Color.white.opacity(0.68), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+                phone(x: 22.5, y: 137.5, tilt: 12)
+            }
+            .offset(y: bobA)
+            .rotationEffect(.degrees(tiltA), anchor: UnitPoint(x: 26.0 / 120.0, y: 1.0))
+
+            ZStack {
+                spectator(cx: 60, cy: 152.5, r: 4.7)
+                phone(x: 60, y: 141.5, tilt: 0)
+            }
+            .offset(y: bobC)
+
+            ZStack {
+                spectator(cx: 85, cy: 151, r: 4.6)
+                spectator(cx: 108, cy: 149, r: 4.5)
+                Path { p in p.move(to: CGPoint(x: 104, y: 154)); p.addLine(to: CGPoint(x: 98, y: 140)) }
+                    .stroke(Color.white.opacity(0.68), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+                phone(x: 97.5, y: 137.5, tilt: -12)
+            }
+            .offset(y: bobB)
+            .rotationEffect(.degrees(tiltB), anchor: UnitPoint(x: 94.0 / 120.0, y: 1.0))
+
+            Text("HA")
+                .font(.system(size: 6.5, weight: .black, design: .rounded))
+                .foregroundStyle(pink)
+                .position(x: 16, y: 141 - CGFloat(lp1 * 12.0))
+                .opacity(laughOp1)
+            Text("HA")
+                .font(.system(size: 6.5, weight: .black, design: .rounded))
+                .foregroundStyle(.white)
+                .position(x: 104, y: 141 - CGFloat(lp2 * 12.0))
+                .opacity(laughOp2)
+
+            Image(systemName: "sparkle").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                .position(x: 22.5, y: 136).scaleEffect(0.3 + 0.85 * f1).opacity(f1)
+            Image(systemName: "sparkle").font(.system(size: 10, weight: .bold)).foregroundStyle(pink)
+                .position(x: 97.5, y: 136).scaleEffect(0.3 + 0.85 * f2).opacity(f2)
+            Image(systemName: "sparkle").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
+                .position(x: 60, y: 139.5).scaleEffect(0.3 + 0.8 * f3).opacity(f3)
+        }
     }
 
     private func yankCues(_ pose: AirplaneChallengeTiming) -> some View {
@@ -9726,16 +9886,10 @@ private struct AnklePoolStandoutSceneView: View {
                 }
                 .compositingGroup().opacity(0.62)
 
-                ZStack {
-                    Ellipse().fill(pink.opacity(0.24)).frame(width: 9.0, height: 6.5).position(x: 60, y: 88.8)
-                    Path { p in
-                        p.move(to: CGPoint(x: 58.6, y: 86.2)); p.addQuadCurve(to: CGPoint(x: 60.0, y: 91.8), control: CGPoint(x: 58.4, y: 89.2))
-                        p.move(to: CGPoint(x: 61.4, y: 86.2)); p.addQuadCurve(to: CGPoint(x: 60.0, y: 91.8), control: CGPoint(x: 61.6, y: 89.2))
-                        p.move(to: CGPoint(x: 60.0, y: 86.4)); p.addLine(to: CGPoint(x: 60.0, y: 91.6))
-                    }
-                    .stroke(pink.opacity(0.92), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+                Path { p in
+                    p.move(to: CGPoint(x: 60.0, y: 87.0)); p.addLine(to: CGPoint(x: 60.0, y: 91.2))
                 }
-                .opacity(Double(ya.afterEnv))
+                .stroke(Color.white.opacity(0.62), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
 
                 Circle().stroke(pink, lineWidth: 1.2).frame(width: 4.4, height: 4.4).position(x: 53.2, y: 28.2)
                 Circle().stroke(pink, lineWidth: 1.2).frame(width: 4.4, height: 4.4).position(x: 66.8, y: 28.2)
