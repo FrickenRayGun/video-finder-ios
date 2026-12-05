@@ -9110,9 +9110,27 @@ private struct AnklePoolStandoutSceneView: View {
                     .frame(width: 320, height: 320)
                     .clipped()
                 case .afroHoldup:
-                    afroHoldupScene(t: t)
+                    ZStack {
+                        fullBleedCityBlockBackdrop(t: t)
+                        afroHoldupScene(t: t)
+                            .frame(width: 120, height: 164)
+                            .scaleEffect(1.02)
+                            .position(x: 160, y: 162)
+                        fullBleedGymForeground(t: t)
+                    }
+                    .frame(width: 320, height: 320)
+                    .clipped()
                 case .afroTwerk:
-                    afroTwerkScene(t: t)
+                    ZStack {
+                        fullBleedCityBlockBackdrop(t: t)
+                        afroTwerkScene(t: t)
+                            .frame(width: 120, height: 164)
+                            .scaleEffect(1.02)
+                            .position(x: 160, y: 162)
+                        fullBleedGymForeground(t: t)
+                    }
+                    .frame(width: 320, height: 320)
+                    .clipped()
                 default:
                     ZStack {
                         fullBleedMarketBackdrop(t: t)
@@ -10601,6 +10619,138 @@ private struct AnklePoolStandoutSceneView: View {
                 .position(x: 18, y: 42).scaleEffect(0.3 + 0.8 * f3).opacity(f3)
         }
     }
+    private func fullBleedCityBlockBackdrop(t: Double) -> some View {
+        let stars: [(CGFloat, CGFloat)] = [
+            (114.0, 22.0), (136.0, 36.0), (196.0, 18.0),
+            (212.0, 40.0), (64.0, 24.0), (268.0, 26.0)
+        ]
+        let winSpecs: [(CGFloat, CGFloat)] = [
+            (17.0, 77.0), (51.0, 93.0), (82.5, 106.5),
+            (17.0, 123.0), (51.0, 137.0), (82.5, 148.5),
+            (303.0, 77.0), (269.0, 93.0), (237.5, 106.5),
+            (303.0, 123.0), (269.0, 137.0), (237.5, 148.5)
+        ]
+        return ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 11.0 / 255.0, green: 10.0 / 255.0, blue: 20.0 / 255.0),
+                    Color(red: 19.0 / 255.0, green: 14.0 / 255.0, blue: 29.0 / 255.0),
+                    Color(red: 10.0 / 255.0, green: 10.0 / 255.0, blue: 15.0 / 255.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            ForEach(0..<stars.count, id: \.self) { idx in
+                Circle().fill(Color.white.opacity(0.48))
+                    .frame(width: 2.0, height: 2.0)
+                    .position(x: stars[idx].0, y: stars[idx].1)
+            }
+            ZStack {
+                Circle()
+                    .fill(pink.opacity(0.32))
+                    .overlay(Circle().stroke(pink.opacity(0.82), lineWidth: 1.1))
+                    .frame(width: 14, height: 14)
+                    .position(x: 180, y: 26)
+                Circle()
+                    .fill(Color(red: 13.0 / 255.0, green: 11.0 / 255.0, blue: 22.0 / 255.0))
+                    .frame(width: 12, height: 12)
+                    .position(x: 184, y: 23)
+            }
+
+            Path { p in
+                p.move(to: CGPoint(x: 98, y: 94)); p.addLine(to: CGPoint(x: 98, y: 62)); p.addLine(to: CGPoint(x: 114, y: 62))
+                p.addLine(to: CGPoint(x: 114, y: 54)); p.addLine(to: CGPoint(x: 132, y: 54)); p.addLine(to: CGPoint(x: 132, y: 70))
+                p.addLine(to: CGPoint(x: 146, y: 70)); p.addLine(to: CGPoint(x: 146, y: 48)); p.addLine(to: CGPoint(x: 168, y: 48))
+                p.addLine(to: CGPoint(x: 168, y: 66)); p.addLine(to: CGPoint(x: 184, y: 66)); p.addLine(to: CGPoint(x: 184, y: 56))
+                p.addLine(to: CGPoint(x: 204, y: 56)); p.addLine(to: CGPoint(x: 204, y: 68)); p.addLine(to: CGPoint(x: 222, y: 68))
+                p.addLine(to: CGPoint(x: 222, y: 94)); p.closeSubpath()
+            }
+            .fill(Color(red: 19.0 / 255.0, green: 16.0 / 255.0, blue: 29.0 / 255.0))
+            .overlay(
+                Path { p in
+                    p.move(to: CGPoint(x: 157, y: 38)); p.addLine(to: CGPoint(x: 157, y: 48))
+                }.stroke(Color.white.opacity(0.32), lineWidth: 1.0)
+            )
+            Circle().fill(pink).frame(width: 3.0, height: 3.0).position(x: 157, y: 37)
+
+            Path { p in
+                p.move(to: CGPoint(x: 145, y: 84.8)); p.addLine(to: CGPoint(x: 167, y: 84.8))
+                p.addLine(to: CGPoint(x: 226, y: 242)); p.addLine(to: CGPoint(x: 86, y: 242)); p.closeSubpath()
+            }
+            .fill(pink.opacity(0.09 + 0.03 * (0.5 + 0.5 * sin(t * 2.4))))
+            Path { p in
+                p.move(to: CGPoint(x: 100, y: 84)); p.addLine(to: CGPoint(x: 132, y: 84))
+                p.addLine(to: CGPoint(x: 144, y: 82)); p.addLine(to: CGPoint(x: 176, y: 82))
+            }
+            .stroke(Color.white.opacity(0.36), lineWidth: 1.4)
+            Capsule().fill(pink.opacity(0.88)).frame(width: 22, height: 3.8).position(x: 156, y: 82.8)
+
+            Path { p in
+                p.move(to: CGPoint(x: 0, y: 38)); p.addLine(to: CGPoint(x: 100, y: 88))
+                p.addLine(to: CGPoint(x: 100, y: 227)); p.addLine(to: CGPoint(x: 0, y: 245)); p.closeSubpath()
+                p.move(to: CGPoint(x: 320, y: 38)); p.addLine(to: CGPoint(x: 220, y: 88))
+                p.addLine(to: CGPoint(x: 220, y: 227)); p.addLine(to: CGPoint(x: 320, y: 245)); p.closeSubpath()
+            }
+            .fill(Color(red: 17.0 / 255.0, green: 14.0 / 255.0, blue: 26.0 / 255.0))
+            .overlay(
+                Path { p in
+                    p.move(to: CGPoint(x: 0, y: 38)); p.addLine(to: CGPoint(x: 100, y: 88)); p.addLine(to: CGPoint(x: 100, y: 227)); p.addLine(to: CGPoint(x: 0, y: 245))
+                    p.move(to: CGPoint(x: 320, y: 38)); p.addLine(to: CGPoint(x: 220, y: 88)); p.addLine(to: CGPoint(x: 220, y: 227)); p.addLine(to: CGPoint(x: 320, y: 245))
+                    p.move(to: CGPoint(x: 6, y: 104)); p.addLine(to: CGPoint(x: 62, y: 114))
+                    p.move(to: CGPoint(x: 6, y: 148)); p.addLine(to: CGPoint(x: 62, y: 156))
+                    p.move(to: CGPoint(x: 16, y: 106)); p.addLine(to: CGPoint(x: 48, y: 152))
+                    p.move(to: CGPoint(x: 314, y: 104)); p.addLine(to: CGPoint(x: 258, y: 114))
+                    p.move(to: CGPoint(x: 314, y: 148)); p.addLine(to: CGPoint(x: 258, y: 156))
+                    p.move(to: CGPoint(x: 304, y: 106)); p.addLine(to: CGPoint(x: 272, y: 152))
+                }.stroke(Color.white.opacity(0.24), lineWidth: 1.15)
+            )
+
+            ForEach(0..<winSpecs.count, id: \.self) { idx in
+                ZStack {
+                    RoundedRectangle(cornerRadius: 1.4)
+                        .fill(pink.opacity(0.18))
+                        .overlay(RoundedRectangle(cornerRadius: 1.4).stroke(pink.opacity(0.64), lineWidth: 0.95))
+                        .frame(width: 13.5, height: 17.5)
+                    Circle().fill(darkFill).overlay(Circle().stroke(Color.white.opacity(0.70), lineWidth: 0.9))
+                        .frame(width: 4.8, height: 4.8).offset(y: 2.0)
+                }
+                .position(x: winSpecs[idx].0, y: winSpecs[idx].1)
+            }
+
+            ZStack {
+                RoundedRectangle(cornerRadius: 1.8)
+                    .fill(Color(red: 18.0 / 255.0, green: 12.0 / 255.0, blue: 24.0 / 255.0))
+                    .overlay(RoundedRectangle(cornerRadius: 1.8).stroke(pink.opacity(0.85), lineWidth: 1.05))
+                    .frame(width: 22, height: 11)
+                Text("24H").font(.system(size: 6.0, weight: .black, design: .rounded)).foregroundStyle(pink)
+            }
+            .position(x: 239, y: 175.5)
+
+            Path { p in
+                p.move(to: CGPoint(x: 100, y: 227)); p.addLine(to: CGPoint(x: 0, y: 245))
+                p.addLine(to: CGPoint(x: 0, y: 320)); p.addLine(to: CGPoint(x: 320, y: 320))
+                p.addLine(to: CGPoint(x: 320, y: 245)); p.addLine(to: CGPoint(x: 220, y: 227)); p.closeSubpath()
+            }
+            .fill(Color(red: 10.0 / 255.0, green: 10.0 / 255.0, blue: 15.0 / 255.0))
+
+            Path { p in
+                p.move(to: CGPoint(x: 100, y: 227)); p.addLine(to: CGPoint(x: 0, y: 245))
+                p.move(to: CGPoint(x: 220, y: 227)); p.addLine(to: CGPoint(x: 320, y: 245))
+                p.move(to: CGPoint(x: 120, y: 227)); p.addLine(to: CGPoint(x: 30, y: 320))
+                p.move(to: CGPoint(x: 200, y: 227)); p.addLine(to: CGPoint(x: 290, y: 320))
+                p.move(to: CGPoint(x: 0, y: 256)); p.addLine(to: CGPoint(x: 320, y: 256))
+            }
+            .stroke(Color.white.opacity(0.18), lineWidth: 1.05)
+
+            Path { p in
+                p.move(to: CGPoint(x: 160, y: 246)); p.addLine(to: CGPoint(x: 160, y: 264))
+                p.move(to: CGPoint(x: 160, y: 274)); p.addLine(to: CGPoint(x: 160, y: 296))
+                p.move(to: CGPoint(x: 160, y: 306)); p.addLine(to: CGPoint(x: 160, y: 320))
+            }
+            .stroke(pink.opacity(0.52), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+        }
+    }
     private func afroTwerkScene(t: Double) -> some View {
         let fast = (t / 0.42) * .pi * 2.0
         let bounce = CGFloat(-sin(fast))
@@ -11122,7 +11272,7 @@ private struct PantsPullLoadingView: View {
             }
         }
         var isFullBleed: Bool {
-            isAirplaneVariant || self == .lockerHallway || self == .treadmillShuffle || self == .waitressTray || self == .cartPush
+            isMainAnimation
         }
         var isWidescreen: Bool {
             isAirplaneVariant
@@ -12467,7 +12617,7 @@ private struct PantsPullLoadingView: View {
             AirplaneChallengeSceneView(variant: v, pink: pink)
         } else if v == .lockerHallway {
             LockerHallwaySceneView(pulled: pulled, pink: pink)
-        } else if v == .treadmillShuffle || v == .waitressTray || v == .cartPush {
+        } else if v == .treadmillShuffle || v == .waitressTray || v == .cartPush || v == .afroHoldup || v == .afroTwerk {
             AnklePoolStandoutSceneView(variant: v, pink: pink)
         } else {
             EmptyView()
