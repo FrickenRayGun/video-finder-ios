@@ -7215,27 +7215,179 @@ private struct LockerHallwaySceneView: View {
                 : 0.0
 
             ZStack {
-                lockersBackdrop(phase: ph)
-                bystanderStudents(phase: ph)
-                yankStreaks(phase: ph)
+                fullBleedHallwayBackdrop(phase: ph)
 
                 ZStack {
-                    womanSilhouette(phase: ph, sway: sway)
-                    pigtailScrunchies
-                    knottedLongSleeveShirt(phase: ph, sway: sway)
-                    animatedPantsAndPool(phase: ph, sway: sway)
-                    waistbandHands(phase: ph)
+                    lockersBackdrop(phase: ph)
+                    bystanderStudents(phase: ph)
+                    yankStreaks(phase: ph)
+
+                    ZStack {
+                        womanSilhouette(phase: ph, sway: sway)
+                        pigtailScrunchies
+                        knottedLongSleeveShirt(phase: ph, sway: sway)
+                        animatedPantsAndPool(phase: ph, sway: sway)
+                        waistbandHands(phase: ph)
+                    }
+                    .frame(width: 120, height: 164)
+                    .scaleEffect(ph.bodyScale, anchor: UnitPoint(x: 0.5, y: 148.0 / 164.0))
+                    .offset(x: sway * 3.2, y: bob + startleJump + ph.bodyForwardY)
+                    .rotationEffect(.degrees(Double(sway) * 4.8), anchor: UnitPoint(x: 0.5, y: 148.0 / 164.0))
                 }
                 .frame(width: 120, height: 164)
-                .scaleEffect(ph.bodyScale, anchor: UnitPoint(x: 0.5, y: 148.0 / 164.0))
-                .offset(x: sway * 3.2, y: bob + startleJump + ph.bodyForwardY)
-                .rotationEffect(.degrees(Double(sway) * 4.8), anchor: UnitPoint(x: 0.5, y: 148.0 / 164.0))
+                .scaleEffect(1.02)
+                .position(x: 160, y: 162)
+
+                fullBleedHallwayForeground(phase: ph)
             }
-            .frame(width: 120, height: 164)
+            .frame(width: 320, height: 320)
             .clipped()
         }
     }
 
+    private func fullBleedHallwayBackdrop(phase ph: LockerHallwayPhase) -> some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 13.0 / 255.0, green: 12.0 / 255.0, blue: 18.0 / 255.0),
+                    Color(red: 17.0 / 255.0, green: 14.0 / 255.0, blue: 22.0 / 255.0),
+                    Color(red: 11.0 / 255.0, green: 11.0 / 255.0, blue: 15.0 / 255.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            Path { p in
+                p.move(to: CGPoint(x: 0, y: 64.7)); p.addLine(to: CGPoint(x: 102, y: 94.7))
+                p.move(to: CGPoint(x: 320, y: 64.7)); p.addLine(to: CGPoint(x: 218, y: 94.7))
+                p.move(to: CGPoint(x: 78, y: 0)); p.addLine(to: CGPoint(x: 132, y: 92))
+                p.move(to: CGPoint(x: 242, y: 0)); p.addLine(to: CGPoint(x: 188, y: 92))
+                p.move(to: CGPoint(x: 0, y: 26)); p.addLine(to: CGPoint(x: 320, y: 26))
+                p.move(to: CGPoint(x: 0, y: 52)); p.addLine(to: CGPoint(x: 320, y: 52))
+            }
+            .stroke(Color.white.opacity(0.14), lineWidth: 1.0)
+
+            ForEach(0..<3, id: \.self) { i in
+                let yPos: CGFloat = [16.0, 40.0, 62.0][i]
+                let w: CGFloat = [110.0, 80.0, 54.0][i]
+                Capsule()
+                    .fill(pink.opacity(0.24))
+                    .overlay(Capsule().stroke(pink.opacity(0.72), lineWidth: 1.25))
+                    .frame(width: w, height: 4.5)
+                    .position(x: 160, y: yPos)
+            }
+
+            ZStack {
+                RoundedRectangle(cornerRadius: 2.0)
+                    .fill(Color(red: 16.0 / 255.0, green: 12.0 / 255.0, blue: 19.0 / 255.0))
+                    .overlay(RoundedRectangle(cornerRadius: 2.0).stroke(pink.opacity(0.85), lineWidth: 1.2))
+                    .frame(width: 34, height: 12)
+                Text("EXIT")
+                    .font(.system(size: 6.8, weight: .black, design: .rounded))
+                    .tracking(1.2)
+                    .foregroundStyle(pink)
+            }
+            .position(x: 160, y: 76)
+
+            Path { p in
+                p.move(to: CGPoint(x: 0, y: 64.7)); p.addLine(to: CGPoint(x: 102, y: 94.7))
+                p.move(to: CGPoint(x: 0, y: 247.3)); p.addLine(to: CGPoint(x: 102, y: 229.3))
+                for lx in [18.0, 46.0, 74.0, 102.0] {
+                    let t = lx / 102.0
+                    p.move(to: CGPoint(x: lx, y: 64.7 + t * 30.0)); p.addLine(to: CGPoint(x: lx, y: 247.3 - t * 18.0))
+                }
+                p.move(to: CGPoint(x: 320, y: 64.7)); p.addLine(to: CGPoint(x: 218, y: 94.7))
+                p.move(to: CGPoint(x: 320, y: 247.3)); p.addLine(to: CGPoint(x: 218, y: 229.3))
+                for rx in [218.0, 246.0, 274.0, 302.0] {
+                    let t = (320.0 - rx) / 102.0
+                    p.move(to: CGPoint(x: rx, y: 64.7 + t * 30.0)); p.addLine(to: CGPoint(x: rx, y: 247.3 - t * 18.0))
+                }
+            }
+            .stroke(Color.white.opacity(0.28), style: StrokeStyle(lineWidth: 1.25, lineCap: .round))
+
+            Path { p in
+                for hx in [13.0, 41.0, 69.0, 96.0, 224.0, 251.0, 279.0, 307.0] {
+                    p.move(to: CGPoint(x: hx, y: 152)); p.addLine(to: CGPoint(x: hx, y: 164))
+                }
+            }
+            .stroke(pink.opacity(0.62), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+
+            Path { p in
+                p.move(to: CGPoint(x: 102, y: 229.3)); p.addLine(to: CGPoint(x: 0, y: 247.3))
+                p.addLine(to: CGPoint(x: 0, y: 320)); p.addLine(to: CGPoint(x: 320, y: 320))
+                p.addLine(to: CGPoint(x: 320, y: 247.3)); p.addLine(to: CGPoint(x: 218, y: 229.3)); p.closeSubpath()
+            }
+            .fill(Color(red: 13.0 / 255.0, green: 13.0 / 255.0, blue: 18.0 / 255.0))
+
+            Path { p in
+                for (x1, x2) in [(126.0, 14.0), (144.0, 86.0), (160.0, 160.0), (176.0, 234.0), (194.0, 306.0)] {
+                    p.move(to: CGPoint(x: x1, y: 228)); p.addLine(to: CGPoint(x: x2, y: 320))
+                }
+                for fy in [250.0, 272.0, 298.0] {
+                    p.move(to: CGPoint(x: 0, y: fy)); p.addLine(to: CGPoint(x: 320, y: fy))
+                }
+            }
+            .stroke(Color.white.opacity(0.18), lineWidth: 1.0)
+        }
+    }
+
+    private func fullBleedHallwayForeground(phase ph: LockerHallwayPhase) -> some View {
+        let env = Double(ph.waddleEnv)
+        let bobL = CGFloat(-abs(sin(ph.waddlePhase * 1.15))) * 2.4 * ph.waddleEnv
+        let bobR = CGFloat(-abs(sin(ph.waddlePhase * 1.15 + 1.2))) * 2.5 * ph.waddleEnv
+        let recOn = sin(ph.waddlePhase * 1.4) > 0
+        let fgFill = Color(red: 13.0 / 255.0, green: 13.0 / 255.0, blue: 18.0 / 255.0)
+        let haP = (ph.cycle * 2.2).truncatingRemainder(dividingBy: 1.0)
+
+        func fgStudent(cx: CGFloat, cy: CGFloat, r: CGFloat) -> some View {
+            ZStack {
+                Path { p in
+                    p.move(to: CGPoint(x: cx - r * 2.3, y: 322))
+                    p.addQuadCurve(to: CGPoint(x: cx + r * 2.3, y: 322), control: CGPoint(x: cx, y: cy + r * 0.6))
+                    p.closeSubpath()
+                }
+                .fill(fgFill)
+                .overlay(
+                    Path { p in
+                        p.move(to: CGPoint(x: cx - r * 2.2, y: 322))
+                        p.addQuadCurve(to: CGPoint(x: cx + r * 2.2, y: 322), control: CGPoint(x: cx, y: cy + r * 0.7))
+                    }.stroke(Color.white.opacity(0.56), lineWidth: 1.3)
+                )
+                Circle().fill(fgFill).overlay(Circle().stroke(pink.opacity(0.76), lineWidth: 1.25))
+                    .frame(width: r * 2.0, height: r * 2.0).position(x: cx, y: cy)
+            }
+        }
+
+        return ZStack {
+            ZStack {
+                fgStudent(cx: 98, cy: 288, r: 6.8)
+                fgStudent(cx: 132, cy: 294, r: 7.0)
+                RoundedRectangle(cornerRadius: 1.2).fill(fgFill)
+                    .overlay(RoundedRectangle(cornerRadius: 1.2).fill(pink.opacity(0.46)))
+                    .overlay(RoundedRectangle(cornerRadius: 1.2).stroke(pink, lineWidth: 1.2))
+                    .overlay(Circle().fill(Color.white.opacity(recOn ? 0.95 : 0.25)).frame(width: 2.0, height: 2.0).offset(x: 1.2, y: -2.6))
+                    .frame(width: 6.4, height: 10.4).rotationEffect(.degrees(12)).position(x: 126, y: 268)
+            }
+            .offset(y: bobL)
+
+            ZStack {
+                fgStudent(cx: 188, cy: 294, r: 7.0)
+                fgStudent(cx: 222, cy: 288, r: 6.8)
+                RoundedRectangle(cornerRadius: 1.2).fill(fgFill)
+                    .overlay(RoundedRectangle(cornerRadius: 1.2).fill(pink.opacity(0.46)))
+                    .overlay(RoundedRectangle(cornerRadius: 1.2).stroke(pink, lineWidth: 1.2))
+                    .overlay(Circle().fill(Color.white.opacity(recOn ? 0.95 : 0.25)).frame(width: 2.0, height: 2.0).offset(x: -1.2, y: -2.6))
+                    .frame(width: 6.4, height: 10.4).rotationEffect(.degrees(-12)).position(x: 194, y: 268)
+            }
+            .offset(y: bobR)
+
+            Text("HA").font(.system(size: 7.8, weight: .black, design: .rounded)).foregroundStyle(pink)
+                .position(x: 110, y: 262 - CGFloat(haP * 13.0)).opacity(env * sin(haP * .pi))
+            Text("HA").font(.system(size: 7.8, weight: .black, design: .rounded)).foregroundStyle(.white)
+                .position(x: 210, y: 266 - CGFloat(((haP + 0.5).truncatingRemainder(dividingBy: 1.0)) * 13.0))
+                .opacity(env * sin(((haP + 0.5).truncatingRemainder(dividingBy: 1.0)) * .pi))
+        }
+    }
     private func lockersBackdrop(phase ph: LockerHallwayPhase) -> some View {
         ZStack {
             Path { p in
@@ -8936,7 +9088,16 @@ private struct AnklePoolStandoutSceneView: View {
                 case .elevatorReveal:
                     elevatorScene(t: t)
                 case .treadmillShuffle:
-                    treadmillScene(t: t)
+                    ZStack {
+                        fullBleedGymBackdrop(t: t)
+                        treadmillScene(t: t)
+                            .frame(width: 120, height: 164)
+                            .scaleEffect(1.02)
+                            .position(x: 160, y: 162)
+                        fullBleedGymForeground(t: t)
+                    }
+                    .frame(width: 320, height: 320)
+                    .clipped()
                 case .waitressTray:
                     waitressScene(t: t)
                 case .afroHoldup:
@@ -8947,7 +9108,7 @@ private struct AnklePoolStandoutSceneView: View {
                     cartScene(t: t)
                 }
             }
-            .frame(width: 120, height: 164)
+            .frame(width: variant.isFullBleed ? 320 : 120, height: variant.isFullBleed ? 320 : 164)
             .clipped()
         }
     }
@@ -9448,6 +9609,158 @@ private struct AnklePoolStandoutSceneView: View {
                 }
             }
             .stroke(Color.white, style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
+        }
+    }
+    private func fullBleedGymBackdrop(t: Double) -> some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 11.0 / 255.0, green: 11.0 / 255.0, blue: 16.0 / 255.0),
+                    Color(red: 16.0 / 255.0, green: 14.0 / 255.0, blue: 21.0 / 255.0),
+                    Color(red: 10.0 / 255.0, green: 10.0 / 255.0, blue: 14.0 / 255.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            Path { p in
+                for ry in [18.0, 42.0, 68.0] {
+                    p.move(to: CGPoint(x: 0, y: ry)); p.addLine(to: CGPoint(x: 320, y: ry))
+                }
+                for rx in [40.0, 92.0, 160.0, 228.0, 280.0] {
+                    p.move(to: CGPoint(x: rx, y: 0)); p.addLine(to: CGPoint(x: rx, y: 74))
+                }
+            }
+            .stroke(Color.white.opacity(0.12), lineWidth: 1.0)
+
+            ForEach(0..<2, id: \.self) { i in
+                let ly: CGFloat = i == 0 ? 22.0 : 48.0
+                let lw: CGFloat = i == 0 ? 126.0 : 94.0
+                Capsule()
+                    .fill(pink.opacity(0.24))
+                    .overlay(Capsule().stroke(pink.opacity(0.75), lineWidth: 1.25))
+                    .frame(width: lw, height: 4.2)
+                    .position(x: 160, y: ly)
+            }
+
+            ZStack {
+                RoundedRectangle(cornerRadius: 2.5)
+                    .fill(Color(red: 15.0 / 255.0, green: 12.0 / 255.0, blue: 19.0 / 255.0))
+                    .overlay(RoundedRectangle(cornerRadius: 2.5).stroke(pink.opacity(0.82), lineWidth: 1.2))
+                    .frame(width: 58, height: 13)
+                Text("CARDIO")
+                    .font(.system(size: 6.8, weight: .black, design: .rounded))
+                    .tracking(1.4)
+                    .foregroundStyle(pink)
+            }
+            .position(x: 160, y: 74)
+
+            Path { p in
+                p.move(to: CGPoint(x: 0, y: 84)); p.addLine(to: CGPoint(x: 320, y: 84))
+                p.move(to: CGPoint(x: 0, y: 216)); p.addLine(to: CGPoint(x: 320, y: 216))
+                for mx in [64.0, 128.0, 192.0, 256.0] {
+                    p.move(to: CGPoint(x: mx, y: 84)); p.addLine(to: CGPoint(x: mx, y: 216))
+                }
+                for sx in [22.0, 96.0, 214.0, 282.0] {
+                    p.move(to: CGPoint(x: sx, y: 120)); p.addLine(to: CGPoint(x: sx + 18, y: 94))
+                    p.move(to: CGPoint(x: sx + 8, y: 124)); p.addLine(to: CGPoint(x: sx + 22, y: 104))
+                }
+            }
+            .stroke(Color.white.opacity(0.16), style: StrokeStyle(lineWidth: 1.0, lineCap: .round))
+
+            Path { p in
+                p.move(to: CGPoint(x: 18, y: 122)); p.addLine(to: CGPoint(x: 78, y: 122))
+                p.addLine(to: CGPoint(x: 84, y: 216)); p.move(to: CGPoint(x: 18, y: 122)); p.addLine(to: CGPoint(x: 12, y: 216))
+                p.move(to: CGPoint(x: 12, y: 216)); p.addLine(to: CGPoint(x: 84, y: 216))
+                p.addLine(to: CGPoint(x: 92, y: 240)); p.addLine(to: CGPoint(x: 4, y: 240)); p.closeSubpath()
+                p.move(to: CGPoint(x: 242, y: 122)); p.addLine(to: CGPoint(x: 302, y: 122))
+                p.addLine(to: CGPoint(x: 308, y: 216)); p.move(to: CGPoint(x: 242, y: 122)); p.addLine(to: CGPoint(x: 236, y: 216))
+                p.move(to: CGPoint(x: 236, y: 216)); p.addLine(to: CGPoint(x: 308, y: 216))
+                p.addLine(to: CGPoint(x: 316, y: 240)); p.addLine(to: CGPoint(x: 228, y: 240)); p.closeSubpath()
+            }
+            .stroke(Color.white.opacity(0.22), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+
+            Rectangle()
+                .fill(Color(red: 12.0 / 255.0, green: 12.0 / 255.0, blue: 16.0 / 255.0))
+                .frame(width: 320, height: 104)
+                .position(x: 160, y: 268)
+            Path { p in
+                for (x1, x2) in [(84.0, 10.0), (124.0, 82.0), (160.0, 160.0), (196.0, 238.0), (236.0, 310.0)] {
+                    p.move(to: CGPoint(x: x1, y: 216)); p.addLine(to: CGPoint(x: x2, y: 320))
+                }
+                for fy in [242.0, 268.0, 296.0] {
+                    p.move(to: CGPoint(x: 0, y: fy)); p.addLine(to: CGPoint(x: 320, y: fy))
+                }
+            }
+            .stroke(Color.white.opacity(0.16), lineWidth: 1.0)
+
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(pink.opacity(0.32))
+                .overlay(RoundedRectangle(cornerRadius: 1.5).stroke(pink.opacity(0.85), lineWidth: 1.1))
+                .frame(width: 5.5, height: 12.0)
+                .rotationEffect(.degrees(74))
+                .position(x: 108, y: 248)
+        }
+    }
+
+    private func fullBleedGymForeground(t: Double) -> some View {
+        let bobL = CGFloat(-abs(sin(t * 11.5))) * 2.4
+        let bobR = CGFloat(-abs(sin(t * 11.0 + 1.1))) * 2.5
+        let recOn = sin(t * 7.0) > 0
+        let fgFill = Color(red: 13.0 / 255.0, green: 13.0 / 255.0, blue: 18.0 / 255.0)
+        let ha1 = (t.truncatingRemainder(dividingBy: 1.35)) / 1.35
+        let ha2 = ((t + 0.68).truncatingRemainder(dividingBy: 1.35)) / 1.35
+        let f1p = (t.truncatingRemainder(dividingBy: 1.6)) / 1.6
+        let f1 = (f1p > 0.14 && f1p < 0.34) ? sin(((f1p - 0.14) / 0.20) * .pi) : 0.0
+
+        func gymPatron(cx: CGFloat, cy: CGFloat, r: CGFloat) -> some View {
+            ZStack {
+                Path { p in
+                    p.move(to: CGPoint(x: cx - r * 2.3, y: 322))
+                    p.addQuadCurve(to: CGPoint(x: cx + r * 2.3, y: 322), control: CGPoint(x: cx, y: cy + r * 0.6))
+                    p.closeSubpath()
+                }
+                .fill(fgFill)
+                .overlay(
+                    Path { p in
+                        p.move(to: CGPoint(x: cx - r * 2.2, y: 322))
+                        p.addQuadCurve(to: CGPoint(x: cx + r * 2.2, y: 322), control: CGPoint(x: cx, y: cy + r * 0.7))
+                    }.stroke(Color.white.opacity(0.56), lineWidth: 1.3)
+                )
+                Circle().fill(fgFill).overlay(Circle().stroke(pink.opacity(0.76), lineWidth: 1.25))
+                    .frame(width: r * 2.0, height: r * 2.0).position(x: cx, y: cy)
+            }
+        }
+
+        return ZStack {
+            ZStack {
+                gymPatron(cx: 96, cy: 288, r: 6.8)
+                gymPatron(cx: 132, cy: 294, r: 7.0)
+                RoundedRectangle(cornerRadius: 1.2).fill(fgFill)
+                    .overlay(RoundedRectangle(cornerRadius: 1.2).fill(pink.opacity(0.46)))
+                    .overlay(RoundedRectangle(cornerRadius: 1.2).stroke(pink, lineWidth: 1.2))
+                    .overlay(Circle().fill(Color.white.opacity(recOn ? 0.95 : 0.25)).frame(width: 2.0, height: 2.0).offset(x: 1.2, y: -2.6))
+                    .frame(width: 6.4, height: 10.4).rotationEffect(.degrees(12)).position(x: 126, y: 266)
+            }
+            .offset(y: bobL)
+
+            ZStack {
+                gymPatron(cx: 188, cy: 294, r: 7.0)
+                gymPatron(cx: 224, cy: 288, r: 6.8)
+                RoundedRectangle(cornerRadius: 1.2).fill(fgFill)
+                    .overlay(RoundedRectangle(cornerRadius: 1.2).fill(pink.opacity(0.46)))
+                    .overlay(RoundedRectangle(cornerRadius: 1.2).stroke(pink, lineWidth: 1.2))
+                    .overlay(Circle().fill(Color.white.opacity(recOn ? 0.95 : 0.25)).frame(width: 2.0, height: 2.0).offset(x: -1.2, y: -2.6))
+                    .frame(width: 6.4, height: 10.4).rotationEffect(.degrees(-12)).position(x: 194, y: 266)
+            }
+            .offset(y: bobR)
+
+            Text("HA").font(.system(size: 7.8, weight: .black, design: .rounded)).foregroundStyle(pink)
+                .position(x: 108, y: 264 - CGFloat(ha1 * 13.0)).opacity(sin(ha1 * .pi))
+            Text("HA").font(.system(size: 7.8, weight: .black, design: .rounded)).foregroundStyle(.white)
+                .position(x: 212, y: 264 - CGFloat(ha2 * 13.0)).opacity(sin(ha2 * .pi))
+            Image(systemName: "sparkle").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                .position(x: 126, y: 262).scaleEffect(0.3 + 0.85 * f1).opacity(f1)
         }
     }
     private func treadmillScene(t: Double) -> some View {
@@ -10578,7 +10891,7 @@ private struct PantsPullLoadingView: View {
             }
         }
         var isFullBleed: Bool {
-            isAirplaneVariant
+            isAirplaneVariant || self == .lockerHallway || self == .treadmillShuffle
         }
         var isWidescreen: Bool {
             isAirplaneVariant
@@ -11921,6 +12234,10 @@ private struct PantsPullLoadingView: View {
     private func fullBleedMainScene(_ v: LoadingVariant) -> some View {
         if v.isAirplaneVariant {
             AirplaneChallengeSceneView(variant: v, pink: pink)
+        } else if v == .lockerHallway {
+            LockerHallwaySceneView(pulled: pulled, pink: pink)
+        } else if v == .treadmillShuffle {
+            AnklePoolStandoutSceneView(variant: v, pink: pink)
         } else {
             EmptyView()
         }
