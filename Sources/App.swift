@@ -4970,10 +4970,9 @@ private struct LoadingAnimationSettingsSection: View {
                             .stroke(pink.opacity(0.32), lineWidth: 1)
 
                         PantsPullLoadingView(forcedVariant: previewVariant, previewMode: true)
-                            .scaleEffect(0.92)
                     }
                     .frame(maxWidth: .infinity)
-                    .frame(height: 186)
+                    .frame(height: 220)
 
                     HStack {
                         Text("\(previewVariant.category) \u{2022} \(previewVariant.isTall ? "Full-Body" : "Close-Up")")
@@ -11765,16 +11764,16 @@ private struct PantsPullLoadingView: View {
                 )
                 .scaleEffect(
                     activeVariant.isWidescreen
-                        ? (compact ? 0.52 : (previewMode ? 0.88 : 1.04))
-                        : (compact ? 0.56 : (previewMode ? 0.94 : 1.0))
+                        ? (compact ? 0.62 : (previewMode ? 1.03 : 1.18))
+                        : (compact ? 0.72 : (previewMode ? 1.24 : 1.52))
                 )
                 .frame(
                     width: activeVariant.isWidescreen
-                        ? (compact ? 176 : (previewMode ? 290 : 336))
-                        : (compact ? 74 : 120),
+                        ? (compact ? 204 : (previewMode ? 334 : 378))
+                        : (compact ? 92 : (previewMode ? 152 : 186)),
                     height: activeVariant.isWidescreen
-                        ? (compact ? 102 : (previewMode ? 164 : 190))
-                        : (compact ? (isTallVariant ? 98 : 82) : (isTallVariant ? (previewMode ? 156 : 164) : 132))
+                        ? (compact ? 116 : (previewMode ? 188 : 214))
+                        : (compact ? (isTallVariant ? 122 : 100) : (isTallVariant ? (previewMode ? 206 : 252) : (previewMode ? 166 : 204)))
                 )
                 .padding(compact ? 8 : 0)
                 .background(
