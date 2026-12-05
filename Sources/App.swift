@@ -1523,11 +1523,36 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         controller.removeScriptMessageHandler(forName: Self.uiStateHandler)
     }
 
+    @Published var isMiniplayerPlaying: Bool = false
+
+    func activateWebPlaybackAudioSession() {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .moviePlayback, options: [])
+            try session.setActive(true)
+        } catch {
+            // Keep web playback active even if audio session update fails.
+        }
+    }
+
+    func prepareWebMiniplayerForBackgroundPiP() {
+        activateWebPlaybackAudioSession()
+        DispatchQueue.main.async {
+            self.webView.evaluateJavaScript("window.__vfMiniPrepareBackgroundPiP && window.__vfMiniPrepareBackgroundPiP();", completionHandler: nil)
+        }
+    }
+
     private func handleUIStateMessage(_ body: Any) {
         guard let dict = body as? [String: Any] else { return }
         let guideOpen = dict["guideOpen"] as? Bool ?? false
         let disablePullRefresh = dict["disablePullRefresh"] as? Bool ?? false
+        let miniPlaying = dict["miniPlaying"] as? Bool ?? false
+        let webVideoPlaying = dict["webVideoPlaying"] as? Bool ?? false
+        if miniPlaying || webVideoPlaying {
+            activateWebPlaybackAudioSession()
+        }
         DispatchQueue.main.async {
+            self.isMiniplayerPlaying = miniPlaying
             self.isScrollLocked = guideOpen
             self.isPullToRefreshAllowed = !guideOpen && !disablePullRefresh
             self.webView.scrollView.isScrollEnabled = !guideOpen
@@ -1765,12 +1790,18 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
               const guideOpen = document.body.classList.contains('yt-guide-open');
               const page = document.body.dataset ? document.body.dataset.youtubePage : '';
               const modalOpen = Boolean(document.querySelector('dialog[open]'));
+              const miniV = document.querySelector('#vfMiniplayer video');
+              const miniPlaying = Boolean(miniV && !miniV.paused && !miniV.ended);
+              const anyPlaying = miniPlaying || Array.from(document.querySelectorAll('video')).some(v => !v.paused && !v.ended && !v.muted);
               window.webkit.messageHandlers.uiState.postMessage({
                 guideOpen: guideOpen,
-                disablePullRefresh: guideOpen || page === 'shorts' || page === 'duplicates' || page === 'watch' || modalOpen
+                disablePullRefresh: guideOpen || page === 'shorts' || page === 'duplicates' || page === 'watch' || modalOpen,
+                miniPlaying: miniPlaying,
+                webVideoPlaying: anyPlaying
               });
             } catch (_) {}
           }
+          window.__vfPushUIState = pushUIState;
 
           function installUIStateObserver() {
             if (!document.body || window.__vfUIStateObserver) return;
@@ -10908,6 +10939,9 @@ struct ContentView: View {
         }
         .onChange(of: scenePhase) { newPhase in
             lockManager.handleScenePhaseChange(newPhase, requireBiometricLock: requireBiometricLock)
+            if (newPhase == .inactive || newPhase == .background) && nativePlayer.activeRequest == nil && store.isMiniplayerPlaying {
+                store.prepareWebMiniplayerForBackgroundPiP()
+            }
             if newPhase == .active && nativePlayer.activeRequest == nil {
                 AppDelegate.enforcePortraitLock()
             }
