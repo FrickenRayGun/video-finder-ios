@@ -8687,9 +8687,9 @@ private struct AirplaneChallengeSceneView: View {
     private func stageAudienceForeground(_ elapsed: Double) -> some View {
         let laughEnv = min(1.0, max(0.0, (elapsed - 0.42) / 0.16))
         let bobA = CGFloat(-abs(sin(elapsed * 13.0))) * 2.5 * CGFloat(laughEnv)
-        let tiltA = sin(elapsed * 13.0) * 2.6 * laughEnv
+        let tiltA = sin(elapsed * 13.0) * 2.4 * laughEnv
         let bobB = CGFloat(-abs(sin(elapsed * 12.0 + 1.1))) * 2.6 * CGFloat(laughEnv)
-        let tiltB = -sin(elapsed * 12.0 + 1.1) * 2.6 * laughEnv
+        let tiltB = -sin(elapsed * 12.0 + 1.1) * 2.4 * laughEnv
         let bobC = CGFloat(-abs(sin(elapsed * 14.0 + 0.5))) * 2.2 * CGFloat(laughEnv)
         let recOn = sin(elapsed * 7.0) > 0
 
@@ -8705,141 +8705,182 @@ private struct AirplaneChallengeSceneView: View {
         let f2 = (f2p > 0.12 && f2p < 0.34) ? laughEnv * sin(((f2p - 0.12) / 0.22) * .pi) : 0.0
         let f3 = (f3p > 0.12 && f3p < 0.34) ? laughEnv * sin(((f3p - 0.12) / 0.22) * .pi) : 0.0
         let f4 = (f4p > 0.12 && f4p < 0.34) ? laughEnv * sin(((f4p - 0.12) / 0.22) * .pi) : 0.0
-        let audFill = Color(red: 13.0 / 255.0, green: 13.0 / 255.0, blue: 19.0 / 255.0)
 
-        func personSilhouette(cx: CGFloat, headY: CGFloat, scale s: CGFloat, baseY: CGFloat, capDir: CGFloat = 0, ponytailLeft: Bool = false, hoodie: Bool = false) -> some View {
-            let body = Path { p in
-                p.move(to: CGPoint(x: cx - 18.0 * s, y: baseY))
-                p.addCurve(to: CGPoint(x: cx - 4.0 * s, y: headY + 9.5 * s), control1: CGPoint(x: cx - 16.0 * s, y: headY + 13.0 * s), control2: CGPoint(x: cx - 10.0 * s, y: headY + 10.5 * s))
-                p.addLine(to: CGPoint(x: cx - 4.0 * s, y: headY + 6.5 * s))
-                p.addCurve(to: CGPoint(x: cx, y: headY - 6.5 * s), control1: CGPoint(x: cx - 7.5 * s, y: headY + 3.5 * s), control2: CGPoint(x: cx - 7.0 * s, y: headY - 6.0 * s))
-                p.addCurve(to: CGPoint(x: cx + 4.0 * s, y: headY + 6.5 * s), control1: CGPoint(x: cx + 7.0 * s, y: headY - 6.0 * s), control2: CGPoint(x: cx + 7.5 * s, y: headY + 3.5 * s))
-                p.addLine(to: CGPoint(x: cx + 4.0 * s, y: headY + 9.5 * s))
-                p.addCurve(to: CGPoint(x: cx + 18.0 * s, y: baseY), control1: CGPoint(x: cx + 10.0 * s, y: headY + 10.5 * s), control2: CGPoint(x: cx + 16.0 * s, y: headY + 13.0 * s))
-                p.closeSubpath()
+        let row1L: [(CGFloat, CGFloat, CGFloat, Int)] = [
+            (12, 232, 0.72, 0), (32, 234, 0.74, 1), (52, 231, 0.72, 6), (72, 235, 0.74, 5),
+            (91, 233, 0.76, 3), (109, 235, 0.76, 1), (128, 233, 0.75, 0), (146, 235, 0.75, 6)
+        ]
+        let row1R: [(CGFloat, CGFloat, CGFloat, Int)] = [
+            (162, 234, 0.76, 5), (179, 235, 0.75, 4), (197, 233, 0.75, 0), (215, 235, 0.76, 2),
+            (234, 233, 0.74, 6), (254, 235, 0.74, 0), (274, 231, 0.72, 5), (294, 234, 0.74, 2), (312, 232, 0.72, 0)
+        ]
+        let row2: [(CGFloat, CGFloat, CGFloat, Int)] = [
+            (18, 255, 0.92, 5), (46, 257, 0.94, 3), (74, 254, 0.95, 0), (99, 257, 0.96, 1),
+            (123, 255, 0.96, 6), (147, 258, 0.96, 0), (173, 257, 0.96, 5), (198, 255, 0.96, 4),
+            (223, 257, 0.96, 2), (249, 254, 0.95, 6), (277, 257, 0.94, 0), (305, 255, 0.92, 5)
+        ]
+        let row3L: [(CGFloat, CGFloat, CGFloat, Int)] = [
+            (24, 287, 1.24, 0), (63, 290, 1.28, 1), (101, 287, 1.32, 5), (139, 291, 1.28, 3)
+        ]
+        let row3R: [(CGFloat, CGFloat, CGFloat, Int)] = [
+            (181, 291, 1.28, 6), (219, 287, 1.32, 2), (258, 290, 1.28, 5), (296, 287, 1.24, 0)
+        ]
+
+        func crowdRow(_ specs: [(CGFloat, CGFloat, CGFloat, Int)], baseY: CGFloat, fill: Color, strokeOp: Double, sw: CGFloat) -> some View {
+            let bodies = Path { p in
+                for (cx, hy, s, _) in specs {
+                    p.move(to: CGPoint(x: cx - 15.0 * s, y: baseY))
+                    p.addCurve(to: CGPoint(x: cx - 3.5 * s, y: hy + 8.4 * s), control1: CGPoint(x: cx - 13.8 * s, y: hy + 11.2 * s), control2: CGPoint(x: cx - 8.8 * s, y: hy + 9.0 * s))
+                    p.addLine(to: CGPoint(x: cx - 3.5 * s, y: hy + 5.6 * s))
+                    p.addCurve(to: CGPoint(x: cx, y: hy - 6.0 * s), control1: CGPoint(x: cx - 6.6 * s, y: hy + 3.0 * s), control2: CGPoint(x: cx - 6.2 * s, y: hy - 5.4 * s))
+                    p.addCurve(to: CGPoint(x: cx + 3.5 * s, y: hy + 5.6 * s), control1: CGPoint(x: cx + 6.2 * s, y: hy - 5.4 * s), control2: CGPoint(x: cx + 6.6 * s, y: hy + 3.0 * s))
+                    p.addLine(to: CGPoint(x: cx + 3.5 * s, y: hy + 8.4 * s))
+                    p.addCurve(to: CGPoint(x: cx + 15.0 * s, y: baseY), control1: CGPoint(x: cx + 8.8 * s, y: hy + 9.0 * s), control2: CGPoint(x: cx + 13.8 * s, y: hy + 11.2 * s))
+                    p.closeSubpath()
+                }
+            }
+            let rims = Path { p in
+                for (cx, hy, s, _) in specs {
+                    p.move(to: CGPoint(x: cx - 4.8 * s, y: hy - 3.0 * s))
+                    p.addQuadCurve(to: CGPoint(x: cx + 4.8 * s, y: hy - 3.0 * s), control: CGPoint(x: cx, y: hy - 6.5 * s))
+                }
+            }
+            let details = Path { p in
+                for (cx, hy, s, st) in specs {
+                    if st == 1 {
+                        p.move(to: CGPoint(x: cx + 3.4 * s, y: hy - 3.0 * s)); p.addLine(to: CGPoint(x: cx + 9.4 * s, y: hy - 1.2 * s)); p.addLine(to: CGPoint(x: cx + 3.8 * s, y: hy + 0.3 * s))
+                    } else if st == 2 {
+                        p.move(to: CGPoint(x: cx - 3.4 * s, y: hy - 3.0 * s)); p.addLine(to: CGPoint(x: cx - 9.4 * s, y: hy - 1.2 * s)); p.addLine(to: CGPoint(x: cx - 3.8 * s, y: hy + 0.3 * s))
+                    } else if st == 3 {
+                        p.move(to: CGPoint(x: cx - 4.8 * s, y: hy - 0.8 * s)); p.addQuadCurve(to: CGPoint(x: cx - 7.4 * s, y: hy + 7.6 * s), control: CGPoint(x: cx - 9.4 * s, y: hy + 2.2 * s))
+                    } else if st == 4 {
+                        p.move(to: CGPoint(x: cx + 4.8 * s, y: hy - 0.8 * s)); p.addQuadCurve(to: CGPoint(x: cx + 7.4 * s, y: hy + 7.6 * s), control: CGPoint(x: cx + 9.4 * s, y: hy + 2.2 * s))
+                    } else if st == 5 {
+                        p.move(to: CGPoint(x: cx - 7.0 * s, y: hy + 9.0 * s)); p.addQuadCurve(to: CGPoint(x: cx + 7.0 * s, y: hy + 9.0 * s), control: CGPoint(x: cx, y: hy + 13.8 * s))
+                    } else if st == 6 {
+                        p.addEllipse(in: CGRect(x: cx - 2.2 * s, y: hy - 8.6 * s, width: 4.4 * s, height: 4.2 * s))
+                    }
+                }
             }
             return ZStack {
-                body.fill(audFill)
-                body.stroke(Color.white.opacity(0.60), style: StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round))
-                if capDir != 0 {
-                    Path { p in
-                        p.move(to: CGPoint(x: cx + capDir * 4.5 * s, y: headY - 3.0 * s))
-                        p.addLine(to: CGPoint(x: cx + capDir * 10.5 * s, y: headY - 1.0 * s))
-                        p.addLine(to: CGPoint(x: cx + capDir * 4.5 * s, y: headY + 0.5 * s))
-                    }.stroke(pink.opacity(0.78), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
-                }
-                if ponytailLeft {
-                    Path { p in
-                        p.move(to: CGPoint(x: cx - 5.5 * s, y: headY - 1.0 * s))
-                        p.addQuadCurve(to: CGPoint(x: cx - 8.5 * s, y: headY + 8.5 * s), control: CGPoint(x: cx - 10.5 * s, y: headY + 2.5 * s))
-                    }.stroke(Color.white.opacity(0.55), style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
-                }
-                if hoodie {
-                    Path { p in
-                        p.move(to: CGPoint(x: cx - 8.0 * s, y: headY + 10.0 * s))
-                        p.addQuadCurve(to: CGPoint(x: cx + 8.0 * s, y: headY + 10.0 * s), control: CGPoint(x: cx, y: headY + 15.0 * s))
-                    }.stroke(pink.opacity(0.55), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
-                }
+                bodies.fill(fill)
+                bodies.stroke(Color.white.opacity(strokeOp), style: StrokeStyle(lineWidth: sw, lineCap: .round, lineJoin: .round))
+                rims.stroke(pink.opacity(0.46), style: StrokeStyle(lineWidth: 1.05, lineCap: .round))
+                details.stroke(Color.white.opacity(0.50), style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round))
             }
         }
 
-        func phone(x: CGFloat, y: CGFloat, tilt: Double, w: CGFloat = 5.6, h: CGFloat = 9.0, landscape: Bool = false) -> some View {
+        func phone(x: CGFloat, y: CGFloat, tilt: Double, w: CGFloat = 5.0, h: CGFloat = 8.2, landscape: Bool = false) -> some View {
             let pw = landscape ? h : w
             let ph = landscape ? w : h
             return ZStack {
-                RoundedRectangle(cornerRadius: 1.2).fill(audFill)
-                    .overlay(RoundedRectangle(cornerRadius: 1.2).fill(pink.opacity(0.48)))
-                    .overlay(RoundedRectangle(cornerRadius: 1.2).stroke(pink, lineWidth: 1.2))
-                    .frame(width: pw, height: ph)
-                Circle().fill(Color.white.opacity(recOn ? 0.95 : 0.25))
-                    .frame(width: 1.8, height: 1.8).offset(x: pw * 0.24, y: -ph * 0.24)
+                Path { p in
+                    p.move(to: CGPoint(x: x - pw * 0.42, y: y - ph * 0.42))
+                    p.addLine(to: CGPoint(x: x + pw * 0.42, y: y - ph * 0.42))
+                    p.addLine(to: CGPoint(x: x + pw * 1.15, y: y - ph * 1.85))
+                    p.addLine(to: CGPoint(x: x - pw * 1.15, y: y - ph * 1.85))
+                    p.closeSubpath()
+                }
+                .fill(pink.opacity(0.11))
+                ZStack {
+                    RoundedRectangle(cornerRadius: 1.1).fill(Color(red: 13.0 / 255.0, green: 13.0 / 255.0, blue: 19.0 / 255.0))
+                        .overlay(RoundedRectangle(cornerRadius: 1.1).fill(pink.opacity(0.50)))
+                        .overlay(RoundedRectangle(cornerRadius: 1.1).stroke(pink, lineWidth: 1.15))
+                        .frame(width: pw, height: ph)
+                    Circle().fill(Color.white.opacity(recOn ? 0.95 : 0.25))
+                        .frame(width: 1.8, height: 1.8).offset(x: pw * 0.24, y: -ph * 0.24)
+                }
+                .rotationEffect(.degrees(tilt))
+                .position(x: x, y: y)
             }
-            .rotationEffect(.degrees(tilt))
-            .position(x: x, y: y)
         }
 
         return ZStack {
+            Rectangle().fill(Color(red: 8.0 / 255.0, green: 8.0 / 255.0, blue: 13.0 / 255.0).opacity(0.72))
+                .frame(width: 320, height: 90).position(x: 160, y: 275)
+
             ZStack {
-                personSilhouette(cx: 34, headY: 233, scale: 0.82, baseY: 258, capDir: 1)
-                personSilhouette(cx: 101, headY: 233, scale: 0.84, baseY: 258, hoodie: true)
-                Path { p in p.move(to: CGPoint(x: 111, y: 245)); p.addLine(to: CGPoint(x: 119, y: 235)); p.addLine(to: CGPoint(x: 127, y: 227)) }
-                    .stroke(Color.white.opacity(0.72), style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
-                personSilhouette(cx: 130, headY: 234, scale: 0.80, baseY: 258, ponytailLeft: true)
-                Path { p in p.move(to: CGPoint(x: 119, y: 247)); p.addLine(to: CGPoint(x: 115, y: 236)); p.addLine(to: CGPoint(x: 116, y: 225)) }
-                    .stroke(Color.white.opacity(0.72), style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
-                Path { p in p.move(to: CGPoint(x: 114, y: 218)); p.addLine(to: CGPoint(x: 128, y: 212)); p.addLine(to: CGPoint(x: 130, y: 226)); p.closeSubpath() }
-                    .fill(pink.opacity(0.14))
-                phone(x: 116.0, y: 220.5, tilt: 11)
+                crowdRow(row1L, baseY: 258, fill: Color(red: 14.0 / 255.0, green: 13.0 / 255.0, blue: 21.0 / 255.0), strokeOp: 0.44, sw: 1.1)
+                Path { p in
+                    p.move(to: CGPoint(x: 59, y: 242)); p.addLine(to: CGPoint(x: 64, y: 231)); p.addLine(to: CGPoint(x: 67, y: 222))
+                    p.move(to: CGPoint(x: 100, y: 245)); p.addLine(to: CGPoint(x: 108, y: 234)); p.addLine(to: CGPoint(x: 114, y: 224))
+                    p.move(to: CGPoint(x: 134, y: 245)); p.addLine(to: CGPoint(x: 138, y: 233)); p.addLine(to: CGPoint(x: 138, y: 223))
+                }.stroke(Color.white.opacity(0.62), style: StrokeStyle(lineWidth: 1.65, lineCap: .round, lineJoin: .round))
+                phone(x: 67, y: 219.5, tilt: 10, w: 4.6, h: 7.4)
+                phone(x: 114, y: 220.5, tilt: 12, w: 4.8, h: 7.8)
+                phone(x: 138, y: 220.0, tilt: 4, w: 4.8, h: 7.6, landscape: true)
             }
             .offset(y: bobA)
 
             ZStack {
-                personSilhouette(cx: 160, headY: 235, scale: 0.82, baseY: 258)
+                crowdRow(row1R, baseY: 258, fill: Color(red: 14.0 / 255.0, green: 13.0 / 255.0, blue: 21.0 / 255.0), strokeOp: 0.44, sw: 1.1)
                 Path { p in
-                    p.move(to: CGPoint(x: 149, y: 247)); p.addLine(to: CGPoint(x: 152, y: 235)); p.addLine(to: CGPoint(x: 156, y: 226))
-                    p.move(to: CGPoint(x: 171, y: 247)); p.addLine(to: CGPoint(x: 168, y: 235)); p.addLine(to: CGPoint(x: 164, y: 226))
-                }.stroke(Color.white.opacity(0.70), style: StrokeStyle(lineWidth: 1.95, lineCap: .round, lineJoin: .round))
-                Path { p in p.move(to: CGPoint(x: 156, y: 221)); p.addLine(to: CGPoint(x: 164, y: 221)); p.addLine(to: CGPoint(x: 170, y: 208)); p.addLine(to: CGPoint(x: 150, y: 208)); p.closeSubpath() }
-                    .fill(pink.opacity(0.13))
-                phone(x: 160.0, y: 223.0, tilt: 0, landscape: true)
-            }
-            .offset(y: bobC)
-
-            ZStack {
-                personSilhouette(cx: 190, headY: 234, scale: 0.80, baseY: 258)
-                Path { p in p.move(to: CGPoint(x: 201, y: 247)); p.addLine(to: CGPoint(x: 205, y: 236)); p.addLine(to: CGPoint(x: 204, y: 225)) }
-                    .stroke(Color.white.opacity(0.72), style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
-                Path { p in p.move(to: CGPoint(x: 206, y: 218)); p.addLine(to: CGPoint(x: 192, y: 212)); p.addLine(to: CGPoint(x: 190, y: 226)); p.closeSubpath() }
-                    .fill(pink.opacity(0.14))
-                phone(x: 204.0, y: 220.5, tilt: -11)
-                personSilhouette(cx: 219, headY: 233, scale: 0.84, baseY: 258, capDir: -1)
-                personSilhouette(cx: 286, headY: 233, scale: 0.82, baseY: 258)
+                    p.move(to: CGPoint(x: 168, y: 245)); p.addLine(to: CGPoint(x: 164, y: 234)); p.addLine(to: CGPoint(x: 161, y: 224))
+                    p.move(to: CGPoint(x: 186, y: 245)); p.addLine(to: CGPoint(x: 189, y: 235)); p.addLine(to: CGPoint(x: 194, y: 225))
+                    p.move(to: CGPoint(x: 219, y: 245)); p.addLine(to: CGPoint(x: 212, y: 234)); p.addLine(to: CGPoint(x: 207, y: 223))
+                    p.move(to: CGPoint(x: 261, y: 244)); p.addLine(to: CGPoint(x: 257, y: 233)); p.addLine(to: CGPoint(x: 254, y: 222))
+                }.stroke(Color.white.opacity(0.62), style: StrokeStyle(lineWidth: 1.65, lineCap: .round, lineJoin: .round))
+                phone(x: 161, y: 220.5, tilt: -3, w: 4.8, h: 7.8)
+                phone(x: 207, y: 220.0, tilt: -12, w: 4.8, h: 7.8)
+                phone(x: 254, y: 219.5, tilt: -10, w: 4.6, h: 7.4)
             }
             .offset(y: bobB)
 
             ZStack {
-                personSilhouette(cx: 101, headY: 274, scale: 1.45, baseY: 322, hoodie: true)
-                Path { p in p.move(to: CGPoint(x: 117, y: 297)); p.addLine(to: CGPoint(x: 128, y: 282)); p.addLine(to: CGPoint(x: 134, y: 266)) }
-                    .stroke(Color.white.opacity(0.72), style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
-                personSilhouette(cx: 140, headY: 278, scale: 1.35, baseY: 322, ponytailLeft: true)
-                Path { p in p.move(to: CGPoint(x: 131, y: 255)); p.addLine(to: CGPoint(x: 146, y: 246)); p.addLine(to: CGPoint(x: 148, y: 264)); p.closeSubpath() }
-                    .fill(pink.opacity(0.14))
-                phone(x: 134.0, y: 258.0, tilt: 11, w: 6.8, h: 10.8)
+                crowdRow(row2, baseY: 292, fill: Color(red: 11.0 / 255.0, green: 11.0 / 255.0, blue: 17.0 / 255.0), strokeOp: 0.52, sw: 1.2)
+                Path { p in
+                    p.move(to: CGPoint(x: 88, y: 269)); p.addLine(to: CGPoint(x: 92, y: 255)); p.addLine(to: CGPoint(x: 97, y: 244))
+                    p.move(to: CGPoint(x: 114, y: 268)); p.addLine(to: CGPoint(x: 120, y: 256)); p.addLine(to: CGPoint(x: 126, y: 246))
+                    p.move(to: CGPoint(x: 156, y: 270)); p.addLine(to: CGPoint(x: 159, y: 256)); p.addLine(to: CGPoint(x: 160, y: 245))
+                    p.move(to: CGPoint(x: 188, y: 268)); p.addLine(to: CGPoint(x: 194, y: 256)); p.addLine(to: CGPoint(x: 199, y: 245))
+                    p.move(to: CGPoint(x: 212, y: 269)); p.addLine(to: CGPoint(x: 207, y: 256)); p.addLine(to: CGPoint(x: 203, y: 245))
+                    p.move(to: CGPoint(x: 236, y: 268)); p.addLine(to: CGPoint(x: 231, y: 255)); p.addLine(to: CGPoint(x: 228, y: 244))
+                }.stroke(Color.white.opacity(0.68), style: StrokeStyle(lineWidth: 1.95, lineCap: .round, lineJoin: .round))
+                phone(x: 97, y: 240.5, tilt: 13, w: 5.4, h: 8.8)
+                phone(x: 160, y: 241.5, tilt: 0, w: 5.4, h: 8.8, landscape: true)
+                phone(x: 203, y: 241.0, tilt: -11, w: 5.4, h: 8.8)
+                phone(x: 228, y: 240.5, tilt: -14, w: 5.4, h: 8.8)
             }
-            .offset(y: bobB * 0.85)
-            .rotationEffect(.degrees(tiltA * 0.42), anchor: UnitPoint(x: 0.38, y: 1.0))
+            .offset(y: bobC)
 
             ZStack {
-                personSilhouette(cx: 182, headY: 278, scale: 1.35, baseY: 322)
+                crowdRow(row3L, baseY: 322, fill: Color(red: 8.0 / 255.0, green: 8.0 / 255.0, blue: 13.0 / 255.0), strokeOp: 0.60, sw: 1.35)
                 Path { p in
-                    p.move(to: CGPoint(x: 166, y: 298)); p.addLine(to: CGPoint(x: 173, y: 282)); p.addLine(to: CGPoint(x: 179, y: 269))
-                    p.move(to: CGPoint(x: 198, y: 298)); p.addLine(to: CGPoint(x: 193, y: 282)); p.addLine(to: CGPoint(x: 189, y: 269))
-                }.stroke(Color.white.opacity(0.72), style: StrokeStyle(lineWidth: 2.3, lineCap: .round, lineJoin: .round))
-                Path { p in p.move(to: CGPoint(x: 179, y: 261)); p.addLine(to: CGPoint(x: 191, y: 261)); p.addLine(to: CGPoint(x: 198, y: 244)); p.addLine(to: CGPoint(x: 172, y: 244)); p.closeSubpath() }
-                    .fill(pink.opacity(0.13))
-                phone(x: 185.0, y: 264.0, tilt: -6, w: 7.0, h: 11.2, landscape: true)
-                personSilhouette(cx: 219, headY: 274, scale: 1.45, baseY: 322, capDir: -1)
-                Path { p in p.move(to: CGPoint(x: 204, y: 297)); p.addLine(to: CGPoint(x: 196, y: 283)); p.addLine(to: CGPoint(x: 194, y: 274)) }
-                    .stroke(Color.white.opacity(0.68), style: StrokeStyle(lineWidth: 2.3, lineCap: .round, lineJoin: .round))
+                    p.move(to: CGPoint(x: 115, y: 304)); p.addLine(to: CGPoint(x: 125, y: 289)); p.addLine(to: CGPoint(x: 133, y: 272))
+                    p.move(to: CGPoint(x: 127, y: 306)); p.addLine(to: CGPoint(x: 130, y: 288)); p.addLine(to: CGPoint(x: 134, y: 274))
+                }.stroke(Color.white.opacity(0.74), style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
+                phone(x: 134, y: 267.5, tilt: 10, w: 6.4, h: 10.4)
+            }
+            .offset(y: bobB * 0.85)
+            .rotationEffect(.degrees(tiltA * 0.4), anchor: UnitPoint(x: 0.35, y: 1.0))
+
+            ZStack {
+                crowdRow(row3R, baseY: 322, fill: Color(red: 8.0 / 255.0, green: 8.0 / 255.0, blue: 13.0 / 255.0), strokeOp: 0.60, sw: 1.35)
+                Path { p in
+                    p.move(to: CGPoint(x: 167, y: 306)); p.addLine(to: CGPoint(x: 174, y: 289)); p.addLine(to: CGPoint(x: 180, y: 274))
+                    p.move(to: CGPoint(x: 196, y: 306)); p.addLine(to: CGPoint(x: 191, y: 289)); p.addLine(to: CGPoint(x: 188, y: 274))
+                    p.move(to: CGPoint(x: 205, y: 304)); p.addLine(to: CGPoint(x: 198, y: 290)); p.addLine(to: CGPoint(x: 195, y: 280))
+                }.stroke(Color.white.opacity(0.74), style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
+                phone(x: 184, y: 269.0, tilt: -6, w: 6.6, h: 10.8, landscape: true)
             }
             .offset(y: bobA * 0.85)
-            .rotationEffect(.degrees(tiltB * 0.42), anchor: UnitPoint(x: 0.62, y: 1.0))
+            .rotationEffect(.degrees(tiltB * 0.4), anchor: UnitPoint(x: 0.65, y: 1.0))
 
             Text("HA").font(.system(size: 7.2, weight: .black, design: .rounded)).foregroundStyle(pink)
                 .position(x: 108, y: 226 - CGFloat(lp1 * 12.0)).opacity(laughEnv * sin(lp1 * .pi))
             Text("HA").font(.system(size: 7.2, weight: .black, design: .rounded)).foregroundStyle(.white)
                 .position(x: 212, y: 226 - CGFloat(lp2 * 12.0)).opacity(laughEnv * sin(lp2 * .pi))
             Text("HA").font(.system(size: 8.2, weight: .black, design: .rounded)).foregroundStyle(pink)
-                .position(x: 160, y: 274 - CGFloat(lp3 * 13.0)).opacity(laughEnv * sin(lp3 * .pi))
+                .position(x: 160, y: 272 - CGFloat(lp3 * 13.0)).opacity(laughEnv * sin(lp3 * .pi))
 
             Image(systemName: "sparkle").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
-                .position(x: 116, y: 220).scaleEffect(0.3 + 0.85 * f1).opacity(f1)
+                .position(x: 114, y: 220).scaleEffect(0.3 + 0.85 * f1).opacity(f1)
             Image(systemName: "sparkle").font(.system(size: 11, weight: .bold)).foregroundStyle(pink)
-                .position(x: 204, y: 220).scaleEffect(0.3 + 0.85 * f2).opacity(f2)
+                .position(x: 207, y: 220).scaleEffect(0.3 + 0.85 * f2).opacity(f2)
             Image(systemName: "sparkle").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
-                .position(x: 160, y: 224).scaleEffect(0.3 + 0.8 * f3).opacity(f3)
+                .position(x: 160, y: 241).scaleEffect(0.3 + 0.8 * f3).opacity(f3)
             Image(systemName: "sparkle").font(.system(size: 12, weight: .bold)).foregroundStyle(pink)
-                .position(x: 134, y: 256).scaleEffect(0.3 + 0.85 * f4).opacity(f4)
+                .position(x: 134, y: 267).scaleEffect(0.3 + 0.85 * f4).opacity(f4)
         }
     }
     private func yankCues(_ pose: AirplaneChallengeTiming) -> some View {
@@ -9165,6 +9206,7 @@ private struct AnklePoolStandoutSceneView: View {
                 case .treadmillShuffle:
                     ZStack {
                         fullBleedGymBackdrop(t: t)
+                        gymMidgroundWatchers(t: t)
                         treadmillScene(t: t)
                             .frame(width: 120, height: 164)
                             .scaleEffect(1.02)
@@ -9180,40 +9222,43 @@ private struct AnklePoolStandoutSceneView: View {
                             .frame(width: 120, height: 164)
                             .scaleEffect(1.02)
                             .position(x: 160, y: 162)
-                        fullBleedGymForeground(t: t)
+                        fullBleedLoungeForeground(t: t)
                     }
                     .frame(width: 320, height: 320)
                     .clipped()
                 case .afroHoldup:
                     ZStack {
                         fullBleedCityBlockBackdrop(t: t)
+                        cityBlockMidgroundWatchers(t: t)
                         afroHoldupScene(t: t)
                             .frame(width: 120, height: 164)
                             .scaleEffect(1.02)
                             .position(x: 160, y: 162)
-                        fullBleedGymForeground(t: t)
+                        fullBleedCityBlockForeground(t: t)
                     }
                     .frame(width: 320, height: 320)
                     .clipped()
                 case .afroTwerk:
                     ZStack {
                         fullBleedCityBlockBackdrop(t: t)
+                        cityBlockMidgroundWatchers(t: t)
                         afroTwerkScene(t: t)
                             .frame(width: 120, height: 164)
                             .scaleEffect(1.02)
                             .position(x: 160, y: 162)
-                        fullBleedGymForeground(t: t)
+                        fullBleedCityBlockForeground(t: t)
                     }
                     .frame(width: 320, height: 320)
                     .clipped()
                 default:
                     ZStack {
                         fullBleedMarketBackdrop(t: t)
+                        marketMidgroundWatchers(t: t)
                         cartScene(t: t)
                             .frame(width: 120, height: 164)
                             .scaleEffect(1.02)
                             .position(x: 160, y: 162)
-                        fullBleedGymForeground(t: t)
+                        fullBleedMarketForeground(t: t)
                     }
                     .frame(width: 320, height: 320)
                     .clipped()
@@ -9814,99 +9859,453 @@ private struct AnklePoolStandoutSceneView: View {
         }
     }
 
+    private func watcherPerson(cx: CGFloat, headY: CGFloat, s: CGFloat, baseY: CGFloat = 322, fill: Color, capDir: CGFloat = 0, ponytailDir: CGFloat = 0, hoodie: Bool = false, bun: Bool = false) -> some View {
+        let body = Path { p in
+            p.move(to: CGPoint(x: cx - 15.0 * s, y: baseY))
+            p.addCurve(to: CGPoint(x: cx - 3.5 * s, y: headY + 8.4 * s), control1: CGPoint(x: cx - 13.8 * s, y: headY + 11.2 * s), control2: CGPoint(x: cx - 8.8 * s, y: headY + 9.0 * s))
+            p.addLine(to: CGPoint(x: cx - 3.5 * s, y: headY + 5.6 * s))
+            p.addCurve(to: CGPoint(x: cx, y: headY - 6.0 * s), control1: CGPoint(x: cx - 6.6 * s, y: headY + 3.0 * s), control2: CGPoint(x: cx - 6.2 * s, y: headY - 5.4 * s))
+            p.addCurve(to: CGPoint(x: cx + 3.5 * s, y: headY + 5.6 * s), control1: CGPoint(x: cx + 6.2 * s, y: headY - 5.4 * s), control2: CGPoint(x: cx + 6.6 * s, y: headY + 3.0 * s))
+            p.addLine(to: CGPoint(x: cx + 3.5 * s, y: headY + 8.4 * s))
+            p.addCurve(to: CGPoint(x: cx + 15.0 * s, y: baseY), control1: CGPoint(x: cx + 8.8 * s, y: headY + 9.0 * s), control2: CGPoint(x: cx + 13.8 * s, y: headY + 11.2 * s))
+            p.closeSubpath()
+        }
+        return ZStack {
+            body.fill(fill)
+            body.stroke(Color.white.opacity(0.60), style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round))
+            Path { p in
+                p.move(to: CGPoint(x: cx - 4.8 * s, y: headY - 3.0 * s))
+                p.addQuadCurve(to: CGPoint(x: cx + 4.8 * s, y: headY - 3.0 * s), control: CGPoint(x: cx, y: headY - 6.5 * s))
+            }.stroke(pink.opacity(0.46), style: StrokeStyle(lineWidth: 1.05, lineCap: .round))
+            if capDir != 0 {
+                Path { p in
+                    p.move(to: CGPoint(x: cx + capDir * 3.5 * s, y: headY - 3.0 * s))
+                    p.addLine(to: CGPoint(x: cx + capDir * 9.8 * s, y: headY - 1.2 * s))
+                    p.addLine(to: CGPoint(x: cx + capDir * 3.8 * s, y: headY + 0.3 * s))
+                }.stroke(pink.opacity(0.76), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+            }
+            if ponytailDir != 0 {
+                Path { p in
+                    p.move(to: CGPoint(x: cx + ponytailDir * 4.8 * s, y: headY - 0.8 * s))
+                    p.addQuadCurve(to: CGPoint(x: cx + ponytailDir * 7.6 * s, y: headY + 7.8 * s), control: CGPoint(x: cx + ponytailDir * 9.6 * s, y: headY + 2.2 * s))
+                }.stroke(Color.white.opacity(0.54), style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
+            }
+            if hoodie {
+                Path { p in
+                    p.move(to: CGPoint(x: cx - 7.2 * s, y: headY + 9.2 * s))
+                    p.addQuadCurve(to: CGPoint(x: cx + 7.2 * s, y: headY + 9.2 * s), control: CGPoint(x: cx, y: headY + 14.0 * s))
+                }.stroke(pink.opacity(0.50), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
+            }
+            if bun {
+                Circle().fill(fill).overlay(Circle().stroke(Color.white.opacity(0.56), lineWidth: 1.15))
+                    .frame(width: 4.6 * s, height: 4.6 * s).position(x: cx, y: headY - 7.4 * s)
+            }
+        }
+    }
+
+    private func watcherPhone(x: CGFloat, y: CGFloat, tilt: Double, recOn: Bool, w: CGFloat = 6.2, h: CGFloat = 10.2, landscape: Bool = false) -> some View {
+        let pw = landscape ? h : w
+        let ph = landscape ? w : h
+        return ZStack {
+            Path { p in
+                p.move(to: CGPoint(x: x - pw * 0.42, y: y - ph * 0.42))
+                p.addLine(to: CGPoint(x: x + pw * 0.42, y: y - ph * 0.42))
+                p.addLine(to: CGPoint(x: x + pw * 1.15, y: y - ph * 1.85))
+                p.addLine(to: CGPoint(x: x - pw * 1.15, y: y - ph * 1.85))
+                p.closeSubpath()
+            }
+            .fill(pink.opacity(0.11))
+            ZStack {
+                RoundedRectangle(cornerRadius: 1.15).fill(Color(red: 13.0 / 255.0, green: 13.0 / 255.0, blue: 19.0 / 255.0))
+                    .overlay(RoundedRectangle(cornerRadius: 1.15).fill(pink.opacity(0.50)))
+                    .overlay(RoundedRectangle(cornerRadius: 1.15).stroke(pink, lineWidth: 1.2))
+                    .frame(width: pw, height: ph)
+                Circle().fill(Color.white.opacity(recOn ? 0.95 : 0.25))
+                    .frame(width: 1.9, height: 1.9).offset(x: pw * 0.24, y: -ph * 0.24)
+            }
+            .rotationEffect(.degrees(tilt))
+            .position(x: x, y: y)
+        }
+    }
+
+    private func gymMidgroundWatchers(t: Double) -> some View {
+        let bobL = CGFloat(-abs(sin(t * 10.5))) * 1.8
+        let bobR = CGFloat(-abs(sin(t * 10.0 + 1.2))) * 1.8
+        let recOn = sin(t * 7.0) > 0
+        let f = Color(red: 13.0 / 255.0, green: 13.0 / 255.0, blue: 20.0 / 255.0)
+        return ZStack {
+            ZStack {
+                Circle().fill(f).overlay(Circle().stroke(Color.white.opacity(0.68), lineWidth: 1.3)).frame(width: 10.4, height: 10.4).position(x: 62, y: 130)
+                Path { p in p.move(to: CGPoint(x: 57, y: 127)); p.addQuadCurve(to: CGPoint(x: 67, y: 127), control: CGPoint(x: 62, y: 123)) }.stroke(pink, lineWidth: 1.2)
+                Path { p in
+                    p.move(to: CGPoint(x: 53, y: 139)); p.addQuadCurve(to: CGPoint(x: 71, y: 139), control: CGPoint(x: 62, y: 135))
+                    p.addLine(to: CGPoint(x: 73, y: 176)); p.addLine(to: CGPoint(x: 70, y: 222)); p.addLine(to: CGPoint(x: 65, y: 222))
+                    p.addLine(to: CGPoint(x: 62, y: 184)); p.addLine(to: CGPoint(x: 59, y: 222)); p.addLine(to: CGPoint(x: 54, y: 222))
+                    p.addLine(to: CGPoint(x: 51, y: 176)); p.closeSubpath()
+                }.fill(f).overlay(
+                    Path { p in
+                        p.move(to: CGPoint(x: 53, y: 139)); p.addQuadCurve(to: CGPoint(x: 71, y: 139), control: CGPoint(x: 62, y: 135))
+                        p.addLine(to: CGPoint(x: 73, y: 176)); p.addLine(to: CGPoint(x: 70, y: 222)); p.move(to: CGPoint(x: 53, y: 139)); p.addLine(to: CGPoint(x: 51, y: 176)); p.addLine(to: CGPoint(x: 54, y: 222))
+                    }.stroke(Color.white.opacity(0.62), lineWidth: 1.25)
+                )
+                Path { p in
+                    p.move(to: CGPoint(x: 53, y: 142)); p.addLine(to: CGPoint(x: 44, y: 156)); p.addLine(to: CGPoint(x: 50, y: 162))
+                    p.move(to: CGPoint(x: 71, y: 142)); p.addLine(to: CGPoint(x: 80, y: 148)); p.addLine(to: CGPoint(x: 88, y: 144))
+                }.stroke(Color.white.opacity(0.72), style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+                watcherPhone(x: 90.5, y: 142.5, tilt: 16, recOn: recOn, w: 4.4, h: 7.2)
+            }
+            .opacity(0.74).offset(y: bobL)
+
+            ZStack {
+                Circle().fill(f).overlay(Circle().stroke(Color.white.opacity(0.68), lineWidth: 1.3)).frame(width: 10.6, height: 10.6).position(x: 258, y: 132)
+                Path { p in p.move(to: CGPoint(x: 255, y: 129)); p.addLine(to: CGPoint(x: 249, y: 130)); p.addLine(to: CGPoint(x: 255, y: 132)) }.stroke(pink, lineWidth: 1.2)
+                Path { p in
+                    p.move(to: CGPoint(x: 248, y: 141)); p.addQuadCurve(to: CGPoint(x: 268, y: 141), control: CGPoint(x: 258, y: 137))
+                    p.addLine(to: CGPoint(x: 270, y: 178)); p.addLine(to: CGPoint(x: 267, y: 224)); p.addLine(to: CGPoint(x: 262, y: 224))
+                    p.addLine(to: CGPoint(x: 258, y: 186)); p.addLine(to: CGPoint(x: 254, y: 224)); p.addLine(to: CGPoint(x: 249, y: 224))
+                    p.addLine(to: CGPoint(x: 246, y: 178)); p.closeSubpath()
+                }.fill(f).overlay(
+                    Path { p in
+                        p.move(to: CGPoint(x: 248, y: 141)); p.addQuadCurve(to: CGPoint(x: 268, y: 141), control: CGPoint(x: 258, y: 137))
+                        p.addLine(to: CGPoint(x: 270, y: 178)); p.addLine(to: CGPoint(x: 267, y: 224)); p.move(to: CGPoint(x: 248, y: 141)); p.addLine(to: CGPoint(x: 246, y: 178)); p.addLine(to: CGPoint(x: 249, y: 224))
+                    }.stroke(Color.white.opacity(0.62), lineWidth: 1.25)
+                )
+                Path { p in
+                    p.move(to: CGPoint(x: 248, y: 144)); p.addLine(to: CGPoint(x: 238, y: 150)); p.addLine(to: CGPoint(x: 228, y: 146))
+                    p.move(to: CGPoint(x: 268, y: 144)); p.addLine(to: CGPoint(x: 274, y: 164)); p.addLine(to: CGPoint(x: 270, y: 174))
+                }.stroke(Color.white.opacity(0.72), style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+                Path { p in
+                    p.move(to: CGPoint(x: 266, y: 174)); p.addLine(to: CGPoint(x: 276, y: 174))
+                    p.move(to: CGPoint(x: 267, y: 171)); p.addLine(to: CGPoint(x: 267, y: 177))
+                    p.move(to: CGPoint(x: 275, y: 171)); p.addLine(to: CGPoint(x: 275, y: 177))
+                }.stroke(pink, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+                watcherPhone(x: 227.0, y: 144.5, tilt: -14, recOn: recOn, w: 4.4, h: 7.2)
+            }
+            .opacity(0.74).offset(y: bobR)
+        }
+    }
+
     private func fullBleedGymForeground(t: Double) -> some View {
-        let env = 1.0
-        let bobL = CGFloat(-abs(sin(t * 11.5))) * 2.4
-        let bobR = CGFloat(-abs(sin(t * 11.0 + 1.1))) * 2.5
+        let bobL = CGFloat(-abs(sin(t * 11.5))) * 2.2
+        let bobR = CGFloat(-abs(sin(t * 11.0 + 1.1))) * 2.3
         let recOn = sin(t * 7.0) > 0
         let ha1 = (t.truncatingRemainder(dividingBy: 1.35)) / 1.35
         let ha2 = ((t + 0.68).truncatingRemainder(dividingBy: 1.35)) / 1.35
         let f1p = (t.truncatingRemainder(dividingBy: 1.6)) / 1.6
         let f1 = (f1p > 0.14 && f1p < 0.34) ? sin(((f1p - 0.14) / 0.20) * .pi) : 0.0
-        let fgFill = Color(red: 12.0 / 255.0, green: 12.0 / 255.0, blue: 18.0 / 255.0)
-
-        func person(cx: CGFloat, headY: CGFloat, s: CGFloat, capDir: CGFloat = 0, ponytailLeft: Bool = false, hoodie: Bool = false) -> some View {
-            let body = Path { p in
-                p.move(to: CGPoint(x: cx - 18.0 * s, y: 322))
-                p.addCurve(to: CGPoint(x: cx - 4.0 * s, y: headY + 9.5 * s), control1: CGPoint(x: cx - 16.0 * s, y: headY + 13.0 * s), control2: CGPoint(x: cx - 10.0 * s, y: headY + 10.5 * s))
-                p.addLine(to: CGPoint(x: cx - 4.0 * s, y: headY + 6.5 * s))
-                p.addCurve(to: CGPoint(x: cx, y: headY - 6.5 * s), control1: CGPoint(x: cx - 7.5 * s, y: headY + 3.5 * s), control2: CGPoint(x: cx - 7.0 * s, y: headY - 6.0 * s))
-                p.addCurve(to: CGPoint(x: cx + 4.0 * s, y: headY + 6.5 * s), control1: CGPoint(x: cx + 7.0 * s, y: headY - 6.0 * s), control2: CGPoint(x: cx + 7.5 * s, y: headY + 3.5 * s))
-                p.addLine(to: CGPoint(x: cx + 4.0 * s, y: headY + 9.5 * s))
-                p.addCurve(to: CGPoint(x: cx + 18.0 * s, y: 322), control1: CGPoint(x: cx + 10.0 * s, y: headY + 10.5 * s), control2: CGPoint(x: cx + 16.0 * s, y: headY + 13.0 * s))
-                p.closeSubpath()
-            }
-            return ZStack {
-                body.fill(fgFill)
-                body.stroke(Color.white.opacity(0.60), style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round))
-                if capDir != 0 {
-                    Path { p in
-                        p.move(to: CGPoint(x: cx + capDir * 4.5 * s, y: headY - 3.0 * s))
-                        p.addLine(to: CGPoint(x: cx + capDir * 10.5 * s, y: headY - 1.0 * s))
-                        p.addLine(to: CGPoint(x: cx + capDir * 4.5 * s, y: headY + 0.5 * s))
-                    }.stroke(pink.opacity(0.78), style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
-                }
-                if ponytailLeft {
-                    Path { p in
-                        p.move(to: CGPoint(x: cx - 5.5 * s, y: headY - 1.0 * s))
-                        p.addQuadCurve(to: CGPoint(x: cx - 8.5 * s, y: headY + 8.5 * s), control: CGPoint(x: cx - 10.5 * s, y: headY + 2.5 * s))
-                    }.stroke(Color.white.opacity(0.55), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
-                }
-                if hoodie {
-                    Path { p in
-                        p.move(to: CGPoint(x: cx - 8.0 * s, y: headY + 10.0 * s))
-                        p.addQuadCurve(to: CGPoint(x: cx + 8.0 * s, y: headY + 10.0 * s), control: CGPoint(x: cx, y: headY + 15.0 * s))
-                    }.stroke(pink.opacity(0.55), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
-                }
-            }
-        }
+        let fgFill = Color(red: 11.0 / 255.0, green: 11.0 / 255.0, blue: 17.0 / 255.0)
 
         return ZStack {
+            Path { p in
+                p.move(to: CGPoint(x: 76, y: 306)); p.addLine(to: CGPoint(x: 244, y: 306))
+                p.move(to: CGPoint(x: 88, y: 306)); p.addLine(to: CGPoint(x: 84, y: 322))
+                p.move(to: CGPoint(x: 232, y: 306)); p.addLine(to: CGPoint(x: 236, y: 322))
+            }.stroke(Color.white.opacity(0.28), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+            RoundedRectangle(cornerRadius: 2.5).fill(Color(red: 18.0 / 255.0, green: 17.0 / 255.0, blue: 26.0 / 255.0))
+                .overlay(RoundedRectangle(cornerRadius: 2.5).stroke(pink.opacity(0.45), lineWidth: 1.2))
+                .frame(width: 136, height: 7).position(x: 160, y: 302.5)
+
             ZStack {
-                person(cx: 98, headY: 274, s: 1.38, hoodie: true)
-                Path { p in p.move(to: CGPoint(x: 111, y: 296)); p.addLine(to: CGPoint(x: 120, y: 282)); p.addLine(to: CGPoint(x: 127, y: 271)) }
-                    .stroke(Color.white.opacity(0.70), style: StrokeStyle(lineWidth: 2.3, lineCap: .round, lineJoin: .round))
-                person(cx: 136, headY: 278, s: 1.30, ponytailLeft: true)
-                Path { p in p.move(to: CGPoint(x: 122, y: 299)); p.addLine(to: CGPoint(x: 123, y: 283)); p.addLine(to: CGPoint(x: 126, y: 271)) }
-                    .stroke(Color.white.opacity(0.74), style: StrokeStyle(lineWidth: 2.3, lineCap: .round, lineJoin: .round))
-                Path { p in p.move(to: CGPoint(x: 125, y: 262)); p.addLine(to: CGPoint(x: 140, y: 252)); p.addLine(to: CGPoint(x: 142, y: 270)); p.closeSubpath() }
-                    .fill(pink.opacity(0.14))
-                RoundedRectangle(cornerRadius: 1.2).fill(fgFill)
-                    .overlay(RoundedRectangle(cornerRadius: 1.2).fill(pink.opacity(0.48)))
-                    .overlay(RoundedRectangle(cornerRadius: 1.2).stroke(pink, lineWidth: 1.25))
-                    .overlay(Circle().fill(Color.white.opacity(recOn ? 0.95 : 0.25)).frame(width: 2.0, height: 2.0).offset(x: 1.2, y: -2.6))
-                    .frame(width: 6.6, height: 10.8).rotationEffect(.degrees(12)).position(x: 126, y: 266)
+                watcherPerson(cx: 106, headY: 275, s: 1.30, fill: fgFill, capDir: 1)
+                Path { p in p.move(to: CGPoint(x: 97, y: 271)); p.addCurve(to: CGPoint(x: 115, y: 271), control1: CGPoint(x: 97, y: 263), control2: CGPoint(x: 115, y: 263)) }
+                    .stroke(pink, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                Path { p in
+                    p.move(to: CGPoint(x: 98, y: 286)); p.addLine(to: CGPoint(x: 101, y: 304))
+                    p.move(to: CGPoint(x: 114, y: 286)); p.addLine(to: CGPoint(x: 111, y: 304))
+                }.stroke(Color.white.opacity(0.34), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                Path { p in p.move(to: CGPoint(x: 119, y: 294)); p.addLine(to: CGPoint(x: 128, y: 280)); p.addLine(to: CGPoint(x: 135, y: 266)) }
+                    .stroke(Color.white.opacity(0.74), style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
+                watcherPhone(x: 136.5, y: 261.0, tilt: 12, recOn: recOn, w: 6.2, h: 10.2)
             }
             .offset(y: bobL)
 
             ZStack {
-                person(cx: 184, headY: 278, s: 1.30)
+                watcherPerson(cx: 202, headY: 276, s: 1.28, fill: fgFill, ponytailDir: 1)
                 Path { p in
-                    p.move(to: CGPoint(x: 170, y: 299)); p.addLine(to: CGPoint(x: 177, y: 283)); p.addLine(to: CGPoint(x: 184, y: 270))
-                    p.move(to: CGPoint(x: 201, y: 299)); p.addLine(to: CGPoint(x: 197, y: 283)); p.addLine(to: CGPoint(x: 194, y: 270))
+                    p.move(to: CGPoint(x: 188, y: 296)); p.addLine(to: CGPoint(x: 185, y: 280)); p.addLine(to: CGPoint(x: 187, y: 268))
+                    p.move(to: CGPoint(x: 216, y: 296)); p.addLine(to: CGPoint(x: 211, y: 280)); p.addLine(to: CGPoint(x: 203, y: 268))
                 }.stroke(Color.white.opacity(0.74), style: StrokeStyle(lineWidth: 2.3, lineCap: .round, lineJoin: .round))
-                Path { p in p.move(to: CGPoint(x: 184, y: 261)); p.addLine(to: CGPoint(x: 196, y: 261)); p.addLine(to: CGPoint(x: 202, y: 246)); p.addLine(to: CGPoint(x: 178, y: 246)); p.closeSubpath() }
-                    .fill(pink.opacity(0.13))
-                RoundedRectangle(cornerRadius: 1.2).fill(fgFill)
-                    .overlay(RoundedRectangle(cornerRadius: 1.2).fill(pink.opacity(0.48)))
-                    .overlay(RoundedRectangle(cornerRadius: 1.2).stroke(pink, lineWidth: 1.25))
-                    .overlay(Circle().fill(Color.white.opacity(recOn ? 0.95 : 0.25)).frame(width: 2.0, height: 2.0).offset(x: 2.6, y: -1.4))
-                    .frame(width: 11.2, height: 7.0).rotationEffect(.degrees(-10)).position(x: 190, y: 265)
-                person(cx: 222, headY: 274, s: 1.38, capDir: -1)
-                Path { p in p.move(to: CGPoint(x: 207, y: 297)); p.addLine(to: CGPoint(x: 200, y: 284)); p.addLine(to: CGPoint(x: 196, y: 276)) }
-                    .stroke(Color.white.opacity(0.68), style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                watcherPhone(x: 193.5, y: 263.5, tilt: -8, recOn: recOn, w: 6.4, h: 10.4, landscape: true)
+                RoundedRectangle(cornerRadius: 1.6).fill(Color(red: 18.0 / 255.0, green: 17.0 / 255.0, blue: 26.0 / 255.0))
+                    .overlay(RoundedRectangle(cornerRadius: 1.6).stroke(pink, lineWidth: 1.15))
+                    .frame(width: 7.2, height: 12.0).position(x: 157.6, y: 293.0)
             }
             .offset(y: bobR)
 
             Text("HA").font(.system(size: 7.8, weight: .black, design: .rounded)).foregroundStyle(pink)
-                .position(x: 110, y: 262 - CGFloat(ha1 * 13.0)).opacity(env * sin(ha1 * .pi))
+                .position(x: 116, y: 256 - CGFloat(ha1 * 13.0)).opacity(sin(ha1 * .pi))
             Text("HA").font(.system(size: 7.8, weight: .black, design: .rounded)).foregroundStyle(.white)
-                .position(x: 210, y: 266 - CGFloat(ha2 * 13.0)).opacity(env * sin(ha2 * .pi))
+                .position(x: 214, y: 260 - CGFloat(ha2 * 13.0)).opacity(sin(ha2 * .pi))
             Image(systemName: "sparkle").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
-                .position(x: 126, y: 262).scaleEffect(0.3 + 0.85 * f1).opacity(env * f1)
+                .position(x: 136, y: 258).scaleEffect(0.3 + 0.85 * f1).opacity(f1)
         }
     }
 
+    private func fullBleedLoungeForeground(t: Double) -> some View {
+        let bobL = CGFloat(-abs(sin(t * 11.5))) * 2.2
+        let bobR = CGFloat(-abs(sin(t * 11.0 + 1.1))) * 2.3
+        let recOn = sin(t * 7.0) > 0
+        let ha1 = (t.truncatingRemainder(dividingBy: 1.35)) / 1.35
+        let ha2 = ((t + 0.68).truncatingRemainder(dividingBy: 1.35)) / 1.35
+        let f1p = (t.truncatingRemainder(dividingBy: 1.6)) / 1.6
+        let f1 = (f1p > 0.14 && f1p < 0.34) ? sin(((f1p - 0.14) / 0.20) * .pi) : 0.0
+        let fgFill = Color(red: 12.0 / 255.0, green: 11.0 / 255.0, blue: 18.0 / 255.0)
+        return ZStack {
+            ZStack {
+                watcherPerson(cx: 98, headY: 274, s: 1.32, fill: fgFill, hoodie: true)
+                watcherPerson(cx: 136, headY: 278, s: 1.26, fill: fgFill, ponytailDir: -1)
+                Path { p in
+                    p.move(to: CGPoint(x: 111, y: 296)); p.addLine(to: CGPoint(x: 120, y: 282)); p.addLine(to: CGPoint(x: 127, y: 271))
+                    p.move(to: CGPoint(x: 122, y: 299)); p.addLine(to: CGPoint(x: 123, y: 283)); p.addLine(to: CGPoint(x: 126, y: 271))
+                }.stroke(Color.white.opacity(0.72), style: StrokeStyle(lineWidth: 2.3, lineCap: .round, lineJoin: .round))
+                watcherPhone(x: 126.0, y: 266.0, tilt: 12, recOn: recOn, w: 6.4, h: 10.4)
+            }
+            .offset(y: bobL)
+            ZStack {
+                watcherPerson(cx: 184, headY: 278, s: 1.26, fill: fgFill, bun: true)
+                watcherPerson(cx: 222, headY: 274, s: 1.32, fill: fgFill, capDir: -1)
+                Path { p in
+                    p.move(to: CGPoint(x: 170, y: 299)); p.addLine(to: CGPoint(x: 177, y: 283)); p.addLine(to: CGPoint(x: 184, y: 270))
+                    p.move(to: CGPoint(x: 201, y: 299)); p.addLine(to: CGPoint(x: 197, y: 283)); p.addLine(to: CGPoint(x: 194, y: 270))
+                }.stroke(Color.white.opacity(0.72), style: StrokeStyle(lineWidth: 2.3, lineCap: .round, lineJoin: .round))
+                watcherPhone(x: 190.0, y: 265.0, tilt: -10, recOn: recOn, w: 6.6, h: 10.6, landscape: true)
+            }
+            .offset(y: bobR)
+            Text("HA").font(.system(size: 7.8, weight: .black, design: .rounded)).foregroundStyle(pink)
+                .position(x: 110, y: 262 - CGFloat(ha1 * 13.0)).opacity(sin(ha1 * .pi))
+            Text("HA").font(.system(size: 7.8, weight: .black, design: .rounded)).foregroundStyle(.white)
+                .position(x: 210, y: 266 - CGFloat(ha2 * 13.0)).opacity(sin(ha2 * .pi))
+            Image(systemName: "sparkle").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                .position(x: 126, y: 262).scaleEffect(0.3 + 0.85 * f1).opacity(f1)
+        }
+    }
+
+    private func marketMidgroundWatchers(t: Double) -> some View {
+        let bobL = CGFloat(-abs(sin(t * 10.5))) * 1.8
+        let bobR = CGFloat(-abs(sin(t * 10.0 + 1.2))) * 1.8
+        let recOn = sin(t * 7.0) > 0
+        let f = Color(red: 13.0 / 255.0, green: 13.0 / 255.0, blue: 20.0 / 255.0)
+        return ZStack {
+            ZStack {
+                Circle().fill(f).overlay(Circle().stroke(Color.white.opacity(0.68), lineWidth: 1.25)).frame(width: 10.0, height: 10.0).position(x: 88, y: 144)
+                Path { p in
+                    p.move(to: CGPoint(x: 78, y: 153)); p.addQuadCurve(to: CGPoint(x: 96, y: 153), control: CGPoint(x: 88, y: 149))
+                    p.addLine(to: CGPoint(x: 98, y: 188)); p.addLine(to: CGPoint(x: 96, y: 229)); p.addLine(to: CGPoint(x: 90, y: 229))
+                    p.addLine(to: CGPoint(x: 88, y: 196)); p.addLine(to: CGPoint(x: 84, y: 229)); p.addLine(to: CGPoint(x: 78, y: 229))
+                    p.addLine(to: CGPoint(x: 76, y: 188)); p.closeSubpath()
+                }.fill(f).overlay(
+                    Path { p in
+                        p.move(to: CGPoint(x: 78, y: 153)); p.addQuadCurve(to: CGPoint(x: 96, y: 153), control: CGPoint(x: 88, y: 149))
+                        p.addLine(to: CGPoint(x: 98, y: 188)); p.addLine(to: CGPoint(x: 96, y: 229)); p.move(to: CGPoint(x: 78, y: 153)); p.addLine(to: CGPoint(x: 76, y: 188)); p.addLine(to: CGPoint(x: 78, y: 229))
+                    }.stroke(Color.white.opacity(0.62), lineWidth: 1.25)
+                )
+                RoundedRectangle(cornerRadius: 1.6).fill(pink.opacity(0.22)).overlay(RoundedRectangle(cornerRadius: 1.6).stroke(pink, lineWidth: 1.1))
+                    .frame(width: 14, height: 10).position(x: 77, y: 187)
+                Path { p in p.move(to: CGPoint(x: 95, y: 157)); p.addLine(to: CGPoint(x: 102, y: 163)); p.addLine(to: CGPoint(x: 106, y: 154)) }
+                    .stroke(Color.white.opacity(0.74), style: StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
+                watcherPhone(x: 107.0, y: 151.0, tilt: 14, recOn: recOn, w: 4.2, h: 6.8)
+            }
+            .opacity(0.76).offset(y: bobL)
+
+            ZStack {
+                Circle().fill(f).overlay(Circle().stroke(Color.white.opacity(0.68), lineWidth: 1.25)).frame(width: 10.0, height: 10.0).position(x: 232, y: 144)
+                Path { p in p.move(to: CGPoint(x: 229, y: 141)); p.addLine(to: CGPoint(x: 222, y: 142)); p.addLine(to: CGPoint(x: 229, y: 144)) }.stroke(pink, lineWidth: 1.2)
+                Path { p in
+                    p.move(to: CGPoint(x: 224, y: 153)); p.addQuadCurve(to: CGPoint(x: 242, y: 153), control: CGPoint(x: 232, y: 149))
+                    p.addLine(to: CGPoint(x: 244, y: 188)); p.addLine(to: CGPoint(x: 242, y: 229)); p.addLine(to: CGPoint(x: 236, y: 229))
+                    p.addLine(to: CGPoint(x: 232, y: 196)); p.addLine(to: CGPoint(x: 228, y: 229)); p.addLine(to: CGPoint(x: 222, y: 229))
+                    p.addLine(to: CGPoint(x: 220, y: 188)); p.closeSubpath()
+                }.fill(f).overlay(
+                    Path { p in
+                        p.move(to: CGPoint(x: 224, y: 153)); p.addQuadCurve(to: CGPoint(x: 242, y: 153), control: CGPoint(x: 232, y: 149))
+                        p.addLine(to: CGPoint(x: 244, y: 188)); p.addLine(to: CGPoint(x: 242, y: 229)); p.move(to: CGPoint(x: 224, y: 153)); p.addLine(to: CGPoint(x: 220, y: 188)); p.addLine(to: CGPoint(x: 222, y: 229))
+                    }.stroke(Color.white.opacity(0.62), lineWidth: 1.25)
+                )
+                Rectangle().fill(pink.opacity(0.20)).overlay(Rectangle().stroke(pink.opacity(0.68), lineWidth: 0.95))
+                    .frame(width: 13, height: 30).position(x: 232, y: 177)
+                Path { p in p.move(to: CGPoint(x: 225, y: 156)); p.addLine(to: CGPoint(x: 216, y: 161)); p.addLine(to: CGPoint(x: 211, y: 153)) }
+                    .stroke(Color.white.opacity(0.74), style: StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
+                watcherPhone(x: 210.5, y: 150.5, tilt: -14, recOn: recOn, w: 4.2, h: 6.8)
+            }
+            .opacity(0.76).offset(y: bobR)
+        }
+    }
+
+    private func fullBleedMarketForeground(t: Double) -> some View {
+        let bobL = CGFloat(-abs(sin(t * 11.5))) * 2.2
+        let bobR = CGFloat(-abs(sin(t * 11.0 + 1.1))) * 2.3
+        let recOn = sin(t * 7.0) > 0
+        let ha1 = (t.truncatingRemainder(dividingBy: 1.35)) / 1.35
+        let ha2 = ((t + 0.68).truncatingRemainder(dividingBy: 1.35)) / 1.35
+        let f1p = (t.truncatingRemainder(dividingBy: 1.6)) / 1.6
+        let f1 = (f1p > 0.14 && f1p < 0.34) ? sin(((f1p - 0.14) / 0.20) * .pi) : 0.0
+        let fgFill = Color(red: 11.0 / 255.0, green: 11.0 / 255.0, blue: 17.0 / 255.0)
+
+        return ZStack {
+            ZStack {
+                watcherPerson(cx: 108, headY: 275, s: 1.28, fill: fgFill, hoodie: true)
+                Path { p in p.move(to: CGPoint(x: 119, y: 294)); p.addLine(to: CGPoint(x: 126, y: 280)); p.addLine(to: CGPoint(x: 132, y: 266)) }
+                    .stroke(Color.white.opacity(0.74), style: StrokeStyle(lineWidth: 2.3, lineCap: .round, lineJoin: .round))
+                watcherPhone(x: 133.0, y: 261.0, tilt: 12, recOn: recOn, w: 6.2, h: 10.0)
+                Path { p in
+                    p.move(to: CGPoint(x: 76, y: 299)); p.addLine(to: CGPoint(x: 152, y: 299))
+                    p.addLine(to: CGPoint(x: 146, y: 322)); p.addLine(to: CGPoint(x: 82, y: 322)); p.closeSubpath()
+                }.fill(Color(red: 13.0 / 255.0, green: 13.0 / 255.0, blue: 20.0 / 255.0).opacity(0.88))
+                .overlay(
+                    Path { p in
+                        p.move(to: CGPoint(x: 76, y: 299)); p.addLine(to: CGPoint(x: 152, y: 299))
+                        p.addLine(to: CGPoint(x: 146, y: 322)); p.move(to: CGPoint(x: 76, y: 299)); p.addLine(to: CGPoint(x: 82, y: 322))
+                        p.move(to: CGPoint(x: 96, y: 299)); p.addLine(to: CGPoint(x: 98, y: 322))
+                        p.move(to: CGPoint(x: 114, y: 299)); p.addLine(to: CGPoint(x: 114, y: 322))
+                        p.move(to: CGPoint(x: 132, y: 299)); p.addLine(to: CGPoint(x: 130, y: 322))
+                        p.move(to: CGPoint(x: 80, y: 310)); p.addLine(to: CGPoint(x: 148, y: 310))
+                    }.stroke(Color.white.opacity(0.32), lineWidth: 1.1)
+                )
+                Path { p in p.move(to: CGPoint(x: 74, y: 299)); p.addLine(to: CGPoint(x: 154, y: 299)) }
+                    .stroke(pink, style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+            }
+            .offset(y: bobL)
+
+            ZStack {
+                watcherPerson(cx: 204, headY: 276, s: 1.28, fill: fgFill, bun: true)
+                Path { p in
+                    p.move(to: CGPoint(x: 190, y: 296)); p.addLine(to: CGPoint(x: 186, y: 280)); p.addLine(to: CGPoint(x: 189, y: 267))
+                    p.move(to: CGPoint(x: 217, y: 296)); p.addLine(to: CGPoint(x: 213, y: 280)); p.addLine(to: CGPoint(x: 204, y: 268))
+                }.stroke(Color.white.opacity(0.74), style: StrokeStyle(lineWidth: 2.3, lineCap: .round, lineJoin: .round))
+                watcherPhone(x: 194.5, y: 263.0, tilt: -9, recOn: recOn, w: 6.2, h: 10.2, landscape: true)
+                Path { p in
+                    p.move(to: CGPoint(x: 214, y: 301)); p.addLine(to: CGPoint(x: 234, y: 301))
+                    p.addLine(to: CGPoint(x: 236, y: 322)); p.addLine(to: CGPoint(x: 212, y: 322)); p.closeSubpath()
+                }.fill(Color(red: 18.0 / 255.0, green: 16.0 / 255.0, blue: 26.0 / 255.0))
+                .overlay(
+                    Path { p in
+                        p.move(to: CGPoint(x: 214, y: 301)); p.addLine(to: CGPoint(x: 234, y: 301))
+                        p.move(to: CGPoint(x: 219, y: 301)); p.addQuadCurve(to: CGPoint(x: 229, y: 301), control: CGPoint(x: 224, y: 293))
+                    }.stroke(pink.opacity(0.65), lineWidth: 1.2)
+                )
+            }
+            .offset(y: bobR)
+
+            Text("HA").font(.system(size: 7.8, weight: .black, design: .rounded)).foregroundStyle(pink)
+                .position(x: 116, y: 256 - CGFloat(ha1 * 13.0)).opacity(sin(ha1 * .pi))
+            Text("HA").font(.system(size: 7.8, weight: .black, design: .rounded)).foregroundStyle(.white)
+                .position(x: 214, y: 260 - CGFloat(ha2 * 13.0)).opacity(sin(ha2 * .pi))
+            Image(systemName: "sparkle").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                .position(x: 133, y: 258).scaleEffect(0.3 + 0.85 * f1).opacity(f1)
+        }
+    }
+
+    private func cityBlockMidgroundWatchers(t: Double) -> some View {
+        let bobL = CGFloat(-abs(sin(t * 10.5))) * 1.8
+        let bobR = CGFloat(-abs(sin(t * 10.0 + 1.2))) * 1.8
+        let recOn = sin(t * 7.0) > 0
+        let f = Color(red: 13.0 / 255.0, green: 11.0 / 255.0, blue: 21.0 / 255.0)
+        return ZStack {
+            Group {
+                Circle().fill(f).overlay(Circle().stroke(Color.white.opacity(0.72), lineWidth: 1.1)).frame(width: 7.2, height: 7.2).position(x: 44, y: 96)
+                RoundedRectangle(cornerRadius: 0.7).fill(pink.opacity(0.52)).overlay(RoundedRectangle(cornerRadius: 0.7).stroke(pink, lineWidth: 0.95))
+                    .frame(width: 3.2, height: 5.2).rotationEffect(.degrees(24)).position(x: 52.6, y: 101.6)
+                Circle().fill(f).overlay(Circle().stroke(Color.white.opacity(0.72), lineWidth: 1.1)).frame(width: 7.2, height: 7.2).position(x: 276, y: 96)
+                RoundedRectangle(cornerRadius: 0.7).fill(pink.opacity(0.52)).overlay(RoundedRectangle(cornerRadius: 0.7).stroke(pink, lineWidth: 0.95))
+                    .frame(width: 3.2, height: 5.2).rotationEffect(.degrees(-24)).position(x: 267.4, y: 101.6)
+            }
+            .opacity(0.80)
+
+            ZStack {
+                Circle().fill(f).overlay(Circle().stroke(Color.white.opacity(0.70), lineWidth: 1.2)).frame(width: 9.6, height: 9.6).position(x: 76, y: 176)
+                Path { p in
+                    p.move(to: CGPoint(x: 68, y: 184)); p.addQuadCurve(to: CGPoint(x: 84, y: 184), control: CGPoint(x: 76, y: 180))
+                    p.addLine(to: CGPoint(x: 86, y: 212)); p.addLine(to: CGPoint(x: 84, y: 240)); p.addLine(to: CGPoint(x: 79, y: 240))
+                    p.addLine(to: CGPoint(x: 76, y: 216)); p.addLine(to: CGPoint(x: 73, y: 240)); p.addLine(to: CGPoint(x: 68, y: 240))
+                    p.addLine(to: CGPoint(x: 66, y: 212)); p.closeSubpath()
+                }.fill(f).overlay(
+                    Path { p in
+                        p.move(to: CGPoint(x: 68, y: 184)); p.addQuadCurve(to: CGPoint(x: 84, y: 184), control: CGPoint(x: 76, y: 180))
+                        p.addLine(to: CGPoint(x: 86, y: 212)); p.addLine(to: CGPoint(x: 84, y: 240)); p.move(to: CGPoint(x: 68, y: 184)); p.addLine(to: CGPoint(x: 66, y: 212)); p.addLine(to: CGPoint(x: 68, y: 240))
+                    }.stroke(Color.white.opacity(0.64), lineWidth: 1.2)
+                )
+                Path { p in p.move(to: CGPoint(x: 83, y: 187)); p.addLine(to: CGPoint(x: 91, y: 190)); p.addLine(to: CGPoint(x: 96, y: 181)) }
+                    .stroke(Color.white.opacity(0.74), style: StrokeStyle(lineWidth: 1.65, lineCap: .round, lineJoin: .round))
+                watcherPhone(x: 97.0, y: 178.5, tilt: 14, recOn: recOn, w: 4.0, h: 6.6)
+            }
+            .opacity(0.78).offset(y: bobL)
+
+            ZStack {
+                Circle().fill(f).overlay(Circle().stroke(Color.white.opacity(0.70), lineWidth: 1.2)).frame(width: 9.6, height: 9.6).position(x: 244, y: 178)
+                Path { p in
+                    p.move(to: CGPoint(x: 236, y: 186)); p.addQuadCurve(to: CGPoint(x: 252, y: 186), control: CGPoint(x: 244, y: 182))
+                    p.addLine(to: CGPoint(x: 254, y: 212)); p.addLine(to: CGPoint(x: 252, y: 240)); p.addLine(to: CGPoint(x: 247, y: 240))
+                    p.addLine(to: CGPoint(x: 244, y: 216)); p.addLine(to: CGPoint(x: 241, y: 240)); p.addLine(to: CGPoint(x: 236, y: 240))
+                    p.addLine(to: CGPoint(x: 234, y: 212)); p.closeSubpath()
+                }.fill(f).overlay(
+                    Path { p in
+                        p.move(to: CGPoint(x: 236, y: 186)); p.addQuadCurve(to: CGPoint(x: 252, y: 186), control: CGPoint(x: 244, y: 182))
+                        p.addLine(to: CGPoint(x: 254, y: 212)); p.addLine(to: CGPoint(x: 252, y: 240)); p.move(to: CGPoint(x: 236, y: 186)); p.addLine(to: CGPoint(x: 234, y: 212)); p.addLine(to: CGPoint(x: 236, y: 240))
+                    }.stroke(Color.white.opacity(0.64), lineWidth: 1.2)
+                )
+                Path { p in p.move(to: CGPoint(x: 237, y: 189)); p.addLine(to: CGPoint(x: 229, y: 192)); p.addLine(to: CGPoint(x: 224, y: 183)) }
+                    .stroke(Color.white.opacity(0.74), style: StrokeStyle(lineWidth: 1.65, lineCap: .round, lineJoin: .round))
+                watcherPhone(x: 223.0, y: 180.5, tilt: -14, recOn: recOn, w: 4.0, h: 6.6)
+            }
+            .opacity(0.78).offset(y: bobR)
+        }
+    }
+
+    private func fullBleedCityBlockForeground(t: Double) -> some View {
+        let bobL = CGFloat(-abs(sin(t * 11.5))) * 2.2
+        let bobR = CGFloat(-abs(sin(t * 11.0 + 1.1))) * 2.3
+        let recOn = sin(t * 7.0) > 0
+        let ha1 = (t.truncatingRemainder(dividingBy: 1.35)) / 1.35
+        let ha2 = ((t + 0.68).truncatingRemainder(dividingBy: 1.35)) / 1.35
+        let f1p = (t.truncatingRemainder(dividingBy: 1.6)) / 1.6
+        let f1 = (f1p > 0.14 && f1p < 0.34) ? sin(((f1p - 0.14) / 0.20) * .pi) : 0.0
+        let fgFill = Color(red: 9.0 / 255.0, green: 9.0 / 255.0, blue: 16.0 / 255.0)
+
+        return ZStack {
+            Path { p in
+                p.move(to: CGPoint(x: 62, y: 322)); p.addLine(to: CGPoint(x: 72, y: 302)); p.addLine(to: CGPoint(x: 144, y: 302)); p.addLine(to: CGPoint(x: 154, y: 322)); p.closeSubpath()
+                p.move(to: CGPoint(x: 188, y: 322)); p.addLine(to: CGPoint(x: 198, y: 304)); p.addLine(to: CGPoint(x: 264, y: 304)); p.addLine(to: CGPoint(x: 274, y: 322)); p.closeSubpath()
+            }.fill(Color(red: 11.0 / 255.0, green: 10.0 / 255.0, blue: 18.0 / 255.0))
+            .overlay(
+                Path { p in
+                    p.move(to: CGPoint(x: 62, y: 322)); p.addLine(to: CGPoint(x: 72, y: 302)); p.addLine(to: CGPoint(x: 144, y: 302)); p.addLine(to: CGPoint(x: 154, y: 322))
+                    p.move(to: CGPoint(x: 188, y: 322)); p.addLine(to: CGPoint(x: 198, y: 304)); p.addLine(to: CGPoint(x: 264, y: 304)); p.addLine(to: CGPoint(x: 274, y: 322))
+                }.stroke(Color.white.opacity(0.34), lineWidth: 1.3)
+            )
+            RoundedRectangle(cornerRadius: 1.2).fill(pink.opacity(0.68)).frame(width: 12, height: 4.2).position(x: 80, y: 309)
+            RoundedRectangle(cornerRadius: 1.2).fill(pink.opacity(0.68)).frame(width: 12, height: 4.2).position(x: 254, y: 310)
+
+            ZStack {
+                watcherPerson(cx: 96, headY: 274, s: 1.28, fill: fgFill, hoodie: true)
+                watcherPerson(cx: 131, headY: 278, s: 1.24, fill: fgFill, capDir: 1)
+                Path { p in
+                    p.move(to: CGPoint(x: 111, y: 294)); p.addLine(to: CGPoint(x: 120, y: 278)); p.addLine(to: CGPoint(x: 127, y: 264))
+                    p.move(to: CGPoint(x: 124, y: 298)); p.addLine(to: CGPoint(x: 125, y: 282)); p.addLine(to: CGPoint(x: 128, y: 269))
+                }.stroke(Color.white.opacity(0.74), style: StrokeStyle(lineWidth: 2.3, lineCap: .round, lineJoin: .round))
+                watcherPhone(x: 129.0, y: 262.0, tilt: 12, recOn: recOn, w: 6.2, h: 10.2)
+            }
+            .offset(y: bobL)
+
+            ZStack {
+                watcherPerson(cx: 189, headY: 278, s: 1.24, fill: fgFill, ponytailDir: -1)
+                watcherPerson(cx: 224, headY: 274, s: 1.28, fill: fgFill, capDir: -1)
+                Path { p in
+                    p.move(to: CGPoint(x: 175, y: 298)); p.addLine(to: CGPoint(x: 181, y: 282)); p.addLine(to: CGPoint(x: 187, y: 269))
+                    p.move(to: CGPoint(x: 204, y: 298)); p.addLine(to: CGPoint(x: 200, y: 282)); p.addLine(to: CGPoint(x: 196, y: 269))
+                    p.move(to: CGPoint(x: 210, y: 295)); p.addLine(to: CGPoint(x: 202, y: 282)); p.addLine(to: CGPoint(x: 198, y: 274))
+                }.stroke(Color.white.opacity(0.74), style: StrokeStyle(lineWidth: 2.3, lineCap: .round, lineJoin: .round))
+                watcherPhone(x: 192.0, y: 264.0, tilt: -8, recOn: recOn, w: 6.4, h: 10.4, landscape: true)
+            }
+            .offset(y: bobR)
+
+            Text("HA").font(.system(size: 7.8, weight: .black, design: .rounded)).foregroundStyle(pink)
+                .position(x: 110, y: 256 - CGFloat(ha1 * 13.0)).opacity(sin(ha1 * .pi))
+            Text("HA").font(.system(size: 7.8, weight: .black, design: .rounded)).foregroundStyle(.white)
+                .position(x: 212, y: 258 - CGFloat(ha2 * 13.0)).opacity(sin(ha2 * .pi))
+            Image(systemName: "sparkle").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                .position(x: 129, y: 258).scaleEffect(0.3 + 0.85 * f1).opacity(f1)
+        }
+    }
     private func treadmillScene(t: Double) -> some View {
         let c = (t.truncatingRemainder(dividingBy: 3.6)) / 3.6
         let ya = evaluateYank(cycle: c, start: 0.13)
