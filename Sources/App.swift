@@ -8327,37 +8327,8 @@ private struct AirplaneChallengeSceneView: View {
 
                 ZStack {
                     yankCues(pose)
-                kickArcs(pose)
-
-                ZStack {
-                    hipsAndLegs(pose)
-                    upperTorsoGroup(pose)
-                }
-                .frame(width: 120, height: 164)
-                .offset(x: pose.hipShiftX, y: pose.hipShiftY)
-                .rotationEffect(.degrees(pose.hipAngle), anchor: UnitPoint(x: 0.5, y: 156.0 / 164.0))
-                .scaleEffect(x: pose.bodyJoltScaleX, y: pose.bodyJoltScaleY, anchor: UnitPoint(x: 0.5, y: 158.0 / 164.0))
-                .offset(y: pose.bodyJoltY)
-
-                AirplaneDroppingPantsView(
-                    pink: pink,
-                    offsetY: pose.dropPantsOffsetY,
-                    scaleX: pose.dropPantsScaleX,
-                    scaleY: pose.dropPantsScaleY,
-                    scrunchOpacity: pose.scrunchOpacity,
-                    opacity: pose.dropPantsOpacity
-                )
-
-                AirplanePooledAnklePantsView(
-                    pink: pink,
-                    offsetX: pose.poolOffsetX,
-                    offsetY: pose.poolOffsetY,
-                    angle: pose.poolAngle,
-                    scaleX: pose.poolScaleX,
-                    scaleY: pose.poolScaleY,
-                    opacity: pose.poolOpacity
-                )
-
+                    broomAndTorsoGroup(pose)
+                    pantsAndHandsGroup(pose)
                     MinimalHandsPair(
                         leftX: 32.5,
                         rightX: 87.5,
@@ -8368,11 +8339,12 @@ private struct AirplaneChallengeSceneView: View {
                     .opacity(pose.handsOpacity)
                 }
                 .frame(width: 120, height: 164)
-                .scaleEffect(0.84, anchor: UnitPoint(x: 0.5, y: 10.0 / 164.0))
+                .scaleEffect(0.90, anchor: UnitPoint(x: 0.5, y: 10.0 / 164.0))
+                .position(x: 160, y: 86)
 
                 stageAudienceForeground(elapsed)
             }
-            .frame(width: 120, height: 164)
+            .frame(width: 320, height: 180)
             .clipped()
         }
         .onAppear { startedAt = Date() }
@@ -8383,57 +8355,80 @@ private struct AirplaneChallengeSceneView: View {
         let spotOp = 0.16 + 0.11 * (0.5 + 0.5 * sin(elapsed * 2.4))
         return ZStack {
             Path { p in
-                p.move(to: CGPoint(x: 36, y: 6)); p.addLine(to: CGPoint(x: 84, y: 6))
-                p.addLine(to: CGPoint(x: 112, y: 138)); p.addLine(to: CGPoint(x: 8, y: 138)); p.closeSubpath()
+                p.move(to: CGPoint(x: 92, y: 10)); p.addLine(to: CGPoint(x: 132, y: 10))
+                p.addLine(to: CGPoint(x: 205, y: 149)); p.addLine(to: CGPoint(x: 55, y: 149)); p.closeSubpath()
+            }
+            .fill(pink.opacity(spotOp * 0.85))
+            Path { p in
+                p.move(to: CGPoint(x: 188, y: 10)); p.addLine(to: CGPoint(x: 228, y: 10))
+                p.addLine(to: CGPoint(x: 265, y: 149)); p.addLine(to: CGPoint(x: 115, y: 149)); p.closeSubpath()
             }
             .fill(pink.opacity(spotOp))
 
             Path { p in
-                p.move(to: CGPoint(x: 0, y: 6)); p.addLine(to: CGPoint(x: 13, y: 6))
-                p.addCurve(to: CGPoint(x: 8, y: 136), control1: CGPoint(x: 9, y: 46), control2: CGPoint(x: 12, y: 92))
-                p.addLine(to: CGPoint(x: 0, y: 136)); p.closeSubpath()
-                p.move(to: CGPoint(x: 120, y: 6)); p.addLine(to: CGPoint(x: 107, y: 6))
-                p.addCurve(to: CGPoint(x: 112, y: 136), control1: CGPoint(x: 111, y: 46), control2: CGPoint(x: 108, y: 92))
-                p.addLine(to: CGPoint(x: 120, y: 136)); p.closeSubpath()
+                p.move(to: CGPoint(x: 0, y: 10)); p.addLine(to: CGPoint(x: 42, y: 10))
+                p.addCurve(to: CGPoint(x: 22, y: 92), control1: CGPoint(x: 34, y: 42), control2: CGPoint(x: 30, y: 68))
+                p.addCurve(to: CGPoint(x: 34, y: 148), control1: CGPoint(x: 28, y: 114), control2: CGPoint(x: 32, y: 132))
+                p.addLine(to: CGPoint(x: 0, y: 148)); p.closeSubpath()
+
+                p.move(to: CGPoint(x: 320, y: 10)); p.addLine(to: CGPoint(x: 278, y: 10))
+                p.addCurve(to: CGPoint(x: 298, y: 92), control1: CGPoint(x: 286, y: 42), control2: CGPoint(x: 290, y: 68))
+                p.addCurve(to: CGPoint(x: 286, y: 148), control1: CGPoint(x: 292, y: 114), control2: CGPoint(x: 288, y: 132))
+                p.addLine(to: CGPoint(x: 320, y: 148)); p.closeSubpath()
             }
-            .fill(Color(red: 19.0 / 255.0, green: 14.0 / 255.0, blue: 22.0 / 255.0).opacity(0.88))
+            .fill(Color(red: 19.0 / 255.0, green: 14.0 / 255.0, blue: 22.0 / 255.0).opacity(0.92))
             .overlay(
                 Path { p in
-                    p.move(to: CGPoint(x: 13, y: 6)); p.addCurve(to: CGPoint(x: 8, y: 136), control1: CGPoint(x: 9, y: 46), control2: CGPoint(x: 12, y: 92))
-                    p.move(to: CGPoint(x: 107, y: 6)); p.addCurve(to: CGPoint(x: 112, y: 136), control1: CGPoint(x: 111, y: 46), control2: CGPoint(x: 108, y: 92))
-                }.stroke(pink.opacity(0.42), lineWidth: 1.15)
+                    p.move(to: CGPoint(x: 42, y: 10))
+                    p.addCurve(to: CGPoint(x: 22, y: 92), control1: CGPoint(x: 34, y: 42), control2: CGPoint(x: 30, y: 68))
+                    p.addCurve(to: CGPoint(x: 34, y: 148), control1: CGPoint(x: 28, y: 114), control2: CGPoint(x: 32, y: 132))
+                    p.move(to: CGPoint(x: 278, y: 10))
+                    p.addCurve(to: CGPoint(x: 298, y: 92), control1: CGPoint(x: 286, y: 42), control2: CGPoint(x: 290, y: 68))
+                    p.addCurve(to: CGPoint(x: 286, y: 148), control1: CGPoint(x: 292, y: 114), control2: CGPoint(x: 288, y: 132))
+                }.stroke(pink.opacity(0.48), lineWidth: 1.35)
             )
+            Path { p in
+                p.move(to: CGPoint(x: 0, y: 92)); p.addLine(to: CGPoint(x: 22, y: 92))
+                p.move(to: CGPoint(x: 298, y: 92)); p.addLine(to: CGPoint(x: 320, y: 92))
+            }
+            .stroke(pink.opacity(0.85), style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
 
-            Path { p in p.move(to: CGPoint(x: 4, y: 4.5)); p.addLine(to: CGPoint(x: 116, y: 4.5)) }
-                .stroke(Color.white.opacity(0.36), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-            ForEach([CGFloat(34.0), CGFloat(60.0), CGFloat(86.0)], id: \.self) { lx in
-                Capsule().fill(pink.opacity(0.85)).frame(width: 7.5, height: 3.4).position(x: lx, y: 6.2)
+            Path { p in
+                p.move(to: CGPoint(x: 10, y: 6)); p.addLine(to: CGPoint(x: 310, y: 6))
+                p.move(to: CGPoint(x: 10, y: 10)); p.addLine(to: CGPoint(x: 310, y: 10))
+            }
+            .stroke(Color.white.opacity(0.34), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+            ForEach([CGFloat(68.0), CGFloat(112.0), CGFloat(160.0), CGFloat(208.0), CGFloat(252.0)], id: \.self) { lx in
+                Capsule().fill(pink.opacity(0.88)).frame(width: 9.0, height: 4.0).position(x: lx, y: 10.5)
             }
 
             Path { p in
-                p.move(to: CGPoint(x: 10, y: 124)); p.addLine(to: CGPoint(x: 110, y: 124))
-                p.addLine(to: CGPoint(x: 120, y: 139)); p.addLine(to: CGPoint(x: 0, y: 139)); p.closeSubpath()
+                p.move(to: CGPoint(x: 30, y: 132)); p.addLine(to: CGPoint(x: 290, y: 132))
+                p.addLine(to: CGPoint(x: 320, y: 149)); p.addLine(to: CGPoint(x: 0, y: 149)); p.closeSubpath()
             }
-            .fill(Color(red: 18.0 / 255.0, green: 16.0 / 255.0, blue: 22.0 / 255.0).opacity(0.92))
+            .fill(Color(red: 18.0 / 255.0, green: 16.0 / 255.0, blue: 22.0 / 255.0).opacity(0.94))
             .overlay(
                 Path { p in
-                    p.move(to: CGPoint(x: 10, y: 124)); p.addLine(to: CGPoint(x: 110, y: 124))
-                    p.move(to: CGPoint(x: 34, y: 124)); p.addLine(to: CGPoint(x: 22, y: 139))
-                    p.move(to: CGPoint(x: 60, y: 124)); p.addLine(to: CGPoint(x: 60, y: 139))
-                    p.move(to: CGPoint(x: 86, y: 124)); p.addLine(to: CGPoint(x: 98, y: 139))
-                }.stroke(Color.white.opacity(0.24), lineWidth: 1.0)
+                    p.move(to: CGPoint(x: 30, y: 132)); p.addLine(to: CGPoint(x: 290, y: 132))
+                    for (xTop, xBot) in [(72.0, 48.0), (116.0, 104.0), (160.0, 160.0), (204.0, 216.0), (248.0, 272.0)] {
+                        p.move(to: CGPoint(x: xTop, y: 132)); p.addLine(to: CGPoint(x: xBot, y: 149))
+                    }
+                }.stroke(Color.white.opacity(0.24), lineWidth: 1.05)
             )
-            Path { p in p.move(to: CGPoint(x: 0, y: 139)); p.addLine(to: CGPoint(x: 120, y: 139)) }
-                .stroke(pink.opacity(0.82), lineWidth: 1.8)
+            Path { p in p.move(to: CGPoint(x: 0, y: 149)); p.addLine(to: CGPoint(x: 320, y: 149)) }
+                .stroke(pink.opacity(0.88), lineWidth: 2.0)
+            ForEach([CGFloat(44.0), CGFloat(102.0), CGFloat(160.0), CGFloat(218.0), CGFloat(276.0)], id: \.self) { fx in
+                Ellipse().fill(pink.opacity(0.75)).frame(width: 6.0, height: 2.6).position(x: fx, y: 148.2)
+            }
         }
     }
 
     private func stageAudienceForeground(_ elapsed: Double) -> some View {
         let laughEnv = min(1.0, max(0.0, (elapsed - 0.42) / 0.16))
         let bobA = CGFloat(-abs(sin(elapsed * 13.0))) * 2.5 * CGFloat(laughEnv)
-        let tiltA = sin(elapsed * 13.0) * 3.0 * laughEnv
+        let tiltA = sin(elapsed * 13.0) * 2.8 * laughEnv
         let bobB = CGFloat(-abs(sin(elapsed * 12.0 + 1.1))) * 2.6 * CGFloat(laughEnv)
-        let tiltB = -sin(elapsed * 12.0 + 1.1) * 3.0 * laughEnv
+        let tiltB = -sin(elapsed * 12.0 + 1.1) * 2.8 * laughEnv
         let bobC = CGFloat(-abs(sin(elapsed * 14.0 + 0.5))) * 2.2 * CGFloat(laughEnv)
         let recOn = sin(elapsed * 7.0) > 0
 
@@ -8453,18 +8448,18 @@ private struct AirplaneChallengeSceneView: View {
         func spectator(cx: CGFloat, cy: CGFloat, r: CGFloat) -> some View {
             ZStack {
                 Path { p in
-                    p.move(to: CGPoint(x: cx - r * 2.0, y: 164))
-                    p.addQuadCurve(to: CGPoint(x: cx + r * 2.0, y: 164), control: CGPoint(x: cx, y: cy + r * 0.8))
+                    p.move(to: CGPoint(x: cx - r * 2.2, y: 180))
+                    p.addQuadCurve(to: CGPoint(x: cx + r * 2.2, y: 180), control: CGPoint(x: cx, y: cy + r * 0.7))
                     p.closeSubpath()
                 }
                 .fill(audFill)
                 .overlay(
                     Path { p in
-                        p.move(to: CGPoint(x: cx - r * 1.9, y: 164))
-                        p.addQuadCurve(to: CGPoint(x: cx + r * 1.9, y: 164), control: CGPoint(x: cx, y: cy + r * 0.9))
+                        p.move(to: CGPoint(x: cx - r * 2.1, y: 180))
+                        p.addQuadCurve(to: CGPoint(x: cx + r * 2.1, y: 180), control: CGPoint(x: cx, y: cy + r * 0.8))
                     }.stroke(Color.white.opacity(0.62), lineWidth: 1.2)
                 )
-                Circle().fill(audFill).overlay(Circle().stroke(pink.opacity(0.75), lineWidth: 1.15))
+                Circle().fill(audFill).overlay(Circle().stroke(pink.opacity(0.78), lineWidth: 1.2))
                     .frame(width: r * 2.0, height: r * 2.0).position(x: cx, y: cy)
             }
         }
@@ -8474,9 +8469,9 @@ private struct AirplaneChallengeSceneView: View {
                 RoundedRectangle(cornerRadius: 1.1).fill(audFill)
                     .overlay(RoundedRectangle(cornerRadius: 1.1).fill(pink.opacity(0.45)))
                     .overlay(RoundedRectangle(cornerRadius: 1.1).stroke(pink, lineWidth: 1.15))
-                    .frame(width: 5.2, height: 8.2)
+                    .frame(width: 5.4, height: 8.6)
                 Circle().fill(Color.white.opacity(recOn ? 0.95 : 0.25))
-                    .frame(width: 1.8, height: 1.8).offset(x: 1.0, y: -2.0)
+                    .frame(width: 1.8, height: 1.8).offset(x: 1.0, y: -2.2)
             }
             .rotationEffect(.degrees(tilt))
             .position(x: x, y: y)
@@ -8484,51 +8479,61 @@ private struct AirplaneChallengeSceneView: View {
 
         return ZStack {
             ZStack {
-                spectator(cx: 12, cy: 149, r: 4.5)
-                spectator(cx: 35, cy: 151, r: 4.6)
-                Path { p in p.move(to: CGPoint(x: 16, y: 154)); p.addLine(to: CGPoint(x: 22, y: 140)) }
-                    .stroke(Color.white.opacity(0.68), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
-                phone(x: 22.5, y: 137.5, tilt: 12)
+                spectator(cx: 22, cy: 163, r: 4.8)
+                spectator(cx: 59, cy: 164, r: 4.9)
+                spectator(cx: 95, cy: 165, r: 4.8)
+                Path { p in
+                    p.move(to: CGPoint(x: 27, y: 168)); p.addLine(to: CGPoint(x: 34, y: 152))
+                    p.move(to: CGPoint(x: 63, y: 169)); p.addLine(to: CGPoint(x: 62, y: 152))
+                }
+                .stroke(Color.white.opacity(0.68), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+                phone(x: 34.5, y: 149.5, tilt: 14)
+                phone(x: 62.0, y: 149.5, tilt: 6)
             }
             .offset(y: bobA)
-            .rotationEffect(.degrees(tiltA), anchor: UnitPoint(x: 26.0 / 120.0, y: 1.0))
+            .rotationEffect(.degrees(tiltA), anchor: UnitPoint(x: 64.0 / 320.0, y: 1.0))
 
             ZStack {
-                spectator(cx: 60, cy: 152.5, r: 4.7)
-                phone(x: 60, y: 141.5, tilt: 0)
+                spectator(cx: 137, cy: 166, r: 4.8)
+                spectator(cx: 183, cy: 166, r: 4.8)
+                phone(x: 160.0, y: 152.8, tilt: 0)
             }
             .offset(y: bobC)
 
             ZStack {
-                spectator(cx: 85, cy: 151, r: 4.6)
-                spectator(cx: 108, cy: 149, r: 4.5)
-                Path { p in p.move(to: CGPoint(x: 104, y: 154)); p.addLine(to: CGPoint(x: 98, y: 140)) }
-                    .stroke(Color.white.opacity(0.68), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
-                phone(x: 97.5, y: 137.5, tilt: -12)
+                spectator(cx: 225, cy: 165, r: 4.8)
+                spectator(cx: 261, cy: 164, r: 4.9)
+                spectator(cx: 298, cy: 163, r: 4.8)
+                Path { p in
+                    p.move(to: CGPoint(x: 257, y: 169)); p.addLine(to: CGPoint(x: 258, y: 152))
+                    p.move(to: CGPoint(x: 293, y: 168)); p.addLine(to: CGPoint(x: 286, y: 152))
+                }
+                .stroke(Color.white.opacity(0.68), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+                phone(x: 258.0, y: 149.5, tilt: -6)
+                phone(x: 285.5, y: 149.5, tilt: -14)
             }
             .offset(y: bobB)
-            .rotationEffect(.degrees(tiltB), anchor: UnitPoint(x: 94.0 / 120.0, y: 1.0))
+            .rotationEffect(.degrees(tiltB), anchor: UnitPoint(x: 256.0 / 320.0, y: 1.0))
 
             Text("HA")
-                .font(.system(size: 6.5, weight: .black, design: .rounded))
+                .font(.system(size: 7.2, weight: .black, design: .rounded))
                 .foregroundStyle(pink)
-                .position(x: 16, y: 141 - CGFloat(lp1 * 12.0))
+                .position(x: 42, y: 154 - CGFloat(lp1 * 12.0))
                 .opacity(laughOp1)
             Text("HA")
-                .font(.system(size: 6.5, weight: .black, design: .rounded))
+                .font(.system(size: 7.2, weight: .black, design: .rounded))
                 .foregroundStyle(.white)
-                .position(x: 104, y: 141 - CGFloat(lp2 * 12.0))
+                .position(x: 278, y: 154 - CGFloat(lp2 * 12.0))
                 .opacity(laughOp2)
 
+            Image(systemName: "sparkle").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+                .position(x: 62, y: 148).scaleEffect(0.3 + 0.85 * f1).opacity(f1)
+            Image(systemName: "sparkle").font(.system(size: 11, weight: .bold)).foregroundStyle(pink)
+                .position(x: 258, y: 148).scaleEffect(0.3 + 0.85 * f2).opacity(f2)
             Image(systemName: "sparkle").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
-                .position(x: 22.5, y: 136).scaleEffect(0.3 + 0.85 * f1).opacity(f1)
-            Image(systemName: "sparkle").font(.system(size: 10, weight: .bold)).foregroundStyle(pink)
-                .position(x: 97.5, y: 136).scaleEffect(0.3 + 0.85 * f2).opacity(f2)
-            Image(systemName: "sparkle").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
-                .position(x: 60, y: 139.5).scaleEffect(0.3 + 0.8 * f3).opacity(f3)
+                .position(x: 160, y: 151).scaleEffect(0.3 + 0.8 * f3).opacity(f3)
         }
     }
-
     private func yankCues(_ pose: AirplaneChallengeTiming) -> some View {
         ZStack {
             Path { p in
@@ -10462,6 +10467,9 @@ private struct PantsPullLoadingView: View {
                 return false
             }
         }
+        var isWidescreen: Bool {
+            isAirplaneVariant
+        }
         var isTall: Bool {
             switch self {
             case .panties, .bra, .dress, .towel, .dressHead, .bikini,
@@ -11726,34 +11734,47 @@ private struct PantsPullLoadingView: View {
                         ExtraLoaderSceneView(variant: activeVariant, pulled: pulled, pink: pink)
                     }
 
-                    // Camera flashes around the subject after the yank
-                    Group {
-                        Image(systemName: "sparkle")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(.white)
-                            .position(x: 16, y: 22)
-                            .scaleEffect(pulled ? 1.15 : 0.25)
-                            .opacity(pulled ? 0.95 : 0.0)
-                        Image(systemName: "sparkle")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(pink)
-                            .position(x: 104, y: 32)
-                            .scaleEffect(pulled ? 1.1 : 0.25)
-                            .opacity(pulled ? 0.9 : 0.0)
-                        Image(systemName: "sparkle")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.white)
-                            .position(x: 20, y: isTallVariant ? 118 : 92)
-                            .scaleEffect(pulled ? 1.05 : 0.25)
-                            .opacity(pulled ? 0.85 : 0.0)
+                    // Camera flashes around the subject after the yank (skipped on self-contained widescreen scenes)
+                    if !activeVariant.isWidescreen {
+                        Group {
+                            Image(systemName: "sparkle")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(.white)
+                                .position(x: 16, y: 22)
+                                .scaleEffect(pulled ? 1.15 : 0.25)
+                                .opacity(pulled ? 0.95 : 0.0)
+                            Image(systemName: "sparkle")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(pink)
+                                .position(x: 104, y: 32)
+                                .scaleEffect(pulled ? 1.1 : 0.25)
+                                .opacity(pulled ? 0.9 : 0.0)
+                            Image(systemName: "sparkle")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(.white)
+                                .position(x: 20, y: isTallVariant ? 118 : 92)
+                                .scaleEffect(pulled ? 1.05 : 0.25)
+                                .opacity(pulled ? 0.85 : 0.0)
+                        }
+                        .allowsHitTesting(false)
                     }
-                    .allowsHitTesting(false)
                 }
-                .frame(width: 120, height: isTallVariant ? 164 : 132)
-                .scaleEffect(compact ? 0.56 : (previewMode ? 0.94 : 1.0))
                 .frame(
-                    width: compact ? 74 : 120,
-                    height: compact ? (isTallVariant ? 98 : 82) : (isTallVariant ? (previewMode ? 156 : 164) : 132)
+                    width: activeVariant.isWidescreen ? 320 : 120,
+                    height: activeVariant.isWidescreen ? 180 : (isTallVariant ? 164 : 132)
+                )
+                .scaleEffect(
+                    activeVariant.isWidescreen
+                        ? (compact ? 0.52 : (previewMode ? 0.88 : 1.04))
+                        : (compact ? 0.56 : (previewMode ? 0.94 : 1.0))
+                )
+                .frame(
+                    width: activeVariant.isWidescreen
+                        ? (compact ? 176 : (previewMode ? 290 : 336))
+                        : (compact ? 74 : 120),
+                    height: activeVariant.isWidescreen
+                        ? (compact ? 102 : (previewMode ? 164 : 190))
+                        : (compact ? (isTallVariant ? 98 : 82) : (isTallVariant ? (previewMode ? 156 : 164) : 132))
                 )
                 .padding(compact ? 8 : 0)
                 .background(
