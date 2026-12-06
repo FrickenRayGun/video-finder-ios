@@ -7728,6 +7728,7 @@ private struct LockerHallwaySceneView: View {
                     ZStack {
                         womanSilhouette(phase: ph, sway: sway)
                         pigtailScrunchies
+                        lockerTearyEyes(opacity: Double(ph.waddleEnv))
                         knottedLongSleeveShirt(phase: ph, sway: sway)
                         animatedPantsAndPool(phase: ph, sway: sway)
                         waistbandHands(phase: ph)
@@ -7814,11 +7815,16 @@ private struct LockerHallwaySceneView: View {
     }
 
     @ViewBuilder
-    private func hallwayStandingPerson(isLeft: Bool, x: CGFloat, sc: CGFloat, pose: Int, hair: Int, recPulse: Double) -> some View {
+    private func hallwayStandingPerson(t: Double, env: Double, isLeft: Bool, x: CGFloat, sc: CGFloat, pose: Int, hair: Int, recPulse: Double) -> some View {
         let dir: CGFloat = isLeft ? 1.0 : -1.0
         let headY: CGFloat = 157.0
         let py: CGFloat = pose == 1 ? headY - 4.5 : (pose == 2 ? headY + 2.6 : headY + 1.2)
         let px: CGFloat = x + (pose == 2 ? 14.2 : 15.6) * dir
+        let lPhase = t * (14.2 + Double(pose % 3) * 1.1) + Double(x) * 0.13
+        let lBob = CGFloat(-abs(sin(lPhase))) * 3.1 * CGFloat(env)
+        let lTilt = sin(lPhase) * 3.4 * env
+        let lSY = 1.0 + CGFloat(abs(sin(lPhase))) * 0.04 * CGFloat(env)
+        let haP = ((t + Double(x) * 0.02).truncatingRemainder(dividingBy: 1.25)) / 1.25
         ZStack {
             Circle().fill(darkFill).overlay(Circle().stroke(Color.white.opacity(0.74), lineWidth: 1.08))
                 .frame(width: 7.8, height: 7.8).position(x: x, y: headY)
@@ -7874,30 +7880,38 @@ private struct LockerHallwaySceneView: View {
                     .frame(width: 6.0, height: 3.8).rotationEffect(.degrees(isLeft ? 8 : -8)).position(x: px, y: py)
                 Circle().fill(Color.white).frame(width: 1.3, height: 1.3).position(x: px + 1.4 * dir, y: py - 0.6).opacity(recPulse)
             }
+            if pose == 1 || pose == 3 {
+                Text("HA").font(.system(size: 4.6, weight: .black, design: .rounded))
+                    .foregroundStyle(isLeft ? pink : .white)
+                    .position(x: x + 5.0 * dir, y: headY - 8.0 - CGFloat(haP * 9.0))
+                    .opacity(sin(haP * .pi) * env)
+            }
         }
-        .scaleEffect(sc, anchor: UnitPoint(x: x / 320.0, y: 206.0 / 320.0))
+        .scaleEffect(x: sc, y: sc * lSY, anchor: UnitPoint(x: x / 320.0, y: 206.0 / 320.0))
+        .rotationEffect(.degrees(lTilt), anchor: UnitPoint(x: x / 320.0, y: 206.0 / 320.0))
+        .offset(y: lBob)
     }
 
     @ViewBuilder
-    private func hallwayBayOnlookers(variant v: Int, recPulse: Double) -> some View {
+    private func hallwayBayOnlookers(t: Double, env: Double, variant v: Int, recPulse: Double) -> some View {
         Group {
             if v == 0 {
-                hallwayStandingPerson(isLeft: true, x: 86, sc: 1.03, pose: 0, hair: 1, recPulse: recPulse)
+                hallwayStandingPerson(t: t, env: env, isLeft: true, x: 86, sc: 1.03, pose: 0, hair: 1, recPulse: recPulse)
             } else if v == 1 {
-                hallwayStandingPerson(isLeft: true, x: 83, sc: 0.94, pose: 4, hair: 4, recPulse: recPulse)
-                hallwayStandingPerson(isLeft: false, x: 236, sc: 1.04, pose: 3, hair: 2, recPulse: recPulse)
-                hallwayStandingPerson(isLeft: false, x: 225, sc: 0.93, pose: 2, hair: 3, recPulse: recPulse)
+                hallwayStandingPerson(t: t, env: env, isLeft: true, x: 83, sc: 0.94, pose: 4, hair: 4, recPulse: recPulse)
+                hallwayStandingPerson(t: t, env: env, isLeft: false, x: 236, sc: 1.04, pose: 3, hair: 2, recPulse: recPulse)
+                hallwayStandingPerson(t: t, env: env, isLeft: false, x: 225, sc: 0.93, pose: 2, hair: 3, recPulse: recPulse)
             } else if v == 2 {
-                hallwayStandingPerson(isLeft: false, x: 226, sc: 1.02, pose: 1, hair: 3, recPulse: recPulse)
+                hallwayStandingPerson(t: t, env: env, isLeft: false, x: 226, sc: 1.02, pose: 1, hair: 3, recPulse: recPulse)
             } else if v == 3 {
-                hallwayStandingPerson(isLeft: true, x: 82, sc: 0.96, pose: 3, hair: 4, recPulse: recPulse)
-                hallwayStandingPerson(isLeft: true, x: 93, sc: 1.05, pose: 1, hair: 1, recPulse: recPulse)
-                hallwayStandingPerson(isLeft: false, x: 233, sc: 0.95, pose: 4, hair: 2, recPulse: recPulse)
+                hallwayStandingPerson(t: t, env: env, isLeft: true, x: 82, sc: 0.96, pose: 3, hair: 4, recPulse: recPulse)
+                hallwayStandingPerson(t: t, env: env, isLeft: true, x: 93, sc: 1.05, pose: 1, hair: 1, recPulse: recPulse)
+                hallwayStandingPerson(t: t, env: env, isLeft: false, x: 233, sc: 0.95, pose: 4, hair: 2, recPulse: recPulse)
             } else if v == 4 {
-                hallwayStandingPerson(isLeft: true, x: 90, sc: 0.91, pose: 2, hair: 1, recPulse: recPulse)
-                hallwayStandingPerson(isLeft: false, x: 229, sc: 1.01, pose: 0, hair: 0, recPulse: recPulse)
+                hallwayStandingPerson(t: t, env: env, isLeft: true, x: 90, sc: 0.91, pose: 2, hair: 1, recPulse: recPulse)
+                hallwayStandingPerson(t: t, env: env, isLeft: false, x: 229, sc: 1.01, pose: 0, hair: 0, recPulse: recPulse)
             } else {
-                hallwayStandingPerson(isLeft: true, x: 87, sc: 1.04, pose: 3, hair: 2, recPulse: recPulse)
+                hallwayStandingPerson(t: t, env: env, isLeft: true, x: 87, sc: 1.04, pose: 3, hair: 2, recPulse: recPulse)
             }
         }
         .opacity(0.86)
@@ -7907,11 +7921,16 @@ private struct LockerHallwaySceneView: View {
     private func hallwayBayArchitecture(variant v: Int) -> some View {
         Path { p in p.move(to: CGPoint(x: 73.6, y: 206.2)); p.addLine(to: CGPoint(x: 246.4, y: 206.2)) }
             .stroke(Color.white.opacity(0.20), style: StrokeStyle(lineWidth: 0.95, lineCap: .round))
-        if v % 2 == 0 {
-            Capsule().fill(pink.opacity(0.24)).overlay(Capsule().stroke(pink.opacity(0.78), lineWidth: 1.1))
-                .frame(width: 84.0, height: 3.6).position(x: 160, y: 106.9)
-            Path { p in p.move(to: CGPoint(x: 104, y: 206.2)); p.addLine(to: CGPoint(x: 216, y: 206.2)) }
-                .stroke(pink.opacity(0.58), style: StrokeStyle(lineWidth: 1.25, lineCap: .round))
+        if v == 0 || v == 3 {
+            Path { p in
+                p.move(to: CGPoint(x: 122, y: 108.8)); p.addLine(to: CGPoint(x: 104, y: 206.2))
+                p.addLine(to: CGPoint(x: 216, y: 206.2)); p.addLine(to: CGPoint(x: 198, y: 108.8)); p.closeSubpath()
+            }.fill(pink.opacity(0.042))
+            Ellipse().fill(pink.opacity(0.08)).frame(width: 68, height: 4.4).position(x: 160, y: 204.2)
+            Capsule().fill(pink.opacity(0.24)).overlay(Capsule().stroke(pink.opacity(0.78), lineWidth: 1.05))
+                .frame(width: 76.0, height: 3.2).position(x: 160, y: 106.8)
+            Path { p in p.move(to: CGPoint(x: 106, y: 206.2)); p.addLine(to: CGPoint(x: 214, y: 206.2)) }
+                .stroke(pink.opacity(0.52), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
         }
         // Left wall variety
         if v == 2 {
@@ -8017,7 +8036,7 @@ private struct LockerHallwaySceneView: View {
     }
 
     private func hallwayRecedingDepth(t: Double, env: Double) -> some View {
-        let invStart = 1.0 / 3.06
+        let invStart = 1.0 / 3.45
         let invEnd = 1.0 / 0.405
         let walkP = syncedHallWalkProgress(t: t)
         let recPulse = 0.35 + 0.65 * (0.5 + 0.5 * sin(t * 7.5))
@@ -8028,13 +8047,14 @@ private struct LockerHallwaySceneView: View {
                 let u = total - Double(lap)
                 let v = ((idx + lap * 5) % 6 + 6) % 6
                 let sc = CGFloat(1.0 / (invStart + u * (invEnd - invStart)))
-                let op = min(1.0, u / 0.05) * min(1.0, (1.0 - u) / 0.22)
+                let op = min(1.0, u / 0.06) * min(1.0, (1.0 - u) / 0.24)
                 ZStack {
                     hallwayBayArchitecture(variant: v)
-                    hallwayBayOnlookers(variant: v, recPulse: recPulse)
+                    hallwayBayOnlookers(t: t, env: env, variant: v, recPulse: recPulse)
                 }
                 .scaleEffect(sc, anchor: UnitPoint(x: 0.5, y: 150.0 / 320.0))
                 .opacity(op)
+                .zIndex(1.0 - u)
             }
         }
     }
@@ -8474,6 +8494,25 @@ private struct LockerHallwaySceneView: View {
         }
     }
 
+    private func lockerTearyEyes(opacity: Double) -> some View {
+        let tearBlue = Color(red: 148.0 / 255.0, green: 228.0 / 255.0, blue: 1.0)
+        return ZStack {
+            Ellipse().fill(pink.opacity(0.58)).frame(width: 4.1, height: 2.2).position(x: 57.0, y: 25.8)
+            Ellipse().fill(pink.opacity(0.58)).frame(width: 4.1, height: 2.2).position(x: 63.0, y: 25.8)
+            Path { p in
+                p.move(to: CGPoint(x: 55.6, y: 22.3)); p.addLine(to: CGPoint(x: 58.2, y: 21.6))
+                p.move(to: CGPoint(x: 64.4, y: 22.3)); p.addLine(to: CGPoint(x: 61.8, y: 21.6))
+            }.stroke(Color.white.opacity(0.78), style: StrokeStyle(lineWidth: 0.75, lineCap: .round))
+            Ellipse().fill(tearBlue.opacity(0.88)).frame(width: 2.5, height: 2.3).position(x: 57.1, y: 23.7)
+            Ellipse().fill(tearBlue.opacity(0.88)).frame(width: 2.5, height: 2.3).position(x: 62.9, y: 23.7)
+            Circle().fill(Color.white).frame(width: 0.9, height: 0.9).position(x: 56.7, y: 23.3)
+            Circle().fill(Color.white).frame(width: 0.9, height: 0.9).position(x: 62.5, y: 23.3)
+            Ellipse().fill(tearBlue.opacity(0.82)).frame(width: 1.2, height: 1.8).position(x: 55.9, y: 25.5)
+            Ellipse().fill(tearBlue.opacity(0.82)).frame(width: 1.2, height: 1.8).position(x: 64.1, y: 25.5)
+        }
+        .opacity(opacity)
+    }
+
     private var shirtBodyPath: Path {
         Path { p in
             p.move(to: CGPoint(x: 55.0, y: 33.4))
@@ -8905,17 +8944,31 @@ private struct AirplaneBlushView: View {
     let opacity: Double
 
     var body: some View {
+        let tearBlue = Color(red: 148.0 / 255.0, green: 228.0 / 255.0, blue: 1.0)
         ZStack {
-            Ellipse().fill(pink.opacity(0.62)).frame(width: 4.3, height: 2.4).position(x: 57.0, y: 25.5)
-            Ellipse().fill(pink.opacity(0.62)).frame(width: 4.3, height: 2.4).position(x: 63.0, y: 25.5)
-            Ellipse().fill(pink.opacity(0.28)).frame(width: 4.8, height: 1.4).position(x: 60.0, y: 25.7)
-            Path { p in
-                p.move(to: CGPoint(x: 55.8, y: 26.2)); p.addLine(to: CGPoint(x: 56.5, y: 24.8))
-                p.move(to: CGPoint(x: 57.0, y: 26.2)); p.addLine(to: CGPoint(x: 57.7, y: 24.8))
-                p.move(to: CGPoint(x: 62.3, y: 26.2)); p.addLine(to: CGPoint(x: 63.0, y: 24.8))
-                p.move(to: CGPoint(x: 63.5, y: 26.2)); p.addLine(to: CGPoint(x: 64.2, y: 24.8))
+            Group {
+                Ellipse().fill(pink.opacity(0.62)).frame(width: 4.3, height: 2.4).position(x: 57.0, y: 25.5)
+                Ellipse().fill(pink.opacity(0.62)).frame(width: 4.3, height: 2.4).position(x: 63.0, y: 25.5)
+                Ellipse().fill(pink.opacity(0.28)).frame(width: 4.8, height: 1.4).position(x: 60.0, y: 25.7)
+                Path { p in
+                    p.move(to: CGPoint(x: 55.8, y: 26.2)); p.addLine(to: CGPoint(x: 56.5, y: 24.8))
+                    p.move(to: CGPoint(x: 57.0, y: 26.2)); p.addLine(to: CGPoint(x: 57.7, y: 24.8))
+                    p.move(to: CGPoint(x: 62.3, y: 26.2)); p.addLine(to: CGPoint(x: 63.0, y: 24.8))
+                    p.move(to: CGPoint(x: 63.5, y: 26.2)); p.addLine(to: CGPoint(x: 64.2, y: 24.8))
+                }.stroke(pink, style: StrokeStyle(lineWidth: 0.9, lineCap: .round))
             }
-            .stroke(pink, style: StrokeStyle(lineWidth: 0.9, lineCap: .round))
+            Group {
+                Path { p in
+                    p.move(to: CGPoint(x: 55.6, y: 22.0)); p.addLine(to: CGPoint(x: 58.2, y: 21.3))
+                    p.move(to: CGPoint(x: 64.4, y: 22.0)); p.addLine(to: CGPoint(x: 61.8, y: 21.3))
+                }.stroke(Color.white.opacity(0.78), style: StrokeStyle(lineWidth: 0.75, lineCap: .round))
+                Ellipse().fill(tearBlue.opacity(0.88)).frame(width: 2.5, height: 2.3).position(x: 57.1, y: 23.4)
+                Ellipse().fill(tearBlue.opacity(0.88)).frame(width: 2.5, height: 2.3).position(x: 62.9, y: 23.4)
+                Circle().fill(Color.white).frame(width: 0.9, height: 0.9).position(x: 56.7, y: 23.0)
+                Circle().fill(Color.white).frame(width: 0.9, height: 0.9).position(x: 62.5, y: 23.0)
+                Ellipse().fill(tearBlue.opacity(0.82)).frame(width: 1.2, height: 1.8).position(x: 55.9, y: 25.2)
+                Ellipse().fill(tearBlue.opacity(0.82)).frame(width: 1.2, height: 1.8).position(x: 64.1, y: 25.2)
+            }
         }
         .frame(width: 120, height: 164)
         .opacity(opacity)
@@ -9252,7 +9305,9 @@ private struct AirplaneChallengeSceneView: View {
     }
 
     private func stageBackdrop(_ elapsed: Double) -> some View {
-        let spotOp = 0.15 + 0.10 * (0.5 + 0.5 * sin(elapsed * 2.4))
+        let spotReveal = min(1.0, max(0.0, (elapsed - 0.36) / 0.22))
+        let spotPulse = 0.85 + 0.15 * (0.5 + 0.5 * sin(max(0.0, elapsed - 0.58) * 2.4))
+        let spotOp = spotReveal * spotPulse
         return ZStack {
             LinearGradient(
                 colors: [
@@ -9274,24 +9329,22 @@ private struct AirplaneChallengeSceneView: View {
             }
             .stroke(Color.white.opacity(0.11), lineWidth: 1.0)
 
-            Path { p in
-                p.move(to: CGPoint(x: 118, y: 20)); p.addLine(to: CGPoint(x: 138, y: 20))
-                p.addLine(to: CGPoint(x: 214, y: 222)); p.addLine(to: CGPoint(x: 92, y: 222)); p.closeSubpath()
-                p.move(to: CGPoint(x: 182, y: 20)); p.addLine(to: CGPoint(x: 202, y: 20))
-                p.addLine(to: CGPoint(x: 228, y: 222)); p.addLine(to: CGPoint(x: 106, y: 222)); p.closeSubpath()
+            Group {
+                Path { p in
+                    p.move(to: CGPoint(x: 68, y: 76)); p.addLine(to: CGPoint(x: 92, y: 76))
+                    p.addLine(to: CGPoint(x: 202, y: 222)); p.addLine(to: CGPoint(x: 114, y: 222)); p.closeSubpath()
+                }
+                .fill(pink.opacity(0.13 * spotOp))
+                Path { p in
+                    p.move(to: CGPoint(x: 228, y: 76)); p.addLine(to: CGPoint(x: 252, y: 76))
+                    p.addLine(to: CGPoint(x: 206, y: 222)); p.addLine(to: CGPoint(x: 118, y: 222)); p.closeSubpath()
+                }
+                .fill(pink.opacity(0.13 * spotOp))
+                Ellipse()
+                    .fill(pink.opacity(0.16 * spotOp))
+                    .overlay(Ellipse().stroke(Color.white.opacity(0.22 * spotOp), lineWidth: 0.9))
+                    .frame(width: 84, height: 15).position(x: 160, y: 212)
             }
-            .fill(pink.opacity(spotOp * 0.65))
-
-            Path { p in
-                p.move(to: CGPoint(x: 92, y: 76)); p.addLine(to: CGPoint(x: 132, y: 76))
-                p.addLine(to: CGPoint(x: 214, y: 222)); p.addLine(to: CGPoint(x: 56, y: 222)); p.closeSubpath()
-            }
-            .fill(pink.opacity(spotOp * 0.85))
-            Path { p in
-                p.move(to: CGPoint(x: 188, y: 76)); p.addLine(to: CGPoint(x: 228, y: 76))
-                p.addLine(to: CGPoint(x: 264, y: 222)); p.addLine(to: CGPoint(x: 106, y: 222)); p.closeSubpath()
-            }
-            .fill(pink.opacity(spotOp))
 
             Path { p in
                 p.move(to: CGPoint(x: 0, y: 0)); p.addLine(to: CGPoint(x: 320, y: 0)); p.addLine(to: CGPoint(x: 320, y: 30))
@@ -9399,11 +9452,11 @@ private struct AirplaneChallengeSceneView: View {
 
     private func stageAudienceForeground(_ elapsed: Double) -> some View {
         let laughEnv = min(1.0, max(0.0, (elapsed - 0.42) / 0.16))
-        let bobA = CGFloat(-abs(sin(elapsed * 13.0))) * 2.5 * CGFloat(laughEnv)
-        let tiltA = sin(elapsed * 13.0) * 2.4 * laughEnv
-        let bobB = CGFloat(-abs(sin(elapsed * 12.0 + 1.1))) * 2.6 * CGFloat(laughEnv)
-        let tiltB = -sin(elapsed * 12.0 + 1.1) * 2.4 * laughEnv
-        let bobC = CGFloat(-abs(sin(elapsed * 14.0 + 0.5))) * 2.2 * CGFloat(laughEnv)
+        let bobA = CGFloat(-abs(sin(elapsed * 14.2))) * 4.0 * CGFloat(laughEnv)
+        let tiltA = sin(elapsed * 14.2) * 3.4 * laughEnv
+        let bobB = CGFloat(-abs(sin(elapsed * 13.2 + 1.1))) * 4.2 * CGFloat(laughEnv)
+        let tiltB = -sin(elapsed * 13.2 + 1.1) * 3.4 * laughEnv
+        let bobC = CGFloat(-abs(sin(elapsed * 15.0 + 0.5))) * 3.6 * CGFloat(laughEnv)
         let recOn = sin(elapsed * 7.0) > 0
 
         let lp1 = ((elapsed + 0.1).truncatingRemainder(dividingBy: 1.3)) / 1.3
@@ -9912,7 +9965,7 @@ private struct AnklePoolStandoutSceneView: View {
         let startle: CGFloat = (c > yStart + 0.01 && c < yEnd + 0.02)
             ? -3.6 * CGFloat(sin(((c - (yStart + 0.01)) / max(0.01, (yEnd + 0.02) - (yStart + 0.01))) * .pi))
             : 0.0
-        let blush = 0.12 + 0.84 * smooth01(yStart + 0.03, yEnd + 0.03, c) * (1.0 - smooth01(0.90, 0.96, c))
+        let blush = 0.96 * smooth01(yStart + 0.03, yEnd + 0.03, c) * (1.0 - smooth01(0.90, 0.96, c))
         let after = CGFloat(smooth01(yEnd, yEnd + 0.05, c) * (1.0 - smooth01(0.88, 0.94, c)))
 
         return YankAnim(
@@ -10196,9 +10249,20 @@ private struct AnklePoolStandoutSceneView: View {
     }
 
     private func cheekBlushView(y: CGFloat = 26.4, opacity: Double = 0.85) -> some View {
-        ZStack {
+        let tearBlue = Color(red: 148.0 / 255.0, green: 228.0 / 255.0, blue: 1.0)
+        return ZStack {
             Ellipse().fill(pink.opacity(0.62)).frame(width: 4.2, height: 2.3).position(x: 57.0, y: y)
             Ellipse().fill(pink.opacity(0.62)).frame(width: 4.2, height: 2.3).position(x: 63.0, y: y)
+            Path { p in
+                p.move(to: CGPoint(x: 55.6, y: y - 3.5)); p.addLine(to: CGPoint(x: 58.2, y: y - 4.2))
+                p.move(to: CGPoint(x: 64.4, y: y - 3.5)); p.addLine(to: CGPoint(x: 61.8, y: y - 4.2))
+            }.stroke(Color.white.opacity(0.78), style: StrokeStyle(lineWidth: 0.75, lineCap: .round))
+            Ellipse().fill(tearBlue.opacity(0.88)).frame(width: 2.5, height: 2.3).position(x: 57.1, y: y - 2.1)
+            Ellipse().fill(tearBlue.opacity(0.88)).frame(width: 2.5, height: 2.3).position(x: 62.9, y: y - 2.1)
+            Circle().fill(Color.white).frame(width: 0.9, height: 0.9).position(x: 56.7, y: y - 2.5)
+            Circle().fill(Color.white).frame(width: 0.9, height: 0.9).position(x: 62.5, y: y - 2.5)
+            Ellipse().fill(tearBlue.opacity(0.82)).frame(width: 1.2, height: 1.8).position(x: 55.9, y: y - 0.3)
+            Ellipse().fill(tearBlue.opacity(0.82)).frame(width: 1.2, height: 1.8).position(x: 64.1, y: y - 0.3)
         }
         .opacity(opacity)
     }
@@ -10684,8 +10748,10 @@ private struct AnklePoolStandoutSceneView: View {
     }
 
     private func gymMidgroundWatchers(t: Double) -> some View {
-        let bobL = CGFloat(-abs(sin(t * 10.5))) * 1.8
-        let bobR = CGFloat(-abs(sin(t * 10.0 + 1.2))) * 1.8
+        let c = (t.truncatingRemainder(dividingBy: 3.6)) / 3.6
+        let lEnv = CGFloat(smooth01(0.20, 0.25, c) * (1.0 - smooth01(0.90, 0.94, c)))
+        let bobL = CGFloat(-abs(sin(t * 14.0))) * 3.2 * lEnv
+        let bobR = CGFloat(-abs(sin(t * 13.2 + 1.2))) * 3.2 * lEnv
         let recOn = sin(t * 7.0) > 0
         let f = Color(red: 13.0 / 255.0, green: 13.0 / 255.0, blue: 20.0 / 255.0)
         return ZStack {
@@ -10898,8 +10964,10 @@ private struct AnklePoolStandoutSceneView: View {
         }
     }
     private func marketMidgroundWatchers(t: Double) -> some View {
-        let bobL = CGFloat(-abs(sin(t * 10.5))) * 1.8
-        let bobR = CGFloat(-abs(sin(t * 10.0 + 1.2))) * 1.8
+        let c = (t.truncatingRemainder(dividingBy: 3.6)) / 3.6
+        let lEnv = CGFloat(smooth01(0.20, 0.25, c) * (1.0 - smooth01(0.90, 0.94, c)))
+        let bobL = CGFloat(-abs(sin(t * 14.0))) * 3.2 * lEnv
+        let bobR = CGFloat(-abs(sin(t * 13.2 + 1.2))) * 3.2 * lEnv
         let recOn = sin(t * 7.0) > 0
         let f = Color(red: 13.0 / 255.0, green: 13.0 / 255.0, blue: 20.0 / 255.0)
         return ZStack {
@@ -11482,13 +11550,18 @@ private struct AnklePoolStandoutSceneView: View {
     }
 
     @ViewBuilder
-    private func bayOnlookerPerson(isLeft: Bool, x: CGFloat, sc: CGFloat, pose: Int, hair: Int, seatedLounge: Bool, recPulse: Double) -> some View {
+    private func bayOnlookerPerson(t: Double, laughEnv: Double, isLeft: Bool, x: CGFloat, sc: CGFloat, pose: Int, hair: Int, seatedLounge: Bool, recPulse: Double) -> some View {
         let dir: CGFloat = isLeft ? 1.0 : -1.0
         let fillColor = seatedLounge ? Color(red: 18.0 / 255.0, green: 12.0 / 255.0, blue: 24.0 / 255.0) : darkFill
         let headY: CGFloat = seatedLounge ? 152.0 : 157.0
         let legBottom: CGFloat = seatedLounge ? 186.0 : 206.0
         let py: CGFloat = pose == 1 ? headY - 4.5 : (pose == 2 ? headY + 2.6 : headY + 1.2)
         let px: CGFloat = x + (pose == 2 ? 14.2 : 15.6) * dir
+        let lPhase = t * (14.2 + Double(pose % 3) * 1.1) + Double(x) * 0.13
+        let lBob = CGFloat(-abs(sin(lPhase))) * 3.1 * CGFloat(laughEnv)
+        let lTilt = sin(lPhase) * 3.4 * laughEnv
+        let lSY = 1.0 + CGFloat(abs(sin(lPhase))) * 0.04 * CGFloat(laughEnv)
+        let haP = ((t + Double(x) * 0.02).truncatingRemainder(dividingBy: 1.25)) / 1.25
         ZStack {
             Circle().fill(fillColor).overlay(Circle().stroke(Color.white.opacity(0.74), lineWidth: 1.08))
                 .frame(width: 7.8, height: 7.8).position(x: x, y: headY)
@@ -11549,31 +11622,39 @@ private struct AnklePoolStandoutSceneView: View {
                     .frame(width: 6.0, height: 3.8).rotationEffect(.degrees(isLeft ? 8 : -8)).position(x: px, y: py)
                 Circle().fill(Color.white).frame(width: 1.3, height: 1.3).position(x: px + 1.4 * dir, y: py - 0.6).opacity(recPulse)
             }
+            if pose == 1 || pose == 3 {
+                Text("HA").font(.system(size: 4.6, weight: .black, design: .rounded))
+                    .foregroundStyle(isLeft ? pink : .white)
+                    .position(x: x + 5.0 * dir, y: headY - 8.0 - CGFloat(haP * 9.0))
+                    .opacity(sin(haP * .pi) * laughEnv)
+            }
         }
-        .scaleEffect(sc, anchor: UnitPoint(x: x / 320.0, y: legBottom / 320.0))
+        .scaleEffect(x: sc, y: sc * lSY, anchor: UnitPoint(x: x / 320.0, y: legBottom / 320.0))
+        .rotationEffect(.degrees(lTilt), anchor: UnitPoint(x: x / 320.0, y: legBottom / 320.0))
+        .offset(y: lBob)
     }
 
     @ViewBuilder
-    private func scrollingBayOnlookers(t: Double, variant v: Int, seatedLounge: Bool) -> some View {
+    private func scrollingBayOnlookers(t: Double, laughEnv: Double, variant v: Int, seatedLounge: Bool) -> some View {
         let recPulse = 0.35 + 0.65 * (0.5 + 0.5 * sin(t * 7.5))
         Group {
             if v == 0 {
-                bayOnlookerPerson(isLeft: true, x: 86, sc: 1.03, pose: 0, hair: 1, seatedLounge: seatedLounge, recPulse: recPulse)
+                bayOnlookerPerson(t: t, laughEnv: laughEnv, isLeft: true, x: 86, sc: 1.03, pose: 0, hair: 1, seatedLounge: seatedLounge, recPulse: recPulse)
             } else if v == 1 {
-                bayOnlookerPerson(isLeft: true, x: 83, sc: 0.94, pose: 4, hair: 4, seatedLounge: seatedLounge, recPulse: recPulse)
-                bayOnlookerPerson(isLeft: false, x: 236, sc: 1.04, pose: 3, hair: 2, seatedLounge: seatedLounge, recPulse: recPulse)
-                bayOnlookerPerson(isLeft: false, x: 225, sc: 0.93, pose: 2, hair: 3, seatedLounge: seatedLounge, recPulse: recPulse)
+                bayOnlookerPerson(t: t, laughEnv: laughEnv, isLeft: true, x: 83, sc: 0.94, pose: 4, hair: 4, seatedLounge: seatedLounge, recPulse: recPulse)
+                bayOnlookerPerson(t: t, laughEnv: laughEnv, isLeft: false, x: 236, sc: 1.04, pose: 3, hair: 2, seatedLounge: seatedLounge, recPulse: recPulse)
+                bayOnlookerPerson(t: t, laughEnv: laughEnv, isLeft: false, x: 225, sc: 0.93, pose: 2, hair: 3, seatedLounge: seatedLounge, recPulse: recPulse)
             } else if v == 2 {
-                bayOnlookerPerson(isLeft: false, x: 226, sc: 1.02, pose: 1, hair: 3, seatedLounge: seatedLounge, recPulse: recPulse)
+                bayOnlookerPerson(t: t, laughEnv: laughEnv, isLeft: false, x: 226, sc: 1.02, pose: 1, hair: 3, seatedLounge: seatedLounge, recPulse: recPulse)
             } else if v == 3 {
-                bayOnlookerPerson(isLeft: true, x: 82, sc: 0.96, pose: 3, hair: 4, seatedLounge: seatedLounge, recPulse: recPulse)
-                bayOnlookerPerson(isLeft: true, x: 93, sc: 1.05, pose: 1, hair: 1, seatedLounge: seatedLounge, recPulse: recPulse)
-                bayOnlookerPerson(isLeft: false, x: 233, sc: 0.95, pose: 4, hair: 2, seatedLounge: seatedLounge, recPulse: recPulse)
+                bayOnlookerPerson(t: t, laughEnv: laughEnv, isLeft: true, x: 82, sc: 0.96, pose: 3, hair: 4, seatedLounge: seatedLounge, recPulse: recPulse)
+                bayOnlookerPerson(t: t, laughEnv: laughEnv, isLeft: true, x: 93, sc: 1.05, pose: 1, hair: 1, seatedLounge: seatedLounge, recPulse: recPulse)
+                bayOnlookerPerson(t: t, laughEnv: laughEnv, isLeft: false, x: 233, sc: 0.95, pose: 4, hair: 2, seatedLounge: seatedLounge, recPulse: recPulse)
             } else if v == 4 {
-                bayOnlookerPerson(isLeft: true, x: 90, sc: 0.91, pose: 2, hair: 1, seatedLounge: seatedLounge, recPulse: recPulse)
-                bayOnlookerPerson(isLeft: false, x: 229, sc: 1.01, pose: 0, hair: 0, seatedLounge: seatedLounge, recPulse: recPulse)
+                bayOnlookerPerson(t: t, laughEnv: laughEnv, isLeft: true, x: 90, sc: 0.91, pose: 2, hair: 1, seatedLounge: seatedLounge, recPulse: recPulse)
+                bayOnlookerPerson(t: t, laughEnv: laughEnv, isLeft: false, x: 229, sc: 1.01, pose: 0, hair: 0, seatedLounge: seatedLounge, recPulse: recPulse)
             } else {
-                bayOnlookerPerson(isLeft: true, x: 87, sc: 1.04, pose: 3, hair: 2, seatedLounge: seatedLounge, recPulse: recPulse)
+                bayOnlookerPerson(t: t, laughEnv: laughEnv, isLeft: true, x: 87, sc: 1.04, pose: 3, hair: 2, seatedLounge: seatedLounge, recPulse: recPulse)
             }
         }
         .opacity(0.86)
@@ -11665,9 +11746,11 @@ private struct AnklePoolStandoutSceneView: View {
     }
 
     private func loungeRecedingDepth(t: Double) -> some View {
-        let invStart = 1.0 / 3.06
+        let invStart = 1.0 / 3.45
         let invEnd = 1.0 / 0.405
         let walkP = syncedWaddleProgress(t: t, period: 3.6, start: 0.22, end: 0.90, baysPerCycle: 2.0)
+        let c = (t.truncatingRemainder(dividingBy: 3.6)) / 3.6
+        let laughEnv = smooth01(0.20, 0.25, c) * (1.0 - smooth01(0.90, 0.94, c))
         return ZStack {
             ForEach(0..<6, id: \.self) { idx in
                 let total = walkP + Double(idx) / 6.0
@@ -11675,13 +11758,14 @@ private struct AnklePoolStandoutSceneView: View {
                 let u = total - Double(lap)
                 let v = ((idx + lap * 5) % 6 + 6) % 6
                 let sc = CGFloat(1.0 / (invStart + u * (invEnd - invStart)))
-                let op = min(1.0, u / 0.05) * min(1.0, (1.0 - u) / 0.22)
+                let op = min(1.0, u / 0.06) * min(1.0, (1.0 - u) / 0.24)
                 ZStack {
                     loungeBayArchitecture(variant: v)
-                    scrollingBayOnlookers(t: t, variant: v, seatedLounge: true)
+                    scrollingBayOnlookers(t: t, laughEnv: laughEnv, variant: v, seatedLounge: true)
                 }
                 .scaleEffect(sc, anchor: UnitPoint(x: 0.5, y: 150.0 / 320.0))
                 .opacity(op)
+                .zIndex(1.0 - u)
             }
         }
     }
@@ -11708,6 +11792,14 @@ private struct AnklePoolStandoutSceneView: View {
                 Rectangle().fill(Color(red: 1.0, green: 0.80, blue: 0.59, opacity: 0.50)).frame(width: 2.2, height: 2.2).position(x: 190, y: 103)
             }
             Path { p in
+                p.move(to: CGPoint(x: 0, y: 32)); p.addLine(to: CGPoint(x: 46, y: 60)); p.addLine(to: CGPoint(x: 46, y: 52))
+                p.addLine(to: CGPoint(x: 88, y: 86)); p.addLine(to: CGPoint(x: 88, y: 94)); p.addLine(to: CGPoint(x: 124.8, y: 124))
+                p.addLine(to: CGPoint(x: 124.8, y: 172.9)); p.addLine(to: CGPoint(x: 0, y: 254)); p.closeSubpath()
+                p.move(to: CGPoint(x: 320, y: 36)); p.addLine(to: CGPoint(x: 274, y: 64)); p.addLine(to: CGPoint(x: 274, y: 56))
+                p.addLine(to: CGPoint(x: 232, y: 90)); p.addLine(to: CGPoint(x: 232, y: 98)); p.addLine(to: CGPoint(x: 195.2, y: 124))
+                p.addLine(to: CGPoint(x: 195.2, y: 172.9)); p.addLine(to: CGPoint(x: 320, y: 254)); p.closeSubpath()
+            }.fill(Color(red: 17.0 / 255.0, green: 14.0 / 255.0, blue: 26.0 / 255.0))
+            Path { p in
                 p.move(to: CGPoint(x: 124.8, y: 172.9)); p.addLine(to: CGPoint(x: 195.2, y: 172.9))
                 p.addLine(to: CGPoint(x: 320, y: 254)); p.addLine(to: CGPoint(x: 320, y: 320))
                 p.addLine(to: CGPoint(x: 0, y: 320)); p.addLine(to: CGPoint(x: 0, y: 254)); p.closeSubpath()
@@ -11715,11 +11807,7 @@ private struct AnklePoolStandoutSceneView: View {
             Path { p in
                 p.move(to: CGPoint(x: 0, y: 254)); p.addLine(to: CGPoint(x: 124.8, y: 172.9)); p.addLine(to: CGPoint(x: 138, y: 172.9)); p.addLine(to: CGPoint(x: 22, y: 320)); p.addLine(to: CGPoint(x: 0, y: 320)); p.closeSubpath()
                 p.move(to: CGPoint(x: 320, y: 254)); p.addLine(to: CGPoint(x: 195.2, y: 172.9)); p.addLine(to: CGPoint(x: 182, y: 172.9)); p.addLine(to: CGPoint(x: 298, y: 320)); p.addLine(to: CGPoint(x: 320, y: 320)); p.closeSubpath()
-            }.fill(Color(red: 17.0 / 255.0, green: 14.0 / 255.0, blue: 26.0 / 255.0))
-            Path { p in
-                p.move(to: CGPoint(x: 144, y: 76)); p.addLine(to: CGPoint(x: 176, y: 76))
-                p.addLine(to: CGPoint(x: 224, y: 242)); p.addLine(to: CGPoint(x: 96, y: 242)); p.closeSubpath()
-            }.fill(pink.opacity(0.08))
+            }.fill(Color(red: 18.0 / 255.0, green: 15.0 / 255.0, blue: 28.0 / 255.0))
             Path { p in
                 p.move(to: CGPoint(x: 0, y: 254)); p.addLine(to: CGPoint(x: 124.8, y: 172.9))
                 p.move(to: CGPoint(x: 320, y: 254)); p.addLine(to: CGPoint(x: 195.2, y: 172.9))
@@ -11739,14 +11827,24 @@ private struct AnklePoolStandoutSceneView: View {
             Path { p in p.move(to: CGPoint(x: 160.0, y: 195.5)); p.addLine(to: CGPoint(x: 160.0, y: 206.2)) }
                 .stroke(pink.opacity(0.74), style: StrokeStyle(lineWidth: 1.7, lineCap: .round))
         }
-        if v == 0 || v == 3 {
-            Path { p in p.move(to: CGPoint(x: 88.5, y: 117.1)); p.addLine(to: CGPoint(x: 142.0, y: 117.1)) }
-                .stroke(Color.white.opacity(0.26), lineWidth: 1.1)
-            Capsule().fill(pink.opacity(0.80)).frame(width: 28, height: 3.2).position(x: 149, y: 116.8)
-        } else if v == 1 || v == 4 {
-            Path { p in p.move(to: CGPoint(x: 231.5, y: 117.1)); p.addLine(to: CGPoint(x: 178.0, y: 117.1)) }
-                .stroke(Color.white.opacity(0.26), lineWidth: 1.1)
-            Capsule().fill(pink.opacity(0.80)).frame(width: 28, height: 3.2).position(x: 171, y: 116.8)
+        if v == 0 {
+            Path { p in
+                p.move(to: CGPoint(x: 136, y: 118.2)); p.addLine(to: CGPoint(x: 106, y: 206))
+                p.addLine(to: CGPoint(x: 178, y: 206)); p.addLine(to: CGPoint(x: 158, y: 118.2)); p.closeSubpath()
+            }.fill(pink.opacity(0.05))
+            Ellipse().fill(pink.opacity(0.09)).frame(width: 44, height: 4.8).position(x: 144, y: 203.4)
+            Path { p in p.move(to: CGPoint(x: 88.5, y: 117.1)); p.addLine(to: CGPoint(x: 137.0, y: 117.1)) }
+                .stroke(Color.white.opacity(0.26), lineWidth: 1.0)
+            Capsule().fill(pink.opacity(0.82)).frame(width: 24, height: 3.0).position(x: 147, y: 116.7)
+        } else if v == 3 {
+            Path { p in
+                p.move(to: CGPoint(x: 162, y: 118.2)); p.addLine(to: CGPoint(x: 142, y: 206))
+                p.addLine(to: CGPoint(x: 214, y: 206)); p.addLine(to: CGPoint(x: 184, y: 118.2)); p.closeSubpath()
+            }.fill(pink.opacity(0.05))
+            Ellipse().fill(pink.opacity(0.09)).frame(width: 44, height: 4.8).position(x: 176, y: 203.4)
+            Path { p in p.move(to: CGPoint(x: 231.5, y: 117.1)); p.addLine(to: CGPoint(x: 183.0, y: 117.1)) }
+                .stroke(Color.white.opacity(0.26), lineWidth: 1.0)
+            Capsule().fill(pink.opacity(0.82)).frame(width: 24, height: 3.0).position(x: 173, y: 116.7)
         }
         // Left urban building
         if v == 2 {
@@ -11851,9 +11949,11 @@ private struct AnklePoolStandoutSceneView: View {
     }
 
     private func cityBlockRecedingDepth(t: Double) -> some View {
-        let invStart = 1.0 / 3.06
+        let invStart = 1.0 / 3.45
         let invEnd = 1.0 / 0.405
         let walkP = syncedWaddleProgress(t: t, period: 3.6, start: 0.28, end: 0.91, baysPerCycle: 2.0)
+        let c = (t.truncatingRemainder(dividingBy: 3.6)) / 3.6
+        let laughEnv = smooth01(0.23, 0.28, c) * (1.0 - smooth01(0.90, 0.94, c))
         return ZStack {
             ForEach(0..<6, id: \.self) { idx in
                 let total = walkP + Double(idx) / 6.0
@@ -11861,13 +11961,14 @@ private struct AnklePoolStandoutSceneView: View {
                 let u = total - Double(lap)
                 let v = ((idx + lap * 5) % 6 + 6) % 6
                 let sc = CGFloat(1.0 / (invStart + u * (invEnd - invStart)))
-                let op = min(1.0, u / 0.05) * min(1.0, (1.0 - u) / 0.22)
+                let op = min(1.0, u / 0.06) * min(1.0, (1.0 - u) / 0.24)
                 ZStack {
                     cityBlockBayArchitecture(variant: v)
-                    scrollingBayOnlookers(t: t, variant: v, seatedLounge: false)
+                    scrollingBayOnlookers(t: t, laughEnv: laughEnv, variant: v, seatedLounge: false)
                 }
                 .scaleEffect(sc, anchor: UnitPoint(x: 0.5, y: 150.0 / 320.0))
                 .opacity(op)
+                .zIndex(1.0 - u)
             }
         }
     }
@@ -11894,6 +11995,14 @@ private struct AnklePoolStandoutSceneView: View {
                 Rectangle().fill(Color(red: 1.0, green: 0.80, blue: 0.59, opacity: 0.52)).frame(width: 2.2, height: 2.2).position(x: 184, y: 102)
             }
             Path { p in
+                p.move(to: CGPoint(x: 0, y: 36)); p.addLine(to: CGPoint(x: 44, y: 62)); p.addLine(to: CGPoint(x: 44, y: 54))
+                p.addLine(to: CGPoint(x: 88, y: 86)); p.addLine(to: CGPoint(x: 88, y: 94)); p.addLine(to: CGPoint(x: 124.8, y: 124))
+                p.addLine(to: CGPoint(x: 124.8, y: 172.9)); p.addLine(to: CGPoint(x: 0, y: 254)); p.closeSubpath()
+                p.move(to: CGPoint(x: 320, y: 40)); p.addLine(to: CGPoint(x: 274, y: 68)); p.addLine(to: CGPoint(x: 274, y: 60))
+                p.addLine(to: CGPoint(x: 232, y: 92)); p.addLine(to: CGPoint(x: 232, y: 98)); p.addLine(to: CGPoint(x: 195.2, y: 124))
+                p.addLine(to: CGPoint(x: 195.2, y: 172.9)); p.addLine(to: CGPoint(x: 320, y: 254)); p.closeSubpath()
+            }.fill(Color(red: 18.0 / 255.0, green: 15.0 / 255.0, blue: 28.0 / 255.0))
+            Path { p in
                 p.move(to: CGPoint(x: 124.8, y: 172.9)); p.addLine(to: CGPoint(x: 195.2, y: 172.9))
                 p.addLine(to: CGPoint(x: 320, y: 254)); p.addLine(to: CGPoint(x: 320, y: 320))
                 p.addLine(to: CGPoint(x: 0, y: 320)); p.addLine(to: CGPoint(x: 0, y: 254)); p.closeSubpath()
@@ -11901,11 +12010,7 @@ private struct AnklePoolStandoutSceneView: View {
             Path { p in
                 p.move(to: CGPoint(x: 0, y: 254)); p.addLine(to: CGPoint(x: 124.8, y: 172.9)); p.addLine(to: CGPoint(x: 138, y: 172.9)); p.addLine(to: CGPoint(x: 22, y: 320)); p.addLine(to: CGPoint(x: 0, y: 320)); p.closeSubpath()
                 p.move(to: CGPoint(x: 320, y: 254)); p.addLine(to: CGPoint(x: 195.2, y: 172.9)); p.addLine(to: CGPoint(x: 182, y: 172.9)); p.addLine(to: CGPoint(x: 298, y: 320)); p.addLine(to: CGPoint(x: 320, y: 320)); p.closeSubpath()
-            }.fill(Color(red: 18.0 / 255.0, green: 16.0 / 255.0, blue: 28.0 / 255.0))
-            Path { p in
-                p.move(to: CGPoint(x: 146, y: 76)); p.addLine(to: CGPoint(x: 174, y: 76))
-                p.addLine(to: CGPoint(x: 226, y: 242)); p.addLine(to: CGPoint(x: 94, y: 242)); p.closeSubpath()
-            }.fill(pink.opacity(0.08))
+            }.fill(Color(red: 19.0 / 255.0, green: 16.0 / 255.0, blue: 29.0 / 255.0))
             Path { p in
                 p.move(to: CGPoint(x: 0, y: 254)); p.addLine(to: CGPoint(x: 124.8, y: 172.9))
                 p.move(to: CGPoint(x: 320, y: 254)); p.addLine(to: CGPoint(x: 195.2, y: 172.9))
@@ -12052,30 +12157,36 @@ private struct AnklePoolStandoutSceneView: View {
                 p.addLine(to: CGPoint(x: 165.5, y: 206.2)); p.addLine(to: CGPoint(x: 154.5, y: 206.2)); p.closeSubpath()
             }.fill(pink.opacity(0.28))
         }
-        if v == 0 || v == 3 {
-            Path { p in p.move(to: CGPoint(x: 88.5, y: 116.9)); p.addLine(to: CGPoint(x: 142.0, y: 116.9)) }
-                .stroke(Color.white.opacity(0.26), lineWidth: 1.05)
-            Capsule().fill(pink.opacity(0.82)).frame(width: 26, height: 3.2).position(x: 149, y: 116.4)
-        } else if v == 2 || v == 5 {
-            Path { p in p.move(to: CGPoint(x: 231.5, y: 116.9)); p.addLine(to: CGPoint(x: 178.0, y: 116.9)) }
-                .stroke(Color.white.opacity(0.26), lineWidth: 1.05)
-            Capsule().fill(pink.opacity(0.82)).frame(width: 26, height: 3.2).position(x: 171, y: 116.4)
-        } else if v == 4 {
-            Path { p in p.move(to: CGPoint(x: 88.5, y: 115.5)); p.addQuadCurve(to: CGPoint(x: 231.5, y: 115.5), control: CGPoint(x: 160, y: 123)) }
-                .stroke(Color.white.opacity(0.18), lineWidth: 0.9)
-            Circle().fill(pink.opacity(0.85)).frame(width: 2.8, height: 2.8).position(x: 132, y: 119.5)
-            Circle().fill(Color.white.opacity(0.75)).frame(width: 2.8, height: 2.8).position(x: 160, y: 120.8)
-            Circle().fill(pink.opacity(0.85)).frame(width: 2.8, height: 2.8).position(x: 188, y: 119.5)
+        if v == 0 {
+            Path { p in
+                p.move(to: CGPoint(x: 136, y: 117.5)); p.addLine(to: CGPoint(x: 106, y: 206))
+                p.addLine(to: CGPoint(x: 178, y: 206)); p.addLine(to: CGPoint(x: 158, y: 117.5)); p.closeSubpath()
+            }.fill(pink.opacity(0.048))
+            Ellipse().fill(pink.opacity(0.09)).frame(width: 44, height: 4.8).position(x: 144, y: 203.4)
+            Path { p in p.move(to: CGPoint(x: 88.5, y: 116.9)); p.addLine(to: CGPoint(x: 137.0, y: 116.9)) }
+                .stroke(Color.white.opacity(0.26), lineWidth: 1.0)
+            Capsule().fill(pink.opacity(0.82)).frame(width: 24, height: 3.0).position(x: 147, y: 116.3)
+        } else if v == 3 {
+            Path { p in
+                p.move(to: CGPoint(x: 162, y: 117.5)); p.addLine(to: CGPoint(x: 142, y: 206))
+                p.addLine(to: CGPoint(x: 214, y: 206)); p.addLine(to: CGPoint(x: 184, y: 117.5)); p.closeSubpath()
+            }.fill(pink.opacity(0.048))
+            Ellipse().fill(pink.opacity(0.09)).frame(width: 44, height: 4.8).position(x: 176, y: 203.4)
+            Path { p in p.move(to: CGPoint(x: 231.5, y: 116.9)); p.addLine(to: CGPoint(x: 183.0, y: 116.9)) }
+                .stroke(Color.white.opacity(0.26), lineWidth: 1.0)
+            Capsule().fill(pink.opacity(0.82)).frame(width: 24, height: 3.0).position(x: 173, y: 116.3)
         }
         streetBayLeftBuilding(variant: v)
         streetBayRightBuilding(variant: v)
     }
 
     private func streetAvenueRecedingDepth(t: Double, forDressTie: Bool = false) -> some View {
-        let invStart = 1.0 / 3.06
+        let invStart = 1.0 / 3.45
         let invEnd = 1.0 / 0.405
         let walkP = forDressTie ? syncedDressTieWalkProgress(t: t) : syncedBlindfoldWalkProgress(t: t)
         let seed = forDressTie ? 0 : 3
+        let c46 = (t.truncatingRemainder(dividingBy: 4.6)) / 4.6
+        let laughEnv = forDressTie ? (smooth01(0.20, 0.25, c46) * (1.0 - smooth01(0.91, 0.95, c46))) : 1.0
         return ZStack {
             ForEach(0..<6, id: \.self) { idx in
                 let total = walkP + Double(idx) / 6.0
@@ -12083,13 +12194,14 @@ private struct AnklePoolStandoutSceneView: View {
                 let u = total - Double(lap)
                 let v = ((idx + lap * 5 + seed) % 6 + 6) % 6
                 let sc = CGFloat(1.0 / (invStart + u * (invEnd - invStart)))
-                let op = min(1.0, u / 0.05) * min(1.0, (1.0 - u) / 0.22)
+                let op = min(1.0, u / 0.06) * min(1.0, (1.0 - u) / 0.24)
                 ZStack {
                     streetBayArchitecture(variant: v)
-                    scrollingBayOnlookers(t: t, variant: v, seatedLounge: false)
+                    scrollingBayOnlookers(t: t, laughEnv: laughEnv, variant: v, seatedLounge: false)
                 }
                 .scaleEffect(sc, anchor: UnitPoint(x: 0.5, y: 150.0 / 320.0))
                 .opacity(op)
+                .zIndex(1.0 - u)
             }
         }
     }
@@ -12409,21 +12521,20 @@ private struct AnklePoolStandoutSceneView: View {
     private func afroHoldupScene(t: Double) -> some View {
         let c = (t.truncatingRemainder(dividingBy: 3.6)) / 3.6
         let ya = evaluateYank(cycle: c, start: 0.15)
-        let waddle = CGFloat(sin(c * .pi * 8.0)) * ya.afterEnv
+        let waddle = CGFloat(sin(c * .pi * 6.0)) * ya.afterEnv
         let leftLift = max(0, -waddle)
         let rightLift = max(0, waddle)
         let gunIn = smooth01(0.0, 0.08, c) * (1.0 - smooth01(0.88, 0.96, c))
         let gunShiftX = CGFloat((1.0 - gunIn) * 14.0) - CGFloat(smooth01(0.15, 0.21, c) * (1.0 - smooth01(0.21, 0.28, c)) * 2.5)
         let bendEnv = CGFloat(smooth01(0.09, 0.22, c) * (1.0 - smooth01(0.22, 0.28, c)))
         let recoilPop = CGFloat(smooth01(0.25, 0.285, c) * (1.0 - smooth01(0.285, 0.34, c)))
-        let pullDipY = bendEnv * 4.4 - recoilPop * 3.6
-        let crowdLean = smooth01(0.18, 0.27, c) * (1.0 - smooth01(0.86, 0.95, c))
+        let pullDipY = bendEnv * 4.4 - recoilPop * 3.2
         let f1 = (c > 0.22 && c < 0.37) ? sin(((c - 0.22) / 0.15) * .pi) : ((c > 0.56 && c < 0.71) ? sin(((c - 0.56) / 0.15) * .pi) : 0.0)
         let f2 = (c > 0.36 && c < 0.51) ? sin(((c - 0.36) / 0.15) * .pi) : ((c > 0.70 && c < 0.85) ? sin(((c - 0.70) / 0.15) * .pi) : 0.0)
         let f3 = (c > 0.28 && c < 0.43) ? sin(((c - 0.28) / 0.15) * .pi) : ((c > 0.64 && c < 0.79) ? sin(((c - 0.64) / 0.15) * .pi) : 0.0)
-        let bodyX: CGFloat = -6.0
-        let handTrembleX = waddle * 1.9
-        let handTrembleY = -abs(waddle) * 1.4
+        let bodyX: CGFloat = 0.0
+        let handTrembleX = waddle * 1.2
+        let handTrembleY = -abs(waddle) * 0.9
         let swL = (t.truncatingRemainder(dividingBy: 1.35)) / 1.35
         let swR = ((t + 0.65).truncatingRemainder(dividingBy: 1.45)) / 1.45
 
@@ -12453,18 +12564,9 @@ private struct AnklePoolStandoutSceneView: View {
         let rPalmT  = CGPoint(x: 120.0 - lPalm.x + handTrembleX,  y: lPalm.y + handTrembleY)
         let handUp = (1.0 - smooth01(0.09, 0.13, c)) + smooth01(0.24, 0.28, c)
         let frontPants = fittedPantsPath(isRear: false)
-        let hBraJiggle = -abs(waddle) * 1.9 + bendEnv * 1.4 - recoilPop * 2.6
+        let hBraJiggle = -abs(waddle) * 1.0 + bendEnv * 1.2 - recoilPop * 2.0
 
         return ZStack {
-            ZStack {
-                Path { p in
-                    p.move(to: CGPoint(x: 44, y: 6)); p.addLine(to: CGPoint(x: 64, y: 6))
-                    p.addLine(to: CGPoint(x: 84, y: 156)); p.addLine(to: CGPoint(x: 24, y: 156)); p.closeSubpath()
-                }
-                .fill(pink.opacity(0.08 + 0.12 * crowdLean))
-
-            }
-
             yankStreaksView(ya)
                 .offset(x: bodyX)
 
@@ -12491,11 +12593,11 @@ private struct AnklePoolStandoutSceneView: View {
                     .stroke(Color(white: 0.90), style: StrokeStyle(lineWidth: 1.85, lineCap: .round))
 
                     lowerLegView(isLeft: true, kneeY: 115.0, footY: 152.0)
-                        .offset(x: leftLift * 1.9 - bendEnv * 0.6, y: -leftLift * 4.6 - bendEnv * 1.2)
-                        .rotationEffect(.degrees(Double(-leftLift) * 6.8 + Double(bendEnv) * 2.0), anchor: UnitPoint(x: 51.0 / 120.0, y: 115.0 / 164.0))
+                        .offset(x: leftLift * 0.9 - bendEnv * 0.5, y: -leftLift * 1.8 - bendEnv * 1.0)
+                        .rotationEffect(.degrees(Double(-leftLift) * 2.8 + Double(bendEnv) * 1.8), anchor: UnitPoint(x: 51.0 / 120.0, y: 115.0 / 164.0))
                     lowerLegView(isLeft: false, kneeY: 115.0, footY: 152.0)
-                        .offset(x: -rightLift * 1.9 + bendEnv * 0.6, y: -rightLift * 4.6 - bendEnv * 1.2)
-                        .rotationEffect(.degrees(Double(rightLift) * 6.8 - Double(bendEnv) * 2.0), anchor: UnitPoint(x: 69.0 / 120.0, y: 115.0 / 164.0))
+                        .offset(x: -rightLift * 0.9 + bendEnv * 0.5, y: -rightLift * 1.8 - bendEnv * 1.0)
+                        .rotationEffect(.degrees(Double(rightLift) * 2.8 - Double(bendEnv) * 1.8), anchor: UnitPoint(x: 69.0 / 120.0, y: 115.0 / 164.0))
                 }
                 .compositingGroup().opacity(0.62)
 
@@ -12529,8 +12631,8 @@ private struct AnklePoolStandoutSceneView: View {
                 .opacity(ya.upOpacity)
 
                 snugPooledPantsView(yTop: 137.8, showButton: true)
-                    .offset(x: -waddle * 2.1, y: ya.poolBounceY - abs(waddle) * 1.7)
-                    .rotationEffect(.degrees(Double(-waddle) * 4.8), anchor: UnitPoint(x: 0.5, y: 146.0 / 164.0))
+                    .offset(x: -waddle * 1.5, y: ya.poolBounceY - abs(waddle) * 0.9)
+                    .rotationEffect(.degrees(Double(-waddle) * 3.2), anchor: UnitPoint(x: 0.5, y: 146.0 / 164.0))
                     .opacity(ya.poolOpacity)
 
                 // Upper body hinges forward at waist (60, 76) to visibly bend over while pulling pants down
@@ -12612,14 +12714,14 @@ private struct AnklePoolStandoutSceneView: View {
                     }
                     .compositingGroup().opacity(0.62)
                 }
-                .scaleEffect(x: 1.0 + bendEnv * 0.08 - recoilPop * 0.03, y: 1.0 - bendEnv * 0.25 + recoilPop * 0.05, anchor: UnitPoint(x: 0.5, y: 76.0 / 164.0))
-                .offset(x: -bendEnv * 2.8 + recoilPop * 1.2 + waddle * 1.2, y: bendEnv * 19.5 - recoilPop * 3.2 - abs(waddle) * 0.8)
-                .rotationEffect(.degrees(Double(-bendEnv * 8.8 + recoilPop * 2.6) + Double(waddle) * 3.2), anchor: UnitPoint(x: 0.5, y: 76.0 / 164.0))
+                .scaleEffect(x: 1.0 + bendEnv * 0.08 - recoilPop * 0.03, y: 1.0 - bendEnv * 0.25 + recoilPop * 0.04, anchor: UnitPoint(x: 0.5, y: 76.0 / 164.0))
+                .offset(x: -bendEnv * 2.8 + recoilPop * 1.0 + waddle * 0.8, y: bendEnv * 19.5 - recoilPop * 2.8 - abs(waddle) * 0.4)
+                .rotationEffect(.degrees(Double(-bendEnv * 8.8 + recoilPop * 2.4) + Double(waddle) * 2.1), anchor: UnitPoint(x: 0.5, y: 76.0 / 164.0))
             }
-            .offset(x: bodyX + waddle * 4.8 - bendEnv * 1.2, y: ya.startleJump + pullDipY - abs(waddle) * 2.1)
-            .rotationEffect(.degrees(Double(waddle) * 6.2 - Double(bendEnv) * 1.8), anchor: UnitPoint(x: 54.0 / 120.0, y: 148.0 / 164.0))
+            .offset(x: bodyX + waddle * 3.0 - bendEnv * 1.2, y: ya.startleJump + pullDipY - abs(waddle) * 0.85)
+            .rotationEffect(.degrees(Double(waddle) * 4.4 - Double(bendEnv) * 1.8), anchor: UnitPoint(x: 0.5, y: 148.0 / 164.0))
 
-            Path { p in p.move(to: CGPoint(x: 92, y: 45)); p.addLine(to: CGPoint(x: 76, y: 45)) }
+            Path { p in p.move(to: CGPoint(x: 97, y: 45)); p.addLine(to: CGPoint(x: 82, y: 45)) }
                 .stroke(pink.opacity(0.68 * gunIn), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [3, 3]))
 
             ZStack {
@@ -12641,7 +12743,7 @@ private struct AnklePoolStandoutSceneView: View {
                     .overlay(RoundedRectangle(cornerRadius: 2.2).stroke(Color.white.opacity(0.85), lineWidth: 1.35))
                     .frame(width: 11, height: 8.5).position(x: 113.5, y: 53.0)
             }
-            .offset(x: gunShiftX)
+            .offset(x: gunShiftX + 5.0)
             .opacity(0.3 + 0.7 * gunIn)
 
             Image(systemName: "sparkle").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
@@ -13015,7 +13117,7 @@ private struct AnklePoolStandoutSceneView: View {
         let leftStep = max(0, CGFloat(sin(walkPhase))) * CGFloat(walkEnv)
         let rightStep = max(0, CGFloat(-sin(walkPhase))) * CGFloat(walkEnv)
         let kneeQuiver = CGFloat(sin((t / 0.44) * .pi * 2.0)) * 0.35 * CGFloat(tiedEnv)
-        let bustBounce = CGFloat(-abs(sin((t / 0.46) * .pi * 2.0))) * 2.2
+        let bustBounce = CGFloat(-abs(sin((t / 0.92) * .pi * 2.0))) * 0.65
         let hairSway = sin((t / 0.72) * .pi * 2.0) * 1.5
         let normalOp = max(0.0, 1.0 - midArmEnv - tiedEnv)
         let headVisibleOp = 1.0 - tiedEnv
@@ -13045,6 +13147,10 @@ private struct AnklePoolStandoutSceneView: View {
                 .stroke(Color(white: 0.90), style: StrokeStyle(lineWidth: 1.25, lineCap: .round))
                 Ellipse().fill(pink).frame(width: 3.2, height: 4.0).position(x: 60, y: 27.8)
                     .opacity(midArmEnv)
+                Ellipse().fill(Color(red: 148.0 / 255.0, green: 228.0 / 255.0, blue: 1.0).opacity(0.88))
+                    .frame(width: 2.4, height: 2.2).position(x: 57.2, y: 23.8).opacity(midArmEnv)
+                Ellipse().fill(Color(red: 148.0 / 255.0, green: 228.0 / 255.0, blue: 1.0).opacity(0.88))
+                    .frame(width: 2.4, height: 2.2).position(x: 62.8, y: 23.8).opacity(midArmEnv)
             }
             .opacity(headVisibleOp)
 
@@ -13645,14 +13751,14 @@ private struct AnklePoolStandoutSceneView: View {
     }
 
     private func twerkBlockBackdrop(t: Double) -> some View {
-        let crowdBobL = CGFloat(-abs(sin(t * 7.5))) * 2.4
-        let crowdBobR = CGFloat(-abs(sin(t * 7.5 + 1.4))) * 2.4
+        let crowdBobL = CGFloat(-abs(sin(t * 13.0))) * 3.8
+        let crowdBobR = CGFloat(-abs(sin(t * 12.2 + 1.4))) * 3.8
         let winCoords: [(Double, Double)] = [(5.0, 22.0), (16.5, 25.0), (5.0, 42.0), (16.5, 45.0), (95.0, 26.0), (106.5, 23.0), (95.0, 46.0)]
 
         return ZStack {
             Path { p in
-                p.move(to: CGPoint(x: 44, y: 6)); p.addLine(to: CGPoint(x: 64, y: 6))
-                p.addLine(to: CGPoint(x: 84, y: 156)); p.addLine(to: CGPoint(x: 24, y: 156)); p.closeSubpath()
+                p.move(to: CGPoint(x: 50, y: 6)); p.addLine(to: CGPoint(x: 70, y: 6))
+                p.addLine(to: CGPoint(x: 90, y: 156)); p.addLine(to: CGPoint(x: 30, y: 156)); p.closeSubpath()
             }
             .fill(pink.opacity(0.20))
 
@@ -13765,7 +13871,7 @@ private struct AnklePoolStandoutSceneView: View {
                 .position(x: 79.0 + CGFloat(sw2 * 7.0), y: 26.0 + CGFloat(sw2 * 10.0))
                 .opacity(sin(sw2 * .pi))
         }
-        .offset(x: -6.0)
+        .offset(x: 0.0)
     }
 
     private func twerkLegsAndPool(bounce: CGFloat, side: CGFloat) -> some View {
@@ -14022,7 +14128,7 @@ private struct AnklePoolStandoutSceneView: View {
         }
 
         return ZStack {
-            Path { p in p.move(to: CGPoint(x: 92, y: 45)); p.addLine(to: CGPoint(x: 77, y: 45)) }
+            Path { p in p.move(to: CGPoint(x: 97, y: 45)); p.addLine(to: CGPoint(x: 83, y: 45)) }
                 .stroke(pink.opacity(0.65 + 0.30 * abs(sin(gunPhase))), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [3, 3]))
 
             ZStack {
@@ -14037,7 +14143,7 @@ private struct AnklePoolStandoutSceneView: View {
                     .overlay(RoundedRectangle(cornerRadius: 2.2).stroke(Color.white.opacity(0.85), lineWidth: 1.35))
                     .frame(width: 11, height: 8.5).position(x: 113.5, y: 53.0)
             }
-            .offset(x: gunJab)
+            .offset(x: gunJab + 5.0)
             .rotationEffect(.degrees(gunTilt), anchor: UnitPoint(x: 116.0 / 120.0, y: 48.0 / 164.0))
 
             Text("HA").font(.system(size: 6.2, weight: .black, design: .rounded)).foregroundStyle(pink)
