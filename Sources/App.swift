@@ -7891,7 +7891,11 @@ private struct LockerHallwaySceneView: View {
             p.move(to: CGPoint(x: 74.0, y: 62.6)); p.addLine(to: CGPoint(x: 70.8, y: 60.0))
             p.addLine(to: CGPoint(x: 69.9, y: 62.1)); p.addLine(to: CGPoint(x: 72.8, y: 64.5)); p.closeSubpath()
         }
-        return ZStack {
+        let yankJiggle: CGFloat = (ph.cycle > 0.13 && ph.cycle < 0.27)
+            ? CGFloat(sin(((ph.cycle - 0.13) / 0.14) * .pi * 2.0)) * 2.1
+            : 0.0
+        let stepJiggle = -abs(CGFloat(sin(ph.waddlePhase * 2.0))) * 1.4 * ph.waddleEnv
+        let braJiggleY = yankJiggle + stepJiggle        return ZStack {
             Path { p in
                 p.move(to: CGPoint(x: 50.4, y: 35.2)); p.addLine(to: CGPoint(x: 51.0, y: 44.6))
                 p.move(to: CGPoint(x: 69.6, y: 35.2)); p.addLine(to: CGPoint(x: 69.0, y: 44.6))
@@ -7960,6 +7964,8 @@ private struct LockerHallwaySceneView: View {
             p.addCurve(to: CGPoint(x: 44.5, y: 136.5), control1: CGPoint(x: 41.4, y: 146.5), control2: CGPoint(x: 41.8, y: 140.4))
             p.closeSubpath()
         }
+        .scaleEffect(x: 1.0 - braJiggleY * 0.025, y: 1.0 + braJiggleY * 0.034, anchor: UnitPoint(x: 0.5, y: 50.0 / 164.0))
+        .offset(x: -sway * 0.85, y: braJiggleY)
     }
 
     private func animatedPantsAndPool(phase ph: LockerHallwayPhase, sway: CGFloat) -> some View {
@@ -9158,22 +9164,44 @@ private struct AirplaneChallengeSceneView: View {
                 }
                 .stroke(Color.white, style: StrokeStyle(lineWidth: 2.05, lineCap: .round))
 
-                Path { p in
-                    p.move(to: CGPoint(x: 45.6, y: 42.2)); p.addCurve(to: CGPoint(x: 59.0, y: 52.8), control1: CGPoint(x: 37.8, y: 55.2), control2: CGPoint(x: 50.6, y: 64.2))
-                    p.move(to: CGPoint(x: 74.4, y: 42.2)); p.addCurve(to: CGPoint(x: 61.0, y: 52.8), control1: CGPoint(x: 82.2, y: 55.2), control2: CGPoint(x: 69.4, y: 64.2))
-                }
-                .stroke(Color.white, style: StrokeStyle(lineWidth: 2.05, lineCap: .round))
+                let bustPhase = (pose.struggleCycle * 2.0) * .pi * 2.0
+                let bustJiggleY = CGFloat(-abs(sin(bustPhase))) * 1.8 - pose.bodyJoltY * 0.45
+                let bustJiggleX = -pose.hipShiftX * 0.45
+                let bustSX = CGFloat(1.0) - bustJiggleY * 0.026
+                let bustSY = CGFloat(1.0) + bustJiggleY * 0.034
+                let bustDeg = -pose.hipAngle * 0.45
 
-                Circle().fill(pink).frame(width: 4.0, height: 4.0).position(x: 48.8, y: 54.2)
-                Circle().fill(pink).frame(width: 4.0, height: 4.0).position(x: 71.2, y: 54.2)
+                ZStack {
+                    Path { p in
+                        p.move(to: CGPoint(x: 45.6, y: 42.2)); p.addCurve(to: CGPoint(x: 59.0, y: 52.8), control1: CGPoint(x: 37.8, y: 55.2), control2: CGPoint(x: 50.6, y: 64.2))
+                        p.move(to: CGPoint(x: 74.4, y: 42.2)); p.addCurve(to: CGPoint(x: 61.0, y: 52.8), control1: CGPoint(x: 82.2, y: 55.2), control2: CGPoint(x: 69.4, y: 64.2))
+                    }
+                    .stroke(Color.white, style: StrokeStyle(lineWidth: 2.05, lineCap: .round))
+
+                    Circle().fill(pink).frame(width: 4.0, height: 4.0).position(x: 48.8, y: 54.2)
+                    Circle().fill(pink).frame(width: 4.0, height: 4.0).position(x: 71.2, y: 54.2)
+                }
+                .scaleEffect(x: bustSX, y: bustSY, anchor: UnitPoint(x: 0.5, y: 48.0 / 164.0))
+                .rotationEffect(.degrees(bustDeg), anchor: UnitPoint(x: 0.5, y: 48.0 / 164.0))
+                .offset(x: bustJiggleX, y: bustJiggleY)
                 Circle().fill(Color.white).frame(width: 2.3, height: 2.3).position(x: 60, y: 71.0)
             }
             .compositingGroup()
             .opacity(0.46)
 
-            // Cheek blush & optional shirt overlay (move locked with upper torso!)
+            let topPhase = (pose.struggleCycle * 2.0) * .pi * 2.0
+            let topJiggleY = CGFloat(-abs(sin(topPhase))) * 1.8 - pose.bodyJoltY * 0.45
+            let topJiggleX = -pose.hipShiftX * 0.45
+            let topSX = CGFloat(1.0) - topJiggleY * 0.026
+            let topSY = CGFloat(1.0) + topJiggleY * 0.034
+            let topDeg = -pose.hipAngle * 0.45
+
+            // Cheek blush & optional shirt overlay (move locked with upper torso + struggle jiggle!)
             AirplaneBlushView(pink: pink, opacity: pose.blushOpacity)
             AirplaneTopOverlayView(variant: variant, pink: pink)
+                .scaleEffect(x: topSX, y: topSY, anchor: UnitPoint(x: 0.5, y: 48.0 / 164.0))
+                .rotationEffect(.degrees(topDeg), anchor: UnitPoint(x: 0.5, y: 48.0 / 164.0))
+                .offset(x: topJiggleX, y: topJiggleY)
 
             // Wrist ties + strain arcs
             Path { p in
@@ -9617,7 +9645,10 @@ private struct AnklePoolStandoutSceneView: View {
                 ZStack {
                     elevatorFigureSilhouette
                     cheekBlushView(y: 26.4, opacity: ya.blushOpacity)
-                    skimpyBraView(yShift: 0)
+                    let hBraJiggle = -abs(sway) * 1.5 * ya.afterEnv + ya.startleJump * 0.65
+                skimpyBraView(yShift: 0)
+                    .scaleEffect(x: 1.0 - hBraJiggle * 0.025, y: 1.0 + hBraJiggle * 0.034, anchor: UnitPoint(x: 0.5, y: 50.0 / 164.0))
+                    .offset(x: -sway * 0.85, y: hBraJiggle)
                     elevatorCuffs
                     pantsAndHandsView(ya, sway: squirm, yShift: 0, poolYShift: 0, isRear: false)
                 }
@@ -11033,7 +11064,10 @@ private struct AnklePoolStandoutSceneView: View {
                 .compositingGroup().opacity(0.54)
 
                 cheekBlushView(y: 33.0, opacity: ya.blushOpacity)
+                let wBraJiggle = -abs(sway) * 1.5 * ya.afterEnv + ya.startleJump * 0.65
                 skimpyBraView(yShift: 4.5)
+                    .scaleEffect(x: 1.0 - wBraJiggle * 0.025, y: 1.0 + wBraJiggle * 0.034, anchor: UnitPoint(x: 0.5, y: 53.0 / 164.0))
+                    .offset(x: sway * 0.85, y: wBraJiggle)
                 pantsAndHandsView(ya, sway: sway, yShift: 0.5, poolYShift: 0, isRear: false)
             }
             .offset(x: -sway * 2.2, y: ya.startleJump - abs(sway) * 0.6)
@@ -11271,7 +11305,10 @@ private struct AnklePoolStandoutSceneView: View {
                 Circle().stroke(pink, lineWidth: 1.2).frame(width: 4.4, height: 4.4).position(x: 53.2, y: 28.2)
                 Circle().stroke(pink, lineWidth: 1.2).frame(width: 4.4, height: 4.4).position(x: 66.8, y: 28.2)
                 cheekBlushView(y: 26.2, opacity: ya.blushOpacity)
+                let hBraJiggle = -abs(sway) * 1.5 * ya.afterEnv + ya.startleJump * 0.65
                 skimpyBraView(yShift: 0)
+                    .scaleEffect(x: 1.0 - hBraJiggle * 0.025, y: 1.0 + hBraJiggle * 0.034, anchor: UnitPoint(x: 0.5, y: 50.0 / 164.0))
+                    .offset(x: -sway * 0.85, y: hBraJiggle)
 
                 ZStack {
                     frontPants.fill(darkFill.opacity(0.94))
@@ -11707,7 +11744,7 @@ private struct AnklePoolStandoutSceneView: View {
         let rightStep = max(0, CGFloat(-sin(walkPhase)))
         let stepAmp = CGFloat(2.8 + 2.0 * tiedEnv)
         let stepDeg = 3.2 + 4.0 * tiedEnv
-        let bustBounce = CGFloat(-abs(sin((t / 0.46) * .pi * 2.0))) * 1.7
+        let bustBounce = CGFloat(-abs(sin((t / 0.46) * .pi * 2.0))) * 2.3
         let normalOp = max(0.0, 1.0 - midArmEnv - tiedEnv)
 
         return ZStack {
@@ -12061,7 +12098,7 @@ private struct AnklePoolStandoutSceneView: View {
     private func bwBodyAndArms(t: Double, waddlePhase: Double, stumbleEnv: Double) -> some View {
         let leftStep = max(0, CGFloat(sin(waddlePhase)))
         let rightStep = max(0, CGFloat(-sin(waddlePhase)))
-        let bustBounce = CGFloat(-abs(sin((t / 0.48) * .pi * 2.0))) * 1.6
+        let bustBounce = CGFloat(-abs(sin((t / 0.48) * .pi * 2.0))) * 2.2
         let armPhase = (t / 1.20) * .pi * 2.0
         let armSweep = cos(armPhase)
         let armDeg = -armSweep * 8.5
@@ -12804,7 +12841,10 @@ private struct AnklePoolStandoutSceneView: View {
                 .compositingGroup().opacity(0.54)
 
                 cheekBlushView(y: 26.4, opacity: ya.blushOpacity)
+                let hBraJiggle = -abs(sway) * 1.5 * ya.afterEnv + ya.startleJump * 0.65
                 skimpyBraView(yShift: 0)
+                    .scaleEffect(x: 1.0 - hBraJiggle * 0.025, y: 1.0 + hBraJiggle * 0.034, anchor: UnitPoint(x: 0.5, y: 50.0 / 164.0))
+                    .offset(x: -sway * 0.85, y: hBraJiggle)
                 pantsAndHandsView(ya, sway: sway, yShift: -1, poolYShift: -2, isRear: false)
             }
             .offset(x: -sway * 2.0, y: ya.startleJump - abs(sway) * 0.9)
@@ -12886,14 +12926,14 @@ private struct PantsPullLoadingView: View {
         var isMainAnimation: Bool {
             switch self {
             case .airplane, .airplaneCropTop, .airplaneSweater, .airplaneTShirt, .airplaneBra,
-                 .lockerHallway, .treadmillShuffle, .waitressTray, .cartPush, .afroHoldup, .afroTwerk, .streetDressTie, .blindfoldWaddle:
+                 .lockerHallway, .treadmillShuffle, .waitressTray, .afroHoldup, .afroTwerk, .streetDressTie, .blindfoldWaddle:
                 return true
             default:
                 return false
             }
         }
         var isFullBleed: Bool {
-            isMainAnimation
+            isMainAnimation || self == .cartPush
         }
         var isWidescreen: Bool {
             isAirplaneVariant
