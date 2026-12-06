@@ -2274,7 +2274,9 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
            let targetHost = targetURL.host?.lowercased(),
            targetHost != currentHost {
             DispatchQueue.main.async {
-                self.inAppBrowserItem = InAppBrowserItem(url: targetURL)
+                openURLInFirefox(targetURL) {
+                    self.inAppBrowserItem = InAppBrowserItem(url: targetURL)
+                }
             }
             decisionHandler(.cancel)
             return
@@ -2337,7 +2339,9 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             webView.load(navigationAction.request)
         } else if scheme == "http" || scheme == "https" {
             DispatchQueue.main.async {
-                self.inAppBrowserItem = InAppBrowserItem(url: targetURL)
+                openURLInFirefox(targetURL) {
+                    self.inAppBrowserItem = InAppBrowserItem(url: targetURL)
+                }
             }
         } else {
             UIApplication.shared.open(targetURL, options: [:], completionHandler: nil)
@@ -2608,6 +2612,19 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
     }
 }
 
+private func openURLInFirefox(_ url: URL, fallback: (() -> Void)? = nil) {
+    let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+    if let encoded = url.absoluteString.addingPercentEncoding(withAllowedCharacters: allowed),
+       let ffURL = URL(string: "firefox://open-url?url=\(encoded)"),
+       UIApplication.shared.canOpenURL(ffURL) {
+        UIApplication.shared.open(ffURL, options: [:], completionHandler: nil)
+    } else if let fallback = fallback {
+        fallback()
+    } else {
+        UIApplication.shared.open(url, options: [:], completionHandler: nil)
+    }
+}
+
 struct InAppBrowserSheet: View {
     let initialURL: URL
     let matchFirefoxUA: Bool
@@ -2639,14 +2656,7 @@ struct InAppBrowserSheet: View {
     }
 
     private func openInFirefox() {
-        let raw = browser.currentURL.absoluteString
-        if let encoded = raw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-           let ffURL = URL(string: "firefox://open-url?url=\(encoded)"),
-           UIApplication.shared.canOpenURL(ffURL) {
-            UIApplication.shared.open(ffURL, options: [:], completionHandler: nil)
-        } else {
-            UIApplication.shared.open(browser.currentURL, options: [:], completionHandler: nil)
-        }
+        openURLInFirefox(browser.currentURL)
     }
 
     var body: some View {
