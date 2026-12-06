@@ -12483,59 +12483,88 @@ private struct AnklePoolStandoutSceneView: View {
     }
 
     private func afroHoldupScene(t: Double) -> some View {
-        let c = (t.truncatingRemainder(dividingBy: 3.6)) / 3.6
-        let ya = evaluateYank(cycle: c, start: 0.15)
-        let waddle = CGFloat(sin(c * .pi * 6.0)) * ya.afterEnv
+        let c = (t.truncatingRemainder(dividingBy: 4.2)) / 4.2
+        let ya = evaluateYank(cycle: c, start: 0.13)
+        let bendDown = CGFloat(smooth01(0.07, 0.27, c))
+        let standUp = CGFloat(smooth01(0.35, 0.42, c))
+        let bendEnv = bendDown * (1.0 - standUp)
+        let recoilPop = CGFloat(smooth01(0.38, 0.42, c) * (1.0 - smooth01(0.42, 0.48, c)))
+        let afterWaddleEnv = CGFloat(smooth01(0.43, 0.48, c) * (1.0 - smooth01(0.92, 0.96, c)))
+        let waddle = CGFloat(sin(c * .pi * 6.0)) * afterWaddleEnv
         let leftLift = max(0, -waddle)
         let rightLift = max(0, waddle)
-        let gunIn = smooth01(0.0, 0.08, c) * (1.0 - smooth01(0.88, 0.96, c))
-        let gunShiftX = CGFloat((1.0 - gunIn) * 14.0) - CGFloat(smooth01(0.15, 0.21, c) * (1.0 - smooth01(0.21, 0.28, c)) * 2.5)
-        let bendEnv = CGFloat(smooth01(0.09, 0.22, c) * (1.0 - smooth01(0.22, 0.28, c)))
-        let recoilPop = CGFloat(smooth01(0.25, 0.285, c) * (1.0 - smooth01(0.285, 0.34, c)))
-        let pullDipY = bendEnv * 4.4 - recoilPop * 3.2
-        let f1 = (c > 0.22 && c < 0.37) ? sin(((c - 0.22) / 0.15) * .pi) : ((c > 0.56 && c < 0.71) ? sin(((c - 0.56) / 0.15) * .pi) : 0.0)
-        let f2 = (c > 0.36 && c < 0.51) ? sin(((c - 0.36) / 0.15) * .pi) : ((c > 0.70 && c < 0.85) ? sin(((c - 0.70) / 0.15) * .pi) : 0.0)
-        let f3 = (c > 0.28 && c < 0.43) ? sin(((c - 0.28) / 0.15) * .pi) : ((c > 0.64 && c < 0.79) ? sin(((c - 0.64) / 0.15) * .pi) : 0.0)
+        let gunIn = smooth01(0.0, 0.07, c) * (1.0 - smooth01(0.90, 0.96, c))
+        let gunShiftX = CGFloat((1.0 - gunIn) * 14.0) - CGFloat(smooth01(0.20, 0.26, c) * (1.0 - smooth01(0.26, 0.34, c)) * 2.5)
+        let pullDipY = bendEnv * 3.2 - recoilPop * 2.8
+        let backArchOp = smooth01(0.14, 0.20, c) * (1.0 - smooth01(0.35, 0.40, c))
+        let pantsYank = CGFloat(smooth01(0.12, 0.27, c) * (1.0 - smooth01(0.95, 0.99, c)))
+        let pantsUpOp = (1.0 - smooth01(0.27, 0.31, c)) + smooth01(0.95, 0.99, c)
+        let poolOp = smooth01(0.24, 0.28, c) * (1.0 - smooth01(0.92, 0.97, c))
+        let poolBounceY = CGFloat((c > 0.25 && c < 0.32) ? sin(((c - 0.25) / 0.07) * .pi) * 2.2 : 0.0)
+        let blushOp = smooth01(0.22, 0.30, c) * (1.0 - smooth01(0.90, 0.96, c))
+        let exposeOp = smooth01(0.24, 0.32, c) * (1.0 - smooth01(0.90, 0.96, c))
+        let f1 = (c > 0.28 && c < 0.43) ? sin(((c - 0.28) / 0.15) * .pi) : ((c > 0.62 && c < 0.77) ? sin(((c - 0.62) / 0.15) * .pi) : 0.0)
+        let f2 = (c > 0.42 && c < 0.57) ? sin(((c - 0.42) / 0.15) * .pi) : ((c > 0.76 && c < 0.91) ? sin(((c - 0.76) / 0.15) * .pi) : 0.0)
+        let f3 = (c > 0.34 && c < 0.49) ? sin(((c - 0.34) / 0.15) * .pi) : ((c > 0.70 && c < 0.85) ? sin(((c - 0.70) / 0.15) * .pi) : 0.0)
         let bodyX: CGFloat = 0.0
         let handTrembleX = waddle * 1.2
         let handTrembleY = -abs(waddle) * 0.9
         let swL = (t.truncatingRemainder(dividingBy: 1.35)) / 1.35
         let swR = ((t + 0.65).truncatingRemainder(dividingBy: 1.45)) / 1.45
 
+        let torsoSY: CGFloat = 1.0 - bendEnv * 1.60 + recoilPop * 0.04
+        let torsoSX: CGFloat = 1.0 + bendEnv * 0.12 - recoilPop * 0.03
+        let headX: CGFloat = -bendEnv * 1.8 + recoilPop * 0.8 + waddle * 1.0
+        let headY: CGFloat = bendEnv * 68.0 - recoilPop * 3.2 - abs(waddle) * 0.5
+        let headScale: CGFloat = 1.0 + bendEnv * 0.16 - recoilPop * 0.03
+        let headDeg = Double(-bendEnv * 7.8 + recoilPop * 3.2) + Double(waddle) * 2.4
+
+        let lShoulder = evalArmKey([
+            (0.00, CGPoint(x: 47.2, y: 37.8)), (0.07, CGPoint(x: 47.2, y: 37.8)),
+            (0.12, CGPoint(x: 45.7, y: 50.2)), (0.19, CGPoint(x: 44.1, y: 71.2)),
+            (0.27, CGPoint(x: 42.9, y: 95.2)), (0.35, CGPoint(x: 42.7, y: 96.3)),
+            (0.42, CGPoint(x: 49.5, y: 33.5)), (0.47, CGPoint(x: 47.2, y: 37.8)),
+            (1.00, CGPoint(x: 47.2, y: 37.8))
+        ], at: c)
         let lElbow = evalArmKey([
-            (0.00, CGPoint(x: 34.4, y: 46.8)), (0.08, CGPoint(x: 34.4, y: 46.8)),
-            (0.115, CGPoint(x: 37.8, y: 50.6)), (0.15, CGPoint(x: 41.6, y: 53.0)),
-            (0.22, CGPoint(x: 42.6, y: 54.0)), (0.275, CGPoint(x: 33.2, y: 45.0)),
-            (0.33, CGPoint(x: 34.4, y: 46.8)), (1.00, CGPoint(x: 34.4, y: 46.8))
+            (0.00, CGPoint(x: 34.4, y: 46.8)), (0.07, CGPoint(x: 34.4, y: 46.8)),
+            (0.12, CGPoint(x: 37.2, y: 63.3)), (0.19, CGPoint(x: 42.2, y: 86.7)),
+            (0.27, CGPoint(x: 43.8, y: 110.8)), (0.35, CGPoint(x: 43.6, y: 111.9)),
+            (0.42, CGPoint(x: 35.5, y: 40.4)), (0.47, CGPoint(x: 34.4, y: 46.8)),
+            (1.00, CGPoint(x: 34.4, y: 46.8))
         ], at: c)
         let lWrist = evalArmKey([
-            (0.00, CGPoint(x: 35.8, y: 28.8)), (0.08, CGPoint(x: 35.8, y: 28.8)),
-            (0.115, CGPoint(x: 39.2, y: 46.2)), (0.15, CGPoint(x: 43.2, y: 72.0)),
-            (0.22, CGPoint(x: 41.0, y: 80.5)), (0.275, CGPoint(x: 35.2, y: 26.2)),
-            (0.33, CGPoint(x: 35.8, y: 28.8)), (1.00, CGPoint(x: 35.8, y: 28.8))
+            (0.00, CGPoint(x: 35.9, y: 29.2)), (0.07, CGPoint(x: 35.9, y: 29.2)),
+            (0.12, CGPoint(x: 42.5, y: 80.1)), (0.19, CGPoint(x: 42.1, y: 104.4)),
+            (0.27, CGPoint(x: 40.5, y: 128.2)), (0.35, CGPoint(x: 40.3, y: 129.3)),
+            (0.42, CGPoint(x: 37.5, y: 22.9)), (0.47, CGPoint(x: 35.9, y: 29.2)),
+            (1.00, CGPoint(x: 35.9, y: 29.2))
         ], at: c)
         let lPalm = evalArmKey([
-            (0.00, CGPoint(x: 36.2, y: 25.4)), (0.08, CGPoint(x: 36.2, y: 25.4)),
-            (0.115, CGPoint(x: 39.8, y: 45.2)), (0.15, CGPoint(x: 43.8, y: 75.5)),
-            (0.22, CGPoint(x: 40.6, y: 84.8)), (0.275, CGPoint(x: 35.7, y: 22.8)),
-            (0.33, CGPoint(x: 36.2, y: 25.4)), (1.00, CGPoint(x: 36.2, y: 25.4))
+            (0.00, CGPoint(x: 36.2, y: 25.4)), (0.07, CGPoint(x: 36.2, y: 25.4)),
+            (0.12, CGPoint(x: 43.8, y: 83.7)), (0.19, CGPoint(x: 42.1, y: 108.2)),
+            (0.27, CGPoint(x: 39.9, y: 132.0)), (0.35, CGPoint(x: 39.7, y: 133.1)),
+            (0.42, CGPoint(x: 37.9, y: 19.1)), (0.47, CGPoint(x: 36.2, y: 25.4)),
+            (1.00, CGPoint(x: 36.2, y: 25.4))
         ], at: c)
+        let lShoulderT = CGPoint(x: lShoulder.x + handTrembleX * 0.3, y: lShoulder.y + handTrembleY * 0.3)
         let lElbowT = CGPoint(x: lElbow.x + handTrembleX * 0.5, y: lElbow.y + handTrembleY * 0.5)
         let lWristT = CGPoint(x: lWrist.x + handTrembleX, y: lWrist.y + handTrembleY)
         let lPalmT  = CGPoint(x: lPalm.x + handTrembleX, y: lPalm.y + handTrembleY)
+        let rShoulderT = CGPoint(x: 120.0 - lShoulder.x + handTrembleX * 0.3, y: lShoulder.y + handTrembleY * 0.3)
         let rElbowT = CGPoint(x: 120.0 - lElbow.x + handTrembleX * 0.5, y: lElbow.y + handTrembleY * 0.5)
         let rWristT = CGPoint(x: 120.0 - lWrist.x + handTrembleX, y: lWrist.y + handTrembleY)
         let rPalmT  = CGPoint(x: 120.0 - lPalm.x + handTrembleX,  y: lPalm.y + handTrembleY)
-        let handUp = (1.0 - smooth01(0.09, 0.13, c)) + smooth01(0.24, 0.28, c)
+        let handUp = (1.0 - smooth01(0.08, 0.12, c)) + smooth01(0.36, 0.42, c)
         let frontPants = fittedPantsPath(isRear: false)
-        let hBraJiggle = -abs(waddle) * 1.0 + bendEnv * 1.2 - recoilPop * 2.0
+        let hBraJiggle = -abs(waddle) * 1.2 + bendEnv * 1.0 - recoilPop * 2.4
 
         return ZStack {
             yankStreaksView(ya)
                 .offset(x: bodyX)
 
             ZStack {
-                // Lower body (hips, thighs, legs) stays planted while upper torso folds forward
+                // Lower body (hips, thighs, legs) stays planted while upper torso folds 115 deg forward
                 ZStack {
                     Path { p in
                         p.move(to: CGPoint(x: 50.4, y: 67.5))
@@ -12557,11 +12586,11 @@ private struct AnklePoolStandoutSceneView: View {
                     .stroke(Color(white: 0.90), style: StrokeStyle(lineWidth: 1.85, lineCap: .round))
 
                     lowerLegView(isLeft: true, kneeY: 115.0, footY: 152.0)
-                        .offset(x: leftLift * 0.9 - bendEnv * 0.5, y: -leftLift * 1.8 - bendEnv * 1.0)
-                        .rotationEffect(.degrees(Double(-leftLift) * 2.8 + Double(bendEnv) * 1.8), anchor: UnitPoint(x: 51.0 / 120.0, y: 115.0 / 164.0))
+                        .offset(x: leftLift * 0.9 - bendEnv * 0.8, y: -leftLift * 1.8 - bendEnv * 1.4)
+                        .rotationEffect(.degrees(Double(-leftLift) * 2.8 + Double(bendEnv) * 2.4), anchor: UnitPoint(x: 51.0 / 120.0, y: 115.0 / 164.0))
                     lowerLegView(isLeft: false, kneeY: 115.0, footY: 152.0)
-                        .offset(x: -rightLift * 0.9 + bendEnv * 0.5, y: -rightLift * 1.8 - bendEnv * 1.0)
-                        .rotationEffect(.degrees(Double(rightLift) * 2.8 - Double(bendEnv) * 1.8), anchor: UnitPoint(x: 69.0 / 120.0, y: 115.0 / 164.0))
+                        .offset(x: -rightLift * 0.9 + bendEnv * 0.8, y: -rightLift * 1.8 - bendEnv * 1.4)
+                        .rotationEffect(.degrees(Double(rightLift) * 2.8 - Double(bendEnv) * 2.4), anchor: UnitPoint(x: 69.0 / 120.0, y: 115.0 / 164.0))
                 }
                 .compositingGroup().opacity(0.62)
 
@@ -12590,16 +12619,36 @@ private struct AnklePoolStandoutSceneView: View {
                     Circle().fill(Color.white).frame(width: 2.9, height: 2.9).position(x: 60, y: 79.2)
                 }
                 .frame(width: 120, height: 164)
-                .scaleEffect(x: 1.0 - ya.yank * 0.12, y: 1.0 - ya.yank * 0.74, anchor: UnitPoint(x: 0.5, y: 144.0 / 164.0))
-                .offset(y: ya.yank * 12.0)
-                .opacity(ya.upOpacity)
+                .scaleEffect(x: 1.0 - pantsYank * 0.12, y: 1.0 - pantsYank * 0.76, anchor: UnitPoint(x: 0.5, y: 144.0 / 164.0))
+                .offset(y: pantsYank * 12.0)
+                .opacity(pantsUpOp)
 
                 snugPooledPantsView(yTop: 137.8, showButton: true)
-                    .offset(x: -waddle * 1.5, y: ya.poolBounceY - abs(waddle) * 0.9)
+                    .offset(x: -waddle * 1.5, y: poolBounceY - abs(waddle) * 0.9)
                     .rotationEffect(.degrees(Double(-waddle) * 3.2), anchor: UnitPoint(x: 0.5, y: 146.0 / 164.0))
-                    .opacity(ya.poolOpacity)
+                    .opacity(poolOp)
 
-                // Upper body hinges forward at waist (60, 76) to visibly bend over while pulling pants down
+                // Arched back contour visible during deep 115-deg forward fold
+                ZStack {
+                    let backArch = Path { p in
+                        p.move(to: CGPoint(x: 46.5, y: 72.5))
+                        p.addCurve(to: CGPoint(x: 73.5, y: 72.5), control1: CGPoint(x: 46.5, y: 64.5), control2: CGPoint(x: 73.5, y: 64.5))
+                        p.addCurve(to: CGPoint(x: 72.8, y: 97.5), control1: CGPoint(x: 76.0, y: 80.5), control2: CGPoint(x: 76.5, y: 91.5))
+                        p.addQuadCurve(to: CGPoint(x: 47.2, y: 97.5), control: CGPoint(x: 60.0, y: 100.5))
+                        p.addCurve(to: CGPoint(x: 46.5, y: 72.5), control1: CGPoint(x: 43.5, y: 91.5), control2: CGPoint(x: 44.0, y: 80.5))
+                        p.closeSubpath()
+                    }
+                    backArch.fill(darkFill.opacity(0.94))
+                    backArch.stroke(Color.white.opacity(0.62), style: StrokeStyle(lineWidth: 1.9, lineCap: .round, lineJoin: .round))
+                    Path { p in
+                        p.move(to: CGPoint(x: 52.5, y: 72.5)); p.addQuadCurve(to: CGPoint(x: 67.5, y: 72.5), control: CGPoint(x: 60.0, y: 76.0))
+                        p.move(to: CGPoint(x: 60.0, y: 74.0)); p.addLine(to: CGPoint(x: 60.0, y: 88.0))
+                    }
+                    .stroke(Color.white.opacity(0.28), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
+                }
+                .opacity(backArchOp)
+
+                // Hinged torso & bra folding directly over the waist crease (60, 72)
                 ZStack {
                     ZStack {
                         Path { p in
@@ -12615,6 +12664,33 @@ private struct AnklePoolStandoutSceneView: View {
                         }
                         .fill(darkFill.opacity(0.92))
 
+                        Path { p in
+                            p.move(to: CGPoint(x: 57.2, y: 31.6))
+                            p.addCurve(to: CGPoint(x: 47.0, y: 36.2), control1: CGPoint(x: 55.2, y: 34.4), control2: CGPoint(x: 51.6, y: 35.6))
+                            p.move(to: CGPoint(x: 47.0, y: 43.2))
+                            p.addCurve(to: CGPoint(x: 50.4, y: 69.5), control1: CGPoint(x: 47.8, y: 51.6), control2: CGPoint(x: 50.6, y: 60.2))
+                            p.move(to: CGPoint(x: 62.8, y: 31.6))
+                            p.addCurve(to: CGPoint(x: 73.0, y: 36.2), control1: CGPoint(x: 64.8, y: 34.4), control2: CGPoint(x: 68.4, y: 35.6))
+                            p.move(to: CGPoint(x: 73.0, y: 43.2))
+                            p.addCurve(to: CGPoint(x: 69.6, y: 69.5), control1: CGPoint(x: 72.2, y: 51.6), control2: CGPoint(x: 69.4, y: 60.2))
+                        }
+                        .stroke(Color.white, style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
+
+                        Circle().fill(Color.white).frame(width: 2.3, height: 2.3).position(x: 60, y: 69.8)
+                    }
+                    .compositingGroup().opacity(0.62)
+
+                    skimpyBraView(yShift: 0)
+                        .scaleEffect(x: 1.0 - hBraJiggle * 0.022, y: 1.0 + hBraJiggle * 0.032, anchor: UnitPoint(x: 0.5, y: 50.0 / 164.0))
+                        .offset(x: -waddle * 1.0, y: hBraJiggle)
+                }
+                .scaleEffect(x: torsoSX, y: torsoSY, anchor: UnitPoint(x: 0.5, y: 72.0 / 164.0))
+                .offset(x: -bendEnv * 0.8 + recoilPop * 0.6 + waddle * 0.7, y: bendEnv * 4.0 - recoilPop * 2.4 - abs(waddle) * 0.4)
+                .rotationEffect(.degrees(Double(-bendEnv * 3.1 + recoilPop * 2.2) + Double(waddle) * 2.0), anchor: UnitPoint(x: 0.5, y: 72.0 / 164.0))
+
+                // Un-squashed Head, Afro, Earrings, Blush & Sweat tracking the 3D forward fold arc
+                ZStack {
+                    ZStack {
                         let afroOuter = Path { p in
                             p.move(to: CGPoint(x: 49.5, y: 27.5))
                             p.addCurve(to: CGPoint(x: 42.5, y: 20.5), control1: CGPoint(x: 43.2, y: 27.4), control2: CGPoint(x: 40.5, y: 24.0))
@@ -12638,52 +12714,36 @@ private struct AnklePoolStandoutSceneView: View {
                             }
                             .stroke(Color(white: 0.85), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
                         }
-                        .scaleEffect(x: 1.0 + bendEnv * 0.08 - recoilPop * 0.07 + abs(waddle) * 0.04, y: 1.0 - bendEnv * 0.09 + recoilPop * 0.09 - abs(waddle) * 0.04, anchor: UnitPoint(x: 0.5, y: 23.0 / 164.0))
-                        .rotationEffect(.degrees(Double(waddle) * 5.5 - Double(bendEnv) * 7.5 + Double(recoilPop) * 4.2), anchor: UnitPoint(x: 0.5, y: 23.0 / 164.0))
+                        .scaleEffect(x: 1.0 + bendEnv * 0.05 - recoilPop * 0.06 + abs(waddle) * 0.03, y: 1.0 - bendEnv * 0.04 + recoilPop * 0.08 - abs(waddle) * 0.03, anchor: UnitPoint(x: 0.5, y: 23.0 / 164.0))
+                        .rotationEffect(.degrees(Double(waddle) * 3.8 - Double(bendEnv) * 3.0 + Double(recoilPop) * 4.0), anchor: UnitPoint(x: 0.5, y: 23.0 / 164.0))
 
-                        Ellipse().fill(darkFill.opacity(0.88)).overlay(Ellipse().stroke(Color.white, lineWidth: 1.9))
+                        Ellipse().fill(darkFill.opacity(0.90)).overlay(Ellipse().stroke(Color.white, lineWidth: 1.9))
                             .frame(width: 10.8, height: 13.8).position(x: 60, y: 24.8)
-
-                        Path { p in
-                            p.move(to: CGPoint(x: 57.2, y: 31.6))
-                            p.addCurve(to: CGPoint(x: 47.0, y: 36.2), control1: CGPoint(x: 55.2, y: 34.4), control2: CGPoint(x: 51.6, y: 35.6))
-                            p.move(to: CGPoint(x: 47.0, y: 43.2))
-                            p.addCurve(to: CGPoint(x: 50.4, y: 69.5), control1: CGPoint(x: 47.8, y: 51.6), control2: CGPoint(x: 50.6, y: 60.2))
-                            p.move(to: CGPoint(x: 62.8, y: 31.6))
-                            p.addCurve(to: CGPoint(x: 73.0, y: 36.2), control1: CGPoint(x: 64.8, y: 34.4), control2: CGPoint(x: 68.4, y: 35.6))
-                            p.move(to: CGPoint(x: 73.0, y: 43.2))
-                            p.addCurve(to: CGPoint(x: 69.6, y: 69.5), control1: CGPoint(x: 72.2, y: 51.6), control2: CGPoint(x: 69.4, y: 60.2))
-                        }
-                        .stroke(Color.white, style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
-
-                        Circle().fill(Color.white).frame(width: 2.3, height: 2.3).position(x: 60, y: 69.8)
                     }
                     .compositingGroup().opacity(0.62)
 
                     Circle().stroke(pink, lineWidth: 1.2).frame(width: 4.4, height: 4.4).position(x: 53.2, y: 28.2)
                     Circle().stroke(pink, lineWidth: 1.2).frame(width: 4.4, height: 4.4).position(x: 66.8, y: 28.2)
-                    cheekBlushView(y: 26.2, opacity: ya.blushOpacity)
-                    Ellipse().fill(pink).frame(width: 2.9, height: 3.6).position(x: 60.0, y: 28.8).opacity(Double(ya.afterEnv))
+                    cheekBlushView(y: 26.2, opacity: blushOp)
+                    Ellipse().fill(pink).frame(width: 2.9, height: 3.6).position(x: 60.0, y: 28.8).opacity(exposeOp)
                     Circle().fill(pink).frame(width: 2.4, height: 3.2)
                         .position(x: 49.5 - CGFloat(swL * 6.0), y: 18.5 + CGFloat(swL * 10.0)).opacity(sin(swL * .pi))
                     Circle().fill(Color.white).frame(width: 2.0, height: 2.8)
                         .position(x: 70.5 + CGFloat(swR * 6.0), y: 19.2 + CGFloat(swR * 10.0)).opacity(sin(swR * .pi))
-                    skimpyBraView(yShift: 0)
-                        .scaleEffect(x: 1.0 - hBraJiggle * 0.022, y: 1.0 + hBraJiggle * 0.032, anchor: UnitPoint(x: 0.5, y: 50.0 / 164.0))
-                        .offset(x: -waddle * 1.2, y: hBraJiggle)
-
-                    ZStack {
-                        sculptedArmView(isLeft: true, shoulder: CGPoint(x: 47.2, y: 37.8), elbow: lElbowT, wrist: lWristT, palm: lPalmT, handUp: handUp)
-                        sculptedArmView(isLeft: false, shoulder: CGPoint(x: 72.8, y: 37.8), elbow: rElbowT, wrist: rWristT, palm: rPalmT, handUp: handUp)
-                    }
-                    .compositingGroup().opacity(0.62)
                 }
-                .scaleEffect(x: 1.0 + bendEnv * 0.08 - recoilPop * 0.03, y: 1.0 - bendEnv * 0.25 + recoilPop * 0.04, anchor: UnitPoint(x: 0.5, y: 76.0 / 164.0))
-                .offset(x: -bendEnv * 2.8 + recoilPop * 1.0 + waddle * 0.8, y: bendEnv * 19.5 - recoilPop * 2.8 - abs(waddle) * 0.4)
-                .rotationEffect(.degrees(Double(-bendEnv * 8.8 + recoilPop * 2.4) + Double(waddle) * 2.1), anchor: UnitPoint(x: 0.5, y: 76.0 / 164.0))
+                .scaleEffect(headScale, anchor: UnitPoint(x: 0.5, y: 24.8 / 164.0))
+                .rotationEffect(.degrees(headDeg), anchor: UnitPoint(x: 0.5, y: 24.8 / 164.0))
+                .offset(x: headX, y: headY)
+
+                // Shoulder-locked sculpted 2-segment arms reaching smoothly all the way to her ankles
+                ZStack {
+                    sculptedArmView(isLeft: true, shoulder: lShoulderT, elbow: lElbowT, wrist: lWristT, palm: lPalmT, handUp: handUp)
+                    sculptedArmView(isLeft: false, shoulder: rShoulderT, elbow: rElbowT, wrist: rWristT, palm: rPalmT, handUp: handUp)
+                }
+                .compositingGroup().opacity(0.62)
             }
-            .offset(x: bodyX + waddle * 3.0 - bendEnv * 1.2, y: ya.startleJump + pullDipY - abs(waddle) * 0.85)
-            .rotationEffect(.degrees(Double(waddle) * 4.4 - Double(bendEnv) * 1.8), anchor: UnitPoint(x: 0.5, y: 148.0 / 164.0))
+            .offset(x: bodyX + waddle * 3.0 - bendEnv * 0.8, y: pullDipY - abs(waddle) * 0.85)
+            .rotationEffect(.degrees(Double(waddle) * 4.4 - Double(bendEnv) * 1.2), anchor: UnitPoint(x: 0.5, y: 148.0 / 164.0))
 
             Path { p in p.move(to: CGPoint(x: 97, y: 45)); p.addLine(to: CGPoint(x: 82, y: 45)) }
                 .stroke(pink.opacity(0.68 * gunIn), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [3, 3]))
