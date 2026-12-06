@@ -13430,22 +13430,46 @@ private struct AnklePoolStandoutSceneView: View {
             p.addCurve(to: CGPoint(x: 44.5, y: 29.0), control1: CGPoint(x: 36.8, y: 41.0), control2: CGPoint(x: 38.5, y: 33.8))
             p.closeSubpath()
         }
-        let hoodPath = Path { p in
-            p.move(to: CGPoint(x: 55.5, y: 11.2))
-            p.addCurve(to: CGPoint(x: 36.8, y: 32.0), control1: CGPoint(x: 43.5, y: 15.5), control2: CGPoint(x: 34.8, y: 23.0))
-            p.addCurve(to: CGPoint(x: 47.8, y: 41.4), control1: CGPoint(x: 38.2, y: 38.2), control2: CGPoint(x: 43.5, y: 40.8))
-            p.addQuadCurve(to: CGPoint(x: 72.2, y: 41.4), control: CGPoint(x: 60.0, y: 38.6))
-            p.addCurve(to: CGPoint(x: 83.2, y: 32.0), control1: CGPoint(x: 76.5, y: 40.8), control2: CGPoint(x: 81.8, y: 38.2))
-            p.addCurve(to: CGPoint(x: 64.5, y: 11.2), control1: CGPoint(x: 85.2, y: 23.0), control2: CGPoint(x: 76.5, y: 15.5))
-            p.closeSubpath()
-        }
         let sw1 = (t.truncatingRemainder(dividingBy: 0.68)) / 0.68
         let sw2 = ((t + 0.34).truncatingRemainder(dividingBy: 0.68)) / 0.68
-        let bulgeL = CGFloat(max(0.0, sin((t / 0.34) * .pi * 2.0))) * -5.8
-        let bulgeR = CGFloat(max(0.0, -sin((t / 0.34) * .pi * 2.0))) * 5.8
-        let bulgeTopY = CGFloat(max(0.0, sin((t / 0.42) * .pi * 2.0))) * -3.2
+        let pokeL = CGFloat(max(0.0, sin((t / 0.34) * .pi * 2.0)))
+        let pokeR = CGFloat(max(0.0, -sin((t / 0.34) * .pi * 2.0)))
+        let bulgeL = pokeL * -6.2
+        let bulgeR = pokeR * 6.2
+        let bulgeTopY = CGFloat(max(0.0, sin((t / 0.42) * .pi * 2.0))) * -3.6
+        let ruf1 = CGFloat(sin((t / 0.28) * .pi * 2.0) * 1.9)
+        let ruf2 = CGFloat(sin((t / 0.34) * .pi * 2.0 + 1.8) * 2.1)
+        let ruf3 = CGFloat(sin((t / 0.28) * .pi * 2.0 + 3.4) * 1.9)
+        let foldShift = CGFloat(sin((t / 0.32) * .pi * 2.0) * 1.6)
         let hoodSX = CGFloat(1.0 + sin((t / 0.36) * .pi * 2.0) * 0.10)
         let hoodSY = CGFloat(1.0 - sin((t / 0.36) * .pi * 2.0) * 0.07)
+        let hoodPath = Path { p in
+            p.move(to: CGPoint(x: 55.5, y: 11.2))
+            p.addCurve(
+                to: CGPoint(x: 36.8 - pokeL * 6.2, y: 31.6 - pokeL * 1.4),
+                control1: CGPoint(x: 43.5 - pokeL * 2.8, y: 15.5),
+                control2: CGPoint(x: 33.4 - pokeL * 7.5, y: 23.0 - pokeL * 1.8)
+            )
+            p.addCurve(
+                to: CGPoint(x: 47.6, y: 41.4 + ruf1 * 0.5),
+                control1: CGPoint(x: 38.0 - pokeL * 3.2, y: 38.2),
+                control2: CGPoint(x: 43.0, y: 41.2 + ruf1)
+            )
+            p.addQuadCurve(to: CGPoint(x: 55.6, y: 41.2 - ruf1 * 0.6), control: CGPoint(x: 51.6, y: 38.6 + ruf1))
+            p.addQuadCurve(to: CGPoint(x: 64.4, y: 41.2 + ruf2 * 0.6), control: CGPoint(x: 60.0, y: 37.8 + ruf2))
+            p.addQuadCurve(to: CGPoint(x: 72.4, y: 41.4 + ruf3 * 0.5), control: CGPoint(x: 68.4, y: 38.6 + ruf3))
+            p.addCurve(
+                to: CGPoint(x: 83.2 + pokeR * 6.2, y: 31.6 - pokeR * 1.4),
+                control1: CGPoint(x: 77.0, y: 41.2 + ruf3),
+                control2: CGPoint(x: 82.0 + pokeR * 3.2, y: 38.2)
+            )
+            p.addCurve(
+                to: CGPoint(x: 64.5, y: 11.2),
+                control1: CGPoint(x: 86.6 + pokeR * 7.5, y: 23.0 - pokeR * 1.8),
+                control2: CGPoint(x: 76.5 + pokeR * 2.8, y: 15.5)
+            )
+            p.closeSubpath()
+        }
 
         return ZStack {
             ZStack {
@@ -13525,10 +13549,18 @@ private struct AnklePoolStandoutSceneView: View {
                 .offset(y: bulgeTopY)
 
                 Path { p in
-                    p.move(to: CGPoint(x: 53.5, y: 19.5)); p.addQuadCurve(to: CGPoint(x: 66.5, y: 19.5), control: CGPoint(x: 60.0, y: 15.8))
-                    p.move(to: CGPoint(x: 57.5, y: 12.6)); p.addLine(to: CGPoint(x: 49.5, y: 36.5))
-                    p.move(to: CGPoint(x: 62.5, y: 12.6)); p.addLine(to: CGPoint(x: 70.5, y: 36.5))
-                }.stroke(Color.white.opacity(0.48), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+                    p.move(to: CGPoint(x: 46.4, y: 39.2 + ruf1 * 0.5))
+                    p.addQuadCurve(to: CGPoint(x: 56.2, y: 39.0 - ruf1 * 0.4), control: CGPoint(x: 51.4, y: 42.4 + ruf1))
+                    p.addQuadCurve(to: CGPoint(x: 65.2, y: 39.0 + ruf2 * 0.4), control: CGPoint(x: 60.4, y: 42.6 + ruf2))
+                    p.addQuadCurve(to: CGPoint(x: 74.6, y: 39.2 + ruf3 * 0.5), control: CGPoint(x: 70.0, y: 42.4 + ruf3))
+                }.stroke(Color.white.opacity(0.62), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
+
+                Path { p in
+                    p.move(to: CGPoint(x: 57.0, y: 13.0)); p.addQuadCurve(to: CGPoint(x: 47.8 + foldShift, y: 38.0), control: CGPoint(x: 51.2 - pokeL * 3.0, y: 24.5))
+                    p.move(to: CGPoint(x: 63.0, y: 13.0)); p.addQuadCurve(to: CGPoint(x: 72.2 - foldShift, y: 38.0), control: CGPoint(x: 68.8 + pokeR * 3.0, y: 24.5))
+                    p.move(to: CGPoint(x: 59.2, y: 13.2)); p.addQuadCurve(to: CGPoint(x: 54.4 - foldShift * 0.6, y: 38.4), control: CGPoint(x: 55.6 + foldShift, y: 25.0))
+                    p.move(to: CGPoint(x: 60.8, y: 13.2)); p.addQuadCurve(to: CGPoint(x: 65.6 + foldShift * 0.6, y: 38.4), control: CGPoint(x: 64.4 - foldShift, y: 25.0))
+                }.stroke(Color.white.opacity(0.55), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
 
                 ZStack {
                     Path { p in
