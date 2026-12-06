@@ -1836,9 +1836,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             const isPortrait = vh > vw && vh > 0;
             const startMutedEl = document.getElementById('startMuted');
             let startMutedPref = Boolean(startMutedEl && startMutedEl.checked);
-            if (!startMutedEl) {
-              try { startMutedPref = localStorage.getItem('videoFinder.startMuted') === '1'; } catch (_) {}
-            }
+            try { if (localStorage.getItem('videoFinder.startMuted') === '1') startMutedPref = true; } catch (_) {}
             const shouldStartMuted = Boolean(startMutedPref || video.muted);
             try { video.pause(); } catch (_) {}
 
@@ -3056,6 +3054,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
 
             self.observeItem(item)
             self.player.replaceCurrentItem(with: item)
+            self.player.isMuted = request.startMuted
             if let layer = self.attachedLayer {
                 layer.player = self.player
             }
@@ -3064,9 +3063,11 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                 let target = CMTime(seconds: request.startTime, preferredTimescale: 600)
                 self.player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
                     guard let self = self else { return }
+                    self.player.isMuted = self.isMuted
                     self.player.playImmediately(atRate: self.playbackRate)
                 }
             } else {
+                self.player.isMuted = self.isMuted
                 self.player.playImmediately(atRate: self.playbackRate)
             }
 
@@ -7728,7 +7729,7 @@ private struct LockerHallwaySceneView: View {
                     ZStack {
                         womanSilhouette(phase: ph, sway: sway)
                         pigtailScrunchies
-                        lockerTearyEyes(opacity: Double(ph.waddleEnv))
+                        lockerTearyEyes(t: timeline.date.timeIntervalSinceReferenceDate, opacity: Double(ph.waddleEnv))
                         knottedLongSleeveShirt(phase: ph, sway: sway)
                         animatedPantsAndPool(phase: ph, sway: sway)
                         waistbandHands(phase: ph)
@@ -8494,21 +8495,29 @@ private struct LockerHallwaySceneView: View {
         }
     }
 
-    private func lockerTearyEyes(opacity: Double) -> some View {
-        let tearBlue = Color(red: 148.0 / 255.0, green: 228.0 / 255.0, blue: 1.0)
+    private func lockerTearyEyes(t: Double, opacity: Double) -> some View {
+        let tearBlue = Color(red: 168.0 / 255.0, green: 232.0 / 255.0, blue: 1.0)
+        let pL = (t.truncatingRemainder(dividingBy: 1.35)) / 1.35
+        let pR = ((t + 0.65).truncatingRemainder(dividingBy: 1.45)) / 1.45
+        let opL = pL < 0.22 ? (pL / 0.22) * 0.96 : max(0.0, 1.0 - (pL - 0.22) / 0.78) * 0.96
+        let opR = pR < 0.22 ? (pR / 0.22) * 0.96 : max(0.0, 1.0 - (pR - 0.22) / 0.78) * 0.96
         return ZStack {
             Ellipse().fill(pink.opacity(0.58)).frame(width: 4.1, height: 2.2).position(x: 57.0, y: 25.8)
             Ellipse().fill(pink.opacity(0.58)).frame(width: 4.1, height: 2.2).position(x: 63.0, y: 25.8)
             Path { p in
-                p.move(to: CGPoint(x: 55.6, y: 22.3)); p.addLine(to: CGPoint(x: 58.2, y: 21.6))
-                p.move(to: CGPoint(x: 64.4, y: 22.3)); p.addLine(to: CGPoint(x: 61.8, y: 21.6))
-            }.stroke(Color.white.opacity(0.78), style: StrokeStyle(lineWidth: 0.75, lineCap: .round))
-            Ellipse().fill(tearBlue.opacity(0.88)).frame(width: 2.5, height: 2.3).position(x: 57.1, y: 23.7)
-            Ellipse().fill(tearBlue.opacity(0.88)).frame(width: 2.5, height: 2.3).position(x: 62.9, y: 23.7)
-            Circle().fill(Color.white).frame(width: 0.9, height: 0.9).position(x: 56.7, y: 23.3)
-            Circle().fill(Color.white).frame(width: 0.9, height: 0.9).position(x: 62.5, y: 23.3)
-            Ellipse().fill(tearBlue.opacity(0.82)).frame(width: 1.2, height: 1.8).position(x: 55.9, y: 25.5)
-            Ellipse().fill(tearBlue.opacity(0.82)).frame(width: 1.2, height: 1.8).position(x: 64.1, y: 25.5)
+                let yL = 23.3 + CGFloat(pL * 6.8)
+                p.move(to: CGPoint(x: 56.2, y: yL))
+                p.addQuadCurve(to: CGPoint(x: 56.2, y: yL + 2.1), control: CGPoint(x: 55.4, y: yL + 1.3))
+                p.addQuadCurve(to: CGPoint(x: 56.2, y: yL), control: CGPoint(x: 57.0, y: yL + 1.3))
+                p.closeSubpath()
+            }.fill(tearBlue.opacity(opL))
+            Path { p in
+                let yR = 23.3 + CGFloat(pR * 6.8)
+                p.move(to: CGPoint(x: 63.8, y: yR))
+                p.addQuadCurve(to: CGPoint(x: 63.8, y: yR + 2.1), control: CGPoint(x: 63.0, y: yR + 1.3))
+                p.addQuadCurve(to: CGPoint(x: 63.8, y: yR), control: CGPoint(x: 64.6, y: yR + 1.3))
+                p.closeSubpath()
+            }.fill(tearBlue.opacity(opR))
         }
         .opacity(opacity)
     }
@@ -8944,9 +8953,14 @@ private struct AirplaneBlushView: View {
     let opacity: Double
 
     var body: some View {
-        let tearBlue = Color(red: 148.0 / 255.0, green: 228.0 / 255.0, blue: 1.0)
-        ZStack {
-            Group {
+        let tearBlue = Color(red: 168.0 / 255.0, green: 232.0 / 255.0, blue: 1.0)
+        TimelineView(.animation) { tl in
+            let t = tl.date.timeIntervalSinceReferenceDate
+            let pL = (t.truncatingRemainder(dividingBy: 1.35)) / 1.35
+            let pR = ((t + 0.65).truncatingRemainder(dividingBy: 1.45)) / 1.45
+            let opL = pL < 0.22 ? (pL / 0.22) * 0.96 : max(0.0, 1.0 - (pL - 0.22) / 0.78) * 0.96
+            let opR = pR < 0.22 ? (pR / 0.22) * 0.96 : max(0.0, 1.0 - (pR - 0.22) / 0.78) * 0.96
+            ZStack {
                 Ellipse().fill(pink.opacity(0.62)).frame(width: 4.3, height: 2.4).position(x: 57.0, y: 25.5)
                 Ellipse().fill(pink.opacity(0.62)).frame(width: 4.3, height: 2.4).position(x: 63.0, y: 25.5)
                 Ellipse().fill(pink.opacity(0.28)).frame(width: 4.8, height: 1.4).position(x: 60.0, y: 25.7)
@@ -8956,22 +8970,24 @@ private struct AirplaneBlushView: View {
                     p.move(to: CGPoint(x: 62.3, y: 26.2)); p.addLine(to: CGPoint(x: 63.0, y: 24.8))
                     p.move(to: CGPoint(x: 63.5, y: 26.2)); p.addLine(to: CGPoint(x: 64.2, y: 24.8))
                 }.stroke(pink, style: StrokeStyle(lineWidth: 0.9, lineCap: .round))
-            }
-            Group {
                 Path { p in
-                    p.move(to: CGPoint(x: 55.6, y: 22.0)); p.addLine(to: CGPoint(x: 58.2, y: 21.3))
-                    p.move(to: CGPoint(x: 64.4, y: 22.0)); p.addLine(to: CGPoint(x: 61.8, y: 21.3))
-                }.stroke(Color.white.opacity(0.78), style: StrokeStyle(lineWidth: 0.75, lineCap: .round))
-                Ellipse().fill(tearBlue.opacity(0.88)).frame(width: 2.5, height: 2.3).position(x: 57.1, y: 23.4)
-                Ellipse().fill(tearBlue.opacity(0.88)).frame(width: 2.5, height: 2.3).position(x: 62.9, y: 23.4)
-                Circle().fill(Color.white).frame(width: 0.9, height: 0.9).position(x: 56.7, y: 23.0)
-                Circle().fill(Color.white).frame(width: 0.9, height: 0.9).position(x: 62.5, y: 23.0)
-                Ellipse().fill(tearBlue.opacity(0.82)).frame(width: 1.2, height: 1.8).position(x: 55.9, y: 25.2)
-                Ellipse().fill(tearBlue.opacity(0.82)).frame(width: 1.2, height: 1.8).position(x: 64.1, y: 25.2)
+                    let yL = 23.0 + CGFloat(pL * 6.8)
+                    p.move(to: CGPoint(x: 56.2, y: yL))
+                    p.addQuadCurve(to: CGPoint(x: 56.2, y: yL + 2.1), control: CGPoint(x: 55.4, y: yL + 1.3))
+                    p.addQuadCurve(to: CGPoint(x: 56.2, y: yL), control: CGPoint(x: 57.0, y: yL + 1.3))
+                    p.closeSubpath()
+                }.fill(tearBlue.opacity(opL))
+                Path { p in
+                    let yR = 23.0 + CGFloat(pR * 6.8)
+                    p.move(to: CGPoint(x: 63.8, y: yR))
+                    p.addQuadCurve(to: CGPoint(x: 63.8, y: yR + 2.1), control: CGPoint(x: 63.0, y: yR + 1.3))
+                    p.addQuadCurve(to: CGPoint(x: 63.8, y: yR), control: CGPoint(x: 64.6, y: yR + 1.3))
+                    p.closeSubpath()
+                }.fill(tearBlue.opacity(opR))
             }
+            .frame(width: 120, height: 164)
+            .opacity(opacity)
         }
-        .frame(width: 120, height: 164)
-        .opacity(opacity)
     }
 }
 
@@ -10249,22 +10265,33 @@ private struct AnklePoolStandoutSceneView: View {
     }
 
     private func cheekBlushView(y: CGFloat = 26.4, opacity: Double = 0.85) -> some View {
-        let tearBlue = Color(red: 148.0 / 255.0, green: 228.0 / 255.0, blue: 1.0)
-        return ZStack {
-            Ellipse().fill(pink.opacity(0.62)).frame(width: 4.2, height: 2.3).position(x: 57.0, y: y)
-            Ellipse().fill(pink.opacity(0.62)).frame(width: 4.2, height: 2.3).position(x: 63.0, y: y)
-            Path { p in
-                p.move(to: CGPoint(x: 55.6, y: y - 3.5)); p.addLine(to: CGPoint(x: 58.2, y: y - 4.2))
-                p.move(to: CGPoint(x: 64.4, y: y - 3.5)); p.addLine(to: CGPoint(x: 61.8, y: y - 4.2))
-            }.stroke(Color.white.opacity(0.78), style: StrokeStyle(lineWidth: 0.75, lineCap: .round))
-            Ellipse().fill(tearBlue.opacity(0.88)).frame(width: 2.5, height: 2.3).position(x: 57.1, y: y - 2.1)
-            Ellipse().fill(tearBlue.opacity(0.88)).frame(width: 2.5, height: 2.3).position(x: 62.9, y: y - 2.1)
-            Circle().fill(Color.white).frame(width: 0.9, height: 0.9).position(x: 56.7, y: y - 2.5)
-            Circle().fill(Color.white).frame(width: 0.9, height: 0.9).position(x: 62.5, y: y - 2.5)
-            Ellipse().fill(tearBlue.opacity(0.82)).frame(width: 1.2, height: 1.8).position(x: 55.9, y: y - 0.3)
-            Ellipse().fill(tearBlue.opacity(0.82)).frame(width: 1.2, height: 1.8).position(x: 64.1, y: y - 0.3)
+        let tearBlue = Color(red: 168.0 / 255.0, green: 232.0 / 255.0, blue: 1.0)
+        return TimelineView(.animation) { tl in
+            let t = tl.date.timeIntervalSinceReferenceDate
+            let pL = (t.truncatingRemainder(dividingBy: 1.35)) / 1.35
+            let pR = ((t + 0.65).truncatingRemainder(dividingBy: 1.45)) / 1.45
+            let opL = pL < 0.22 ? (pL / 0.22) * 0.96 : max(0.0, 1.0 - (pL - 0.22) / 0.78) * 0.96
+            let opR = pR < 0.22 ? (pR / 0.22) * 0.96 : max(0.0, 1.0 - (pR - 0.22) / 0.78) * 0.96
+            ZStack {
+                Ellipse().fill(pink.opacity(0.62)).frame(width: 4.2, height: 2.3).position(x: 57.0, y: y)
+                Ellipse().fill(pink.opacity(0.62)).frame(width: 4.2, height: 2.3).position(x: 63.0, y: y)
+                Path { p in
+                    let yL = (y - 2.5) + CGFloat(pL * 6.8)
+                    p.move(to: CGPoint(x: 56.2, y: yL))
+                    p.addQuadCurve(to: CGPoint(x: 56.2, y: yL + 2.1), control: CGPoint(x: 55.4, y: yL + 1.3))
+                    p.addQuadCurve(to: CGPoint(x: 56.2, y: yL), control: CGPoint(x: 57.0, y: yL + 1.3))
+                    p.closeSubpath()
+                }.fill(tearBlue.opacity(opL))
+                Path { p in
+                    let yR = (y - 2.5) + CGFloat(pR * 6.8)
+                    p.move(to: CGPoint(x: 63.8, y: yR))
+                    p.addQuadCurve(to: CGPoint(x: 63.8, y: yR + 2.1), control: CGPoint(x: 63.0, y: yR + 1.3))
+                    p.addQuadCurve(to: CGPoint(x: 63.8, y: yR), control: CGPoint(x: 64.6, y: yR + 1.3))
+                    p.closeSubpath()
+                }.fill(tearBlue.opacity(opR))
+            }
+            .opacity(opacity)
         }
-        .opacity(opacity)
     }
 
     private func lowerLegView(isLeft: Bool, kneeY: CGFloat, footY: CGFloat, rearHeel: Bool = false) -> some View {
@@ -13147,10 +13174,16 @@ private struct AnklePoolStandoutSceneView: View {
                 .stroke(Color(white: 0.90), style: StrokeStyle(lineWidth: 1.25, lineCap: .round))
                 Ellipse().fill(pink).frame(width: 3.2, height: 4.0).position(x: 60, y: 27.8)
                     .opacity(midArmEnv)
-                Ellipse().fill(Color(red: 148.0 / 255.0, green: 228.0 / 255.0, blue: 1.0).opacity(0.88))
-                    .frame(width: 2.4, height: 2.2).position(x: 57.2, y: 23.8).opacity(midArmEnv)
-                Ellipse().fill(Color(red: 148.0 / 255.0, green: 228.0 / 255.0, blue: 1.0).opacity(0.88))
-                    .frame(width: 2.4, height: 2.2).position(x: 62.8, y: 23.8).opacity(midArmEnv)
+                Path { p in
+                    p.move(to: CGPoint(x: 56.2, y: 23.6))
+                    p.addQuadCurve(to: CGPoint(x: 56.2, y: 25.6), control: CGPoint(x: 55.4, y: 24.8))
+                    p.addQuadCurve(to: CGPoint(x: 56.2, y: 23.6), control: CGPoint(x: 57.0, y: 24.8))
+                    p.closeSubpath()
+                    p.move(to: CGPoint(x: 63.8, y: 23.6))
+                    p.addQuadCurve(to: CGPoint(x: 63.8, y: 25.6), control: CGPoint(x: 63.0, y: 24.8))
+                    p.addQuadCurve(to: CGPoint(x: 63.8, y: 23.6), control: CGPoint(x: 64.6, y: 24.8))
+                    p.closeSubpath()
+                }.fill(Color(red: 168.0 / 255.0, green: 232.0 / 255.0, blue: 1.0).opacity(0.92)).opacity(midArmEnv)
             }
             .opacity(headVisibleOp)
 
@@ -14458,8 +14491,8 @@ private struct PantsPullLoadingView: View {
             if pref >= 0, let chosen = LoadingVariant(rawValue: pref) {
                 return chosen
             }
-            if pref == -2 {
-                let favs = parseFavorites(defaults.string(forKey: favsKey) ?? "")
+            let favs = parseFavorites(defaults.string(forKey: favsKey) ?? "")
+            if !favs.isEmpty && (pref == -2 || pref == -1) {
                 if let firstFav = Self.allCases.first(where: { favs.contains($0.rawValue) }) {
                     return firstFav
                 }
@@ -14474,8 +14507,8 @@ private struct PantsPullLoadingView: View {
                 return chosen
             }
             var pool = Array(Self.allCases)
-            if pref == -2 {
-                let favs = parseFavorites(defaults.string(forKey: favsKey) ?? "")
+            let favs = parseFavorites(defaults.string(forKey: favsKey) ?? "")
+            if !favs.isEmpty && (pref == -2 || pref == -1) {
                 let favPool = pool.filter { favs.contains($0.rawValue) }
                 if !favPool.isEmpty { pool = favPool }
             }
