@@ -12021,9 +12021,9 @@ private struct AnklePoolStandoutSceneView: View {
     private func cityBlockRecedingDepth(t: Double) -> some View {
         let invStart = 1.0 / 3.45
         let invEnd = 1.0 / 0.405
-        let walkP = syncedWaddleProgress(t: t, period: 4.2, start: 0.29, end: 0.91, baysPerCycle: 2.0)
+        let walkP = syncedWaddleProgress(t: t, period: 4.2, start: 0.31, end: 0.91, baysPerCycle: 2.0)
         let c = (t.truncatingRemainder(dividingBy: 4.2)) / 4.2
-        let laughEnv = smooth01(0.16, 0.22, c) * (1.0 - smooth01(0.90, 0.95, c))
+        let laughEnv = smooth01(0.18, 0.24, c) * (1.0 - smooth01(0.90, 0.95, c))
         return ZStack {
             ForEach(0..<6, id: \.self) { idx in
                 let total = walkP + Double(idx) / 6.0
@@ -12590,25 +12590,25 @@ private struct AnklePoolStandoutSceneView: View {
 
     private func afroHoldupScene(t: Double) -> some View {
         let c = (t.truncatingRemainder(dividingBy: 4.2)) / 4.2
-        let ya = evaluateYank(cycle: c, start: 0.09)
-        let bendDown = CGFloat(smooth01(0.05, 0.16, c))
-        let standUp = CGFloat(smooth01(0.21, 0.26, c))
+        let ya = evaluateYank(cycle: c, start: 0.11)
+        let bendDown = CGFloat(smooth01(0.08, 0.20, c))
+        let standUp = CGFloat(smooth01(0.22, 0.30, c))
         let bendEnv = bendDown * (1.0 - standUp)
-        let recoilPop = CGFloat(smooth01(0.23, 0.26, c) * (1.0 - smooth01(0.26, 0.30, c)))
-        let afterWaddleEnv = CGFloat(smooth01(0.28, 0.32, c) * (1.0 - smooth01(0.90, 0.95, c)))
-        let waddle = CGFloat(sin(((c - 0.29) / 0.155) * .pi * 2.0)) * afterWaddleEnv
+        let recoilPop = CGFloat(smooth01(0.28, 0.30, c) * (1.0 - smooth01(0.30, 0.33, c)))
+        let afterWaddleEnv = CGFloat(smooth01(0.30, 0.34, c) * (1.0 - smooth01(0.90, 0.95, c)))
+        let waddle = CGFloat(sin(((c - 0.31) / 0.15) * .pi * 2.0)) * afterWaddleEnv
         let leftLift = max(0, -waddle)
         let rightLift = max(0, waddle)
         let gunIn = smooth01(0.0, 0.05, c) * (1.0 - smooth01(0.90, 0.96, c))
         let gunShiftX = CGFloat((1.0 - gunIn) * 14.0) - CGFloat(smooth01(0.12, 0.16, c) * (1.0 - smooth01(0.16, 0.22, c)) * 2.5)
-        let pullDipY = bendEnv * 3.2 - recoilPop * 2.8
-        let backArchOp = smooth01(0.09, 0.13, c) * (1.0 - smooth01(0.21, 0.25, c))
-        let pantsYank = CGFloat(smooth01(0.08, 0.16, c) * (1.0 - smooth01(0.95, 0.99, c)))
-        let pantsUpOp = (1.0 - smooth01(0.16, 0.19, c)) + smooth01(0.95, 0.99, c)
-        let poolOp = smooth01(0.14, 0.18, c) * (1.0 - smooth01(0.92, 0.97, c))
-        let poolBounceY = CGFloat((c > 0.15 && c < 0.22) ? sin(((c - 0.15) / 0.07) * .pi) * 2.2 : 0.0)
-        let blushOp = smooth01(0.14, 0.20, c) * (1.0 - smooth01(0.90, 0.96, c))
-        let exposeOp = smooth01(0.16, 0.22, c) * (1.0 - smooth01(0.90, 0.96, c))
+        let pullDipY = bendEnv * 3.2 - recoilPop * 1.4
+        let backArchOp = smooth01(0.12, 0.16, c) * (1.0 - smooth01(0.23, 0.27, c))
+        let pantsYank = CGFloat(smooth01(0.10, 0.20, c) * (1.0 - smooth01(0.95, 0.99, c)))
+        let pantsUpOp = (1.0 - smooth01(0.20, 0.23, c)) + smooth01(0.95, 0.99, c)
+        let poolOp = smooth01(0.18, 0.21, c) * (1.0 - smooth01(0.92, 0.97, c))
+        let poolBounceY = CGFloat((c > 0.18 && c < 0.25) ? sin(((c - 0.18) / 0.07) * .pi) * 2.2 : 0.0)
+        let blushOp = smooth01(0.16, 0.22, c) * (1.0 - smooth01(0.90, 0.96, c))
+        let exposeOp = smooth01(0.18, 0.24, c) * (1.0 - smooth01(0.90, 0.96, c))
         let f1 = (c > 0.15 && c < 0.29) ? sin(((c - 0.15) / 0.14) * .pi) : ((c > 0.50 && c < 0.65) ? sin(((c - 0.50) / 0.15) * .pi) : 0.0)
         let f2 = (c > 0.28 && c < 0.43) ? sin(((c - 0.28) / 0.15) * .pi) : ((c > 0.64 && c < 0.79) ? sin(((c - 0.64) / 0.15) * .pi) : 0.0)
         let f3 = (c > 0.21 && c < 0.36) ? sin(((c - 0.21) / 0.15) * .pi) : ((c > 0.58 && c < 0.73) ? sin(((c - 0.58) / 0.15) * .pi) : 0.0)
@@ -12626,32 +12626,32 @@ private struct AnklePoolStandoutSceneView: View {
         let headDeg = Double(waddle) * 2.4
 
         let lShoulder = evalArmKey([
-            (0.00, CGPoint(x: 47.2, y: 37.8)), (0.05, CGPoint(x: 47.2, y: 37.8)),
-            (0.09, CGPoint(x: 45.7, y: 50.2)), (0.13, CGPoint(x: 44.1, y: 71.2)),
-            (0.16, CGPoint(x: 42.9, y: 95.2)), (0.21, CGPoint(x: 42.7, y: 96.3)),
-            (0.26, CGPoint(x: 49.5, y: 33.5)), (0.29, CGPoint(x: 47.2, y: 37.8)),
-            (1.00, CGPoint(x: 47.2, y: 37.8))
+            (0.00, CGPoint(x: 47.2, y: 37.8)), (0.07, CGPoint(x: 47.2, y: 37.8)),
+            (0.11, CGPoint(x: 46.0, y: 46.3)), (0.15, CGPoint(x: 44.2, y: 69.8)),
+            (0.20, CGPoint(x: 42.9, y: 94.8)), (0.22, CGPoint(x: 42.7, y: 96.0)),
+            (0.26, CGPoint(x: 45.0, y: 63.8)), (0.30, CGPoint(x: 48.4, y: 35.6)),
+            (0.32, CGPoint(x: 47.2, y: 37.8)), (1.00, CGPoint(x: 47.2, y: 37.8))
         ], at: c)
         let lElbow = evalArmKey([
-            (0.00, CGPoint(x: 34.4, y: 46.8)), (0.05, CGPoint(x: 34.4, y: 46.8)),
-            (0.09, CGPoint(x: 37.2, y: 63.3)), (0.13, CGPoint(x: 42.2, y: 86.7)),
-            (0.16, CGPoint(x: 43.8, y: 110.8)), (0.21, CGPoint(x: 43.6, y: 111.9)),
-            (0.26, CGPoint(x: 35.5, y: 40.4)), (0.29, CGPoint(x: 34.4, y: 46.8)),
-            (1.00, CGPoint(x: 34.4, y: 46.8))
+            (0.00, CGPoint(x: 34.4, y: 46.8)), (0.07, CGPoint(x: 34.4, y: 46.8)),
+            (0.11, CGPoint(x: 37.0, y: 60.2)), (0.15, CGPoint(x: 42.0, y: 85.4)),
+            (0.20, CGPoint(x: 43.8, y: 110.4)), (0.22, CGPoint(x: 43.6, y: 111.6)),
+            (0.26, CGPoint(x: 39.2, y: 76.0)), (0.30, CGPoint(x: 35.0, y: 43.8)),
+            (0.32, CGPoint(x: 34.4, y: 46.8)), (1.00, CGPoint(x: 34.4, y: 46.8))
         ], at: c)
         let lWrist = evalArmKey([
-            (0.00, CGPoint(x: 35.9, y: 29.2)), (0.05, CGPoint(x: 35.9, y: 29.2)),
-            (0.09, CGPoint(x: 42.5, y: 80.1)), (0.13, CGPoint(x: 42.1, y: 104.4)),
-            (0.16, CGPoint(x: 40.5, y: 128.2)), (0.21, CGPoint(x: 40.3, y: 129.3)),
-            (0.26, CGPoint(x: 37.5, y: 22.9)), (0.29, CGPoint(x: 35.9, y: 29.2)),
-            (1.00, CGPoint(x: 35.9, y: 29.2))
+            (0.00, CGPoint(x: 35.9, y: 29.2)), (0.07, CGPoint(x: 35.9, y: 29.2)),
+            (0.11, CGPoint(x: 42.2, y: 76.8)), (0.15, CGPoint(x: 42.1, y: 103.0)),
+            (0.20, CGPoint(x: 40.5, y: 127.8)), (0.22, CGPoint(x: 40.3, y: 129.0)),
+            (0.26, CGPoint(x: 40.2, y: 86.0)), (0.30, CGPoint(x: 36.8, y: 26.2)),
+            (0.32, CGPoint(x: 35.9, y: 29.2)), (1.00, CGPoint(x: 35.9, y: 29.2))
         ], at: c)
         let lPalm = evalArmKey([
-            (0.00, CGPoint(x: 36.2, y: 25.4)), (0.05, CGPoint(x: 36.2, y: 25.4)),
-            (0.09, CGPoint(x: 43.8, y: 83.7)), (0.13, CGPoint(x: 42.1, y: 108.2)),
-            (0.16, CGPoint(x: 39.9, y: 132.0)), (0.21, CGPoint(x: 39.7, y: 133.1)),
-            (0.26, CGPoint(x: 37.9, y: 19.1)), (0.29, CGPoint(x: 36.2, y: 25.4)),
-            (1.00, CGPoint(x: 36.2, y: 25.4))
+            (0.00, CGPoint(x: 36.2, y: 25.4)), (0.07, CGPoint(x: 36.2, y: 25.4)),
+            (0.11, CGPoint(x: 43.4, y: 80.4)), (0.15, CGPoint(x: 42.1, y: 106.8)),
+            (0.20, CGPoint(x: 39.9, y: 131.6)), (0.22, CGPoint(x: 39.7, y: 132.8)),
+            (0.26, CGPoint(x: 40.6, y: 89.2)), (0.30, CGPoint(x: 37.1, y: 22.4)),
+            (0.32, CGPoint(x: 36.2, y: 25.4)), (1.00, CGPoint(x: 36.2, y: 25.4))
         ], at: c)
         let lShoulderT = CGPoint(x: lShoulder.x + handTrembleX * 0.3, y: lShoulder.y + handTrembleY * 0.3)
         let lElbowT = CGPoint(x: lElbow.x + handTrembleX * 0.5, y: lElbow.y + handTrembleY * 0.5)
@@ -12661,7 +12661,7 @@ private struct AnklePoolStandoutSceneView: View {
         let rElbowT = CGPoint(x: 120.0 - lElbow.x + handTrembleX * 0.5, y: lElbow.y + handTrembleY * 0.5)
         let rWristT = CGPoint(x: 120.0 - lWrist.x + handTrembleX, y: lWrist.y + handTrembleY)
         let rPalmT  = CGPoint(x: 120.0 - lPalm.x + handTrembleX,  y: lPalm.y + handTrembleY)
-        let handUp = (1.0 - smooth01(0.05, 0.09, c)) + smooth01(0.22, 0.26, c)
+        let handUp = (1.0 - smooth01(0.07, 0.11, c)) + smooth01(0.24, 0.30, c)
         let frontPants = fittedPantsPath(isRear: false)
         let hBraJiggle = -abs(waddle) * 1.2 + bendEnv * 1.0 - recoilPop * 2.4
 
