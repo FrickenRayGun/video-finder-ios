@@ -7729,7 +7729,7 @@ private struct LockerHallwaySceneView: View {
                     ZStack {
                         womanSilhouette(phase: ph, sway: sway)
                         pigtailScrunchies
-                        lockerTearyEyes(t: timeline.date.timeIntervalSinceReferenceDate, opacity: Double(ph.waddleEnv))
+                        lockerBlush(opacity: Double(ph.waddleEnv))
                         knottedLongSleeveShirt(phase: ph, sway: sway)
                         animatedPantsAndPool(phase: ph, sway: sway)
                         waistbandHands(phase: ph)
@@ -8495,29 +8495,10 @@ private struct LockerHallwaySceneView: View {
         }
     }
 
-    private func lockerTearyEyes(t: Double, opacity: Double) -> some View {
-        let tearBlue = Color(red: 168.0 / 255.0, green: 232.0 / 255.0, blue: 1.0)
-        let pL = (t.truncatingRemainder(dividingBy: 1.35)) / 1.35
-        let pR = ((t + 0.65).truncatingRemainder(dividingBy: 1.45)) / 1.45
-        let opL = pL < 0.22 ? (pL / 0.22) * 0.96 : max(0.0, 1.0 - (pL - 0.22) / 0.78) * 0.96
-        let opR = pR < 0.22 ? (pR / 0.22) * 0.96 : max(0.0, 1.0 - (pR - 0.22) / 0.78) * 0.96
-        return ZStack {
+    private func lockerBlush(opacity: Double) -> some View {
+        ZStack {
             Ellipse().fill(pink.opacity(0.58)).frame(width: 4.1, height: 2.2).position(x: 57.0, y: 25.8)
             Ellipse().fill(pink.opacity(0.58)).frame(width: 4.1, height: 2.2).position(x: 63.0, y: 25.8)
-            Path { p in
-                let yL = 23.3 + CGFloat(pL * 6.8)
-                p.move(to: CGPoint(x: 56.2, y: yL))
-                p.addQuadCurve(to: CGPoint(x: 56.2, y: yL + 2.1), control: CGPoint(x: 55.4, y: yL + 1.3))
-                p.addQuadCurve(to: CGPoint(x: 56.2, y: yL), control: CGPoint(x: 57.0, y: yL + 1.3))
-                p.closeSubpath()
-            }.fill(tearBlue.opacity(opL))
-            Path { p in
-                let yR = 23.3 + CGFloat(pR * 6.8)
-                p.move(to: CGPoint(x: 63.8, y: yR))
-                p.addQuadCurve(to: CGPoint(x: 63.8, y: yR + 2.1), control: CGPoint(x: 63.0, y: yR + 1.3))
-                p.addQuadCurve(to: CGPoint(x: 63.8, y: yR), control: CGPoint(x: 64.6, y: yR + 1.3))
-                p.closeSubpath()
-            }.fill(tearBlue.opacity(opR))
         }
         .opacity(opacity)
     }
@@ -8953,41 +8934,19 @@ private struct AirplaneBlushView: View {
     let opacity: Double
 
     var body: some View {
-        let tearBlue = Color(red: 168.0 / 255.0, green: 232.0 / 255.0, blue: 1.0)
-        TimelineView(.animation) { tl in
-            let t = tl.date.timeIntervalSinceReferenceDate
-            let pL = (t.truncatingRemainder(dividingBy: 1.35)) / 1.35
-            let pR = ((t + 0.65).truncatingRemainder(dividingBy: 1.45)) / 1.45
-            let opL = pL < 0.22 ? (pL / 0.22) * 0.96 : max(0.0, 1.0 - (pL - 0.22) / 0.78) * 0.96
-            let opR = pR < 0.22 ? (pR / 0.22) * 0.96 : max(0.0, 1.0 - (pR - 0.22) / 0.78) * 0.96
-            ZStack {
-                Ellipse().fill(pink.opacity(0.62)).frame(width: 4.3, height: 2.4).position(x: 57.0, y: 25.5)
-                Ellipse().fill(pink.opacity(0.62)).frame(width: 4.3, height: 2.4).position(x: 63.0, y: 25.5)
-                Ellipse().fill(pink.opacity(0.28)).frame(width: 4.8, height: 1.4).position(x: 60.0, y: 25.7)
-                Path { p in
-                    p.move(to: CGPoint(x: 55.8, y: 26.2)); p.addLine(to: CGPoint(x: 56.5, y: 24.8))
-                    p.move(to: CGPoint(x: 57.0, y: 26.2)); p.addLine(to: CGPoint(x: 57.7, y: 24.8))
-                    p.move(to: CGPoint(x: 62.3, y: 26.2)); p.addLine(to: CGPoint(x: 63.0, y: 24.8))
-                    p.move(to: CGPoint(x: 63.5, y: 26.2)); p.addLine(to: CGPoint(x: 64.2, y: 24.8))
-                }.stroke(pink, style: StrokeStyle(lineWidth: 0.9, lineCap: .round))
-                Path { p in
-                    let yL = 23.0 + CGFloat(pL * 6.8)
-                    p.move(to: CGPoint(x: 56.2, y: yL))
-                    p.addQuadCurve(to: CGPoint(x: 56.2, y: yL + 2.1), control: CGPoint(x: 55.4, y: yL + 1.3))
-                    p.addQuadCurve(to: CGPoint(x: 56.2, y: yL), control: CGPoint(x: 57.0, y: yL + 1.3))
-                    p.closeSubpath()
-                }.fill(tearBlue.opacity(opL))
-                Path { p in
-                    let yR = 23.0 + CGFloat(pR * 6.8)
-                    p.move(to: CGPoint(x: 63.8, y: yR))
-                    p.addQuadCurve(to: CGPoint(x: 63.8, y: yR + 2.1), control: CGPoint(x: 63.0, y: yR + 1.3))
-                    p.addQuadCurve(to: CGPoint(x: 63.8, y: yR), control: CGPoint(x: 64.6, y: yR + 1.3))
-                    p.closeSubpath()
-                }.fill(tearBlue.opacity(opR))
-            }
-            .frame(width: 120, height: 164)
-            .opacity(opacity)
+        ZStack {
+            Ellipse().fill(pink.opacity(0.62)).frame(width: 4.3, height: 2.4).position(x: 57.0, y: 25.5)
+            Ellipse().fill(pink.opacity(0.62)).frame(width: 4.3, height: 2.4).position(x: 63.0, y: 25.5)
+            Ellipse().fill(pink.opacity(0.28)).frame(width: 4.8, height: 1.4).position(x: 60.0, y: 25.7)
+            Path { p in
+                p.move(to: CGPoint(x: 55.8, y: 26.2)); p.addLine(to: CGPoint(x: 56.5, y: 24.8))
+                p.move(to: CGPoint(x: 57.0, y: 26.2)); p.addLine(to: CGPoint(x: 57.7, y: 24.8))
+                p.move(to: CGPoint(x: 62.3, y: 26.2)); p.addLine(to: CGPoint(x: 63.0, y: 24.8))
+                p.move(to: CGPoint(x: 63.5, y: 26.2)); p.addLine(to: CGPoint(x: 64.2, y: 24.8))
+            }.stroke(pink, style: StrokeStyle(lineWidth: 0.9, lineCap: .round))
         }
+        .frame(width: 120, height: 164)
+        .opacity(opacity)
     }
 }
 
@@ -10265,33 +10224,11 @@ private struct AnklePoolStandoutSceneView: View {
     }
 
     private func cheekBlushView(y: CGFloat = 26.4, opacity: Double = 0.85) -> some View {
-        let tearBlue = Color(red: 168.0 / 255.0, green: 232.0 / 255.0, blue: 1.0)
-        return TimelineView(.animation) { tl in
-            let t = tl.date.timeIntervalSinceReferenceDate
-            let pL = (t.truncatingRemainder(dividingBy: 1.35)) / 1.35
-            let pR = ((t + 0.65).truncatingRemainder(dividingBy: 1.45)) / 1.45
-            let opL = pL < 0.22 ? (pL / 0.22) * 0.96 : max(0.0, 1.0 - (pL - 0.22) / 0.78) * 0.96
-            let opR = pR < 0.22 ? (pR / 0.22) * 0.96 : max(0.0, 1.0 - (pR - 0.22) / 0.78) * 0.96
-            ZStack {
-                Ellipse().fill(pink.opacity(0.62)).frame(width: 4.2, height: 2.3).position(x: 57.0, y: y)
-                Ellipse().fill(pink.opacity(0.62)).frame(width: 4.2, height: 2.3).position(x: 63.0, y: y)
-                Path { p in
-                    let yL = (y - 2.5) + CGFloat(pL * 6.8)
-                    p.move(to: CGPoint(x: 56.2, y: yL))
-                    p.addQuadCurve(to: CGPoint(x: 56.2, y: yL + 2.1), control: CGPoint(x: 55.4, y: yL + 1.3))
-                    p.addQuadCurve(to: CGPoint(x: 56.2, y: yL), control: CGPoint(x: 57.0, y: yL + 1.3))
-                    p.closeSubpath()
-                }.fill(tearBlue.opacity(opL))
-                Path { p in
-                    let yR = (y - 2.5) + CGFloat(pR * 6.8)
-                    p.move(to: CGPoint(x: 63.8, y: yR))
-                    p.addQuadCurve(to: CGPoint(x: 63.8, y: yR + 2.1), control: CGPoint(x: 63.0, y: yR + 1.3))
-                    p.addQuadCurve(to: CGPoint(x: 63.8, y: yR), control: CGPoint(x: 64.6, y: yR + 1.3))
-                    p.closeSubpath()
-                }.fill(tearBlue.opacity(opR))
-            }
-            .opacity(opacity)
+        ZStack {
+            Ellipse().fill(pink.opacity(0.62)).frame(width: 4.2, height: 2.3).position(x: 57.0, y: y)
+            Ellipse().fill(pink.opacity(0.62)).frame(width: 4.2, height: 2.3).position(x: 63.0, y: y)
         }
+        .opacity(opacity)
     }
 
     private func lowerLegView(isLeft: Bool, kneeY: CGFloat, footY: CGFloat, rearHeel: Bool = false) -> some View {
