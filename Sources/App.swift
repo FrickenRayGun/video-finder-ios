@@ -5081,6 +5081,7 @@ private struct LoadingAnimationSettingsSection: View {
 private struct LoadingAnimationBrowserView: View {
     @AppStorage(PantsPullLoadingView.LoadingVariant.prefKey) private var selectedRaw: Int = -1
     @AppStorage(PantsPullLoadingView.LoadingVariant.favsKey) private var favsCsv: String = ""
+    @AppStorage("vf_loading_animation_stars") private var starsCsv: String = ""
     @State private var previewVariant: PantsPullLoadingView.LoadingVariant = PantsPullLoadingView.LoadingVariant.preferredOrDefault()
     @State private var selectedCategory: String = "All"
     @State private var searchText: String = ""
@@ -5088,21 +5089,34 @@ private struct LoadingAnimationBrowserView: View {
 
     private let pink = Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0)
     private let stageBg = Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0)
-    private let categories = ["All", "Selected", "Original", "Close-Ups", "Stage & Prank", "Restraint", "Humiliation"]
+    private let categories = ["All", "Main", "Favourites", "Selected", "Original", "Close-Ups", "Stage & Prank", "Restraint", "Humiliation"]
     private let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
     private var selectedPool: Set<Int> {
         PantsPullLoadingView.LoadingVariant.parseFavorites(favsCsv)
     }
 
+    private var starredPool: Set<Int> {
+        PantsPullLoadingView.LoadingVariant.parseFavorites(starsCsv)
+    }
+
     private var filteredVariants: [PantsPullLoadingView.LoadingVariant] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return PantsPullLoadingView.LoadingVariant.allCases.filter { item in
+            if selectedCategory == "Main" && !item.isMainAnimation { return false }
+            if selectedCategory == "Favourites" && !starredPool.contains(item.rawValue) { return false }
             if selectedCategory == "Selected" && !selectedPool.contains(item.rawValue) { return false }
-            if selectedCategory != "All" && selectedCategory != "Selected" && item.category != selectedCategory { return false }
+            if !["All", "Main", "Favourites", "Selected"].contains(selectedCategory) && item.category != selectedCategory { return false }
             if !q.isEmpty && !item.displayName.lowercased().contains(q) && !item.category.lowercased().contains(q) { return false }
             return true
         }
+    }
+
+    private func toggleStar(_ variant: PantsPullLoadingView.LoadingVariant) {
+        var next = starredPool
+        if next.contains(variant.rawValue) { next.remove(variant.rawValue) }
+        else { next.insert(variant.rawValue) }
+        starsCsv = PantsPullLoadingView.LoadingVariant.encodeFavorites(next)
     }
 
     private func toggleInPool(_ variant: PantsPullLoadingView.LoadingVariant) {
@@ -5162,6 +5176,14 @@ private struct LoadingAnimationBrowserView: View {
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
+
+                    Button {
+                        toggleStar(previewVariant)
+                    } label: {
+                        Image(systemName: starredPool.contains(previewVariant.rawValue) ? "star.fill" : "star")
+                            .foregroundStyle(starredPool.contains(previewVariant.rawValue) ? Color.yellow : .white)
+                    }
+                    .buttonStyle(.bordered)
 
                     Button {
                         toggleInPool(previewVariant)
@@ -5232,7 +5254,18 @@ private struct LoadingAnimationBrowserView: View {
                     HStack(spacing: 6) {
                         ForEach(categories, id: \.self) { cat in
                             let isSelectedCat = selectedCategory == cat
-                            let label = cat == "Selected" ? "Selected (\(selectedPool.count))" : cat
+                            let label: String = {
+                                switch cat {
+                                case "Main":
+                                    return "Main (\(PantsPullLoadingView.LoadingVariant.allCases.filter { $0.isMainAnimation }.count))"
+                                case "Favourites":
+                                    return "Favourites (\(starredPool.count))"
+                                case "Selected":
+                                    return "Selected (\(selectedPool.count))"
+                                default:
+                                    return cat
+                                }
+                            }()
                             Button {
                                 selectedCategory = cat
                             } label: {
@@ -5258,7 +5291,9 @@ private struct LoadingAnimationBrowserView: View {
                 if filteredVariants.isEmpty {
                     Text(selectedCategory == "Selected"
                          ? "No animations selected yet. Tap the circle on any card to build your rotation pool."
-                         : "No matching animations.")
+                         : (selectedCategory == "Favourites"
+                            ? "No favourite animations yet. Tap the star on any card to add it to Favourites."
+                            : "No matching animations."))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -5267,6 +5302,7 @@ private struct LoadingAnimationBrowserView: View {
                     LazyVGrid(columns: columns, spacing: 10) {
                         ForEach(filteredVariants) { item in
                             let isInPool = selectedPool.contains(item.rawValue)
+                            let isStarred = starredPool.contains(item.rawValue)
                             let isPreview = previewVariant == item
                             let isLocked = selectedRaw == item.rawValue
 
@@ -5293,6 +5329,16 @@ private struct LoadingAnimationBrowserView: View {
                                         .lineLimit(1)
                                 }
                                 Spacer(minLength: 0)
+
+                                Button {
+                                    previewVariant = item
+                                    toggleStar(item)
+                                } label: {
+                                    Image(systemName: isStarred ? "star.fill" : "star")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(isStarred ? Color.yellow : Color.white.opacity(0.38))
+                                }
+                                .buttonStyle(.plain)
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 9)
