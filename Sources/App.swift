@@ -1427,6 +1427,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     }
     @Published var errorMessage: String?
     @Published var showSettings = false
+    @Published var inAppBrowserItem: InAppBrowserItem?
     @Published var capturedFinderToken: String = UserDefaults.standard.string(forKey: "capturedFinderToken") ?? ""
     @Published var pullRefreshProgress: CGFloat = 0
     @Published var isPullRefreshing = false
@@ -1443,6 +1444,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     private var isScrollLocked = false
     private var lastRequestedURL: String = ""
     private var nativePlayerEnabled: Bool
+    let matchFirefoxUA: Bool
     private var activePickerCoordinator: NativeMediaPickerCoordinator?
 
     private static let openPlayerHandler = "openNativePlayer"
@@ -1452,6 +1454,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
 
     init(initialURL: String, matchFirefoxUA: Bool, useNativePlayer: Bool) {
         self.nativePlayerEnabled = useNativePlayer
+        self.matchFirefoxUA = matchFirefoxUA
 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
@@ -2207,6 +2210,28 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
 
     // MARK: - WKNavigationDelegate
 
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        if navigationAction.navigationType == .linkActivated,
+           navigationAction.targetFrame?.isMainFrame == true,
+           let targetURL = navigationAction.request.url,
+           let scheme = targetURL.scheme?.lowercased(),
+           (scheme == "http" || scheme == "https"),
+           let currentHost = webView.url?.host?.lowercased(),
+           let targetHost = targetURL.host?.lowercased(),
+           targetHost != currentHost {
+            DispatchQueue.main.async {
+                self.inAppBrowserItem = InAppBrowserItem(url: targetURL)
+            }
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         DispatchQueue.main.async {
             self.isLoading = true
@@ -2257,12 +2282,41 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         guard let targetURL = navigationAction.request.url else { return nil }
-        if targetURL.host == webView.url?.host {
+        let scheme = targetURL.scheme?.lowercased() ?? ""
+        if targetURL.host?.lowercased() == webView.url?.host?.lowercased() {
             webView.load(navigationAction.request)
+        } else if scheme == "http" || scheme == "https" {
+            DispatchQueue.main.async {
+                self.inAppBrowserItem = InAppBrowserItem(url: targetURL)
+            }
         } else {
             UIApplication.shared.open(targetURL, options: [:], completionHandler: nil)
         }
         return nil
+    }
+
+    func handoffPageToImporter(url: String, title: String, html: String) {
+        let js = """
+        if (typeof window.vfReceiveNativeHandoff === 'function') {
+          window.vfReceiveNativeHandoff(pageUrl, pageTitle, pageHtml);
+        } else {
+          if (location.hash !== '#yt=importer') location.hash = '#yt=importer';
+          window.postMessage({ type: 'VF_HANDOFF_PAGE', url: pageUrl, title: pageTitle, html: pageHtml }, '*');
+        }
+        """
+        DispatchQueue.main.async {
+            self.webView.callAsyncJavaScript(
+                js,
+                arguments: [
+                    "pageUrl": url,
+                    "pageTitle": title,
+                    "pageHtml": html,
+                ],
+                in: nil,
+                in: .page,
+                completionHandler: nil
+            )
+        }
     }
 
     func webView(
@@ -2335,6 +2389,410 @@ struct WebViewContainer: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {}
+}
+
+// MARK: - In-App Browser Sheet (Keeps Bookmarks / External Links Inside Video Finder + 1-Tap Importer Scan)
+
+struct InAppBrowserItem: Identifiable, Equatable {
+    let id = UUID()
+    let url: URL
+}
+
+final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
+    @Published var currentURL: URL
+    @Published var pageTitle: String = ""
+    @Published var canGoBack = false
+    @Published var canGoForward = false
+    @Published var isLoading = true
+    @Published var estimatedProgress: Double = 0
+
+    let webView: WKWebView
+    private var observations: [NSKeyValueObservation] = []
+
+    init(initialURL: URL, matchFirefoxUA: Bool) {
+        self.currentURL = initialURL
+
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        config.allowsInlineMediaPlayback = true
+        config.allowsPictureInPictureMediaPlayback = true
+        config.allowsAirPlayForMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        config.preferences.isElementFullscreenEnabled = true
+        config.defaultWebpagePreferences.allowsContentJavaScript = true
+        if matchFirefoxUA {
+            config.applicationNameForUserAgent = "FxiOS/130.0"
+        }
+
+        self.webView = WKWebView(frame: .zero, configuration: config)
+        super.init()
+
+        let bgColor = UIColor(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0, alpha: 1.0)
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.allowsBackForwardNavigationGestures = true
+        webView.isOpaque = false
+        webView.backgroundColor = bgColor
+        webView.scrollView.backgroundColor = bgColor
+
+        observations = [
+            webView.observe(\.url, options: [.new]) { [weak self] wv, _ in
+                guard let url = wv.url else { return }
+                DispatchQueue.main.async { self?.currentURL = url }
+            },
+            webView.observe(\.title, options: [.new]) { [weak self] wv, _ in
+                let t = wv.title ?? ""
+                DispatchQueue.main.async { self?.pageTitle = t }
+            },
+            webView.observe(\.canGoBack, options: [.new]) { [weak self] wv, _ in
+                DispatchQueue.main.async { self?.canGoBack = wv.canGoBack }
+            },
+            webView.observe(\.canGoForward, options: [.new]) { [weak self] wv, _ in
+                DispatchQueue.main.async { self?.canGoForward = wv.canGoForward }
+            },
+            webView.observe(\.isLoading, options: [.new]) { [weak self] wv, _ in
+                DispatchQueue.main.async { self?.isLoading = wv.isLoading }
+            },
+            webView.observe(\.estimatedProgress, options: [.new]) { [weak self] wv, _ in
+                DispatchQueue.main.async { self?.estimatedProgress = wv.estimatedProgress }
+            },
+        ]
+
+        webView.load(URLRequest(url: initialURL))
+    }
+
+    deinit {
+        observations.forEach { $0.invalidate() }
+    }
+
+    func load(urlString: String) {
+        var trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if !trimmed.contains("://") {
+            trimmed = "https://" + trimmed
+        }
+        guard let url = URL(string: trimmed) else { return }
+        webView.load(URLRequest(url: url))
+    }
+
+    func capturePageForImporter(completion: @escaping (String, String, String) -> Void) {
+        let fallbackURL = currentURL.absoluteString
+        let fallbackTitle = pageTitle
+        let js = """
+        (() => ({
+          url: location.href || '',
+          title: document.title || '',
+          html: document.documentElement ? document.documentElement.outerHTML : ''
+        }))()
+        """
+        webView.evaluateJavaScript(js) { result, _ in
+            DispatchQueue.main.async {
+                if let dict = result as? [String: Any] {
+                    let u = (dict["url"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackURL
+                    let t = (dict["title"] as? String) ?? fallbackTitle
+                    let h = (dict["html"] as? String) ?? ""
+                    completion(u, t, h)
+                } else {
+                    completion(fallbackURL, fallbackTitle, "")
+                }
+            }
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        if let targetURL = navigationAction.request.url {
+            let scheme = targetURL.scheme?.lowercased() ?? ""
+            if scheme == "http" || scheme == "https" {
+                webView.load(navigationAction.request)
+            } else {
+                UIApplication.shared.open(targetURL, options: [:], completionHandler: nil)
+            }
+        }
+        return nil
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptAlertPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping () -> Void
+    ) {
+        guard let presenter = topViewController() else {
+            completionHandler()
+            return
+        }
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
+        presenter.present(alert, animated: true)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptConfirmPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping (Bool) -> Void
+    ) {
+        guard let presenter = topViewController() else {
+            completionHandler(false)
+            return
+        }
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(false) })
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
+        presenter.present(alert, animated: true)
+    }
+
+    private func topViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let keyWindow = scenes.flatMap { $0.windows }.first { $0.isKeyWindow }
+        var vc = keyWindow?.rootViewController
+        while let presented = vc?.presentedViewController {
+            vc = presented
+        }
+        return vc
+    }
+}
+
+struct InAppBrowserSheet: View {
+    let initialURL: URL
+    let matchFirefoxUA: Bool
+    let onClose: () -> Void
+    let onScanInImporter: (String, String, String) -> Void
+
+    @StateObject private var browser: InAppBrowserStore
+    @State private var isEditingURL = false
+    @State private var urlDraft = ""
+    @State private var isCapturing = false
+    @State private var copiedToast = false
+
+    init(
+        initialURL: URL,
+        matchFirefoxUA: Bool,
+        onClose: @escaping () -> Void,
+        onScanInImporter: @escaping (String, String, String) -> Void
+    ) {
+        self.initialURL = initialURL
+        self.matchFirefoxUA = matchFirefoxUA
+        self.onClose = onClose
+        self.onScanInImporter = onScanInImporter
+        _browser = StateObject(wrappedValue: InAppBrowserStore(initialURL: initialURL, matchFirefoxUA: matchFirefoxUA))
+    }
+
+    private var displayHost: String {
+        let host = browser.currentURL.host?.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+        return (host?.isEmpty == false ? host! : browser.currentURL.absoluteString)
+    }
+
+    private func openInFirefox() {
+        let raw = browser.currentURL.absoluteString
+        if let encoded = raw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+           let ffURL = URL(string: "firefox://open-url?url=\(encoded)"),
+           UIApplication.shared.canOpenURL(ffURL) {
+            UIApplication.shared.open(ffURL, options: [:], completionHandler: nil)
+        } else {
+            UIApplication.shared.open(browser.currentURL, options: [:], completionHandler: nil)
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Top bar: Done | URL pill | Scan in Importer
+            HStack(spacing: 10) {
+                Button(action: onClose) {
+                    Text("Done")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.10))
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+
+                if isEditingURL {
+                    TextField("Enter URL", text: $urlDraft, onCommit: {
+                        isEditingURL = false
+                        browser.load(urlString: urlDraft)
+                    })
+                    .font(.system(size: 13))
+                    .foregroundColor(.white)
+                    .keyboardType(.URL)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color.white.opacity(0.12))
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                } else {
+                    Button {
+                        urlDraft = browser.currentURL.absoluteString
+                        isEditingURL = true
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: browser.currentURL.scheme?.lowercased() == "https" ? "lock.fill" : "globe")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundColor(.secondary)
+                            Text(displayHost)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(.white)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(Color.white.opacity(0.08))
+                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Button {
+                    guard !isCapturing else { return }
+                    isCapturing = true
+                    browser.capturePageForImporter { url, title, html in
+                        isCapturing = false
+                        onScanInImporter(url, title, html)
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        if isCapturing {
+                            ProgressView()
+                                .progressViewStyle(.circular)
+                                .scaleEffect(0.7)
+                                .tint(.black)
+                        } else {
+                            Image(systemName: "arrow.down.circle.fill")
+                                .font(.system(size: 13, weight: .bold))
+                        }
+                        Text("Scan")
+                            .font(.system(size: 13, weight: .bold))
+                    }
+                    .foregroundColor(.black)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0))
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(isCapturing)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color(red: 18.0 / 255.0, green: 18.0 / 255.0, blue: 22.0 / 255.0))
+
+            // Thin loading progress bar
+            if browser.isLoading && browser.estimatedProgress < 1.0 {
+                GeometryReader { geo in
+                    Rectangle()
+                        .fill(Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0))
+                        .frame(width: max(12, geo.size.width * CGFloat(browser.estimatedProgress)), height: 2)
+                        .animation(.easeOut(duration: 0.18), value: browser.estimatedProgress)
+                }
+                .frame(height: 2)
+                .background(Color.white.opacity(0.08))
+            } else {
+                Divider().background(Color.white.opacity(0.08))
+            }
+
+            // Live WKWebView
+            ZStack(alignment: .top) {
+                WebViewContainer(webView: browser.webView)
+                    .ignoresSafeArea(.container, edges: [])
+
+                if copiedToast {
+                    Text("URL Copied")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.black.opacity(0.82))
+                        .clipShape(Capsule())
+                        .padding(.top, 10)
+                        .transition(.opacity)
+                }
+            }
+
+            // Bottom navigation toolbar
+            Divider().background(Color.white.opacity(0.08))
+            HStack {
+                Button { browser.webView.goBack() } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(width: 44, height: 36)
+                }
+                .disabled(!browser.canGoBack)
+                .foregroundColor(browser.canGoBack ? .white : .gray.opacity(0.45))
+
+                Spacer()
+
+                Button { browser.webView.goForward() } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(width: 44, height: 36)
+                }
+                .disabled(!browser.canGoForward)
+                .foregroundColor(browser.canGoForward ? .white : .gray.opacity(0.45))
+
+                Spacer()
+
+                Button {
+                    if browser.isLoading { browser.webView.stopLoading() }
+                    else { browser.webView.reload() }
+                } label: {
+                    Image(systemName: browser.isLoading ? "xmark" : "arrow.clockwise")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 44, height: 36)
+                }
+                .foregroundColor(.white)
+
+                Spacer()
+
+                Button {
+                    UIPasteboard.general.string = browser.currentURL.absoluteString
+                    withAnimation { copiedToast = true }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                        withAnimation { copiedToast = false }
+                    }
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 44, height: 36)
+                }
+                .foregroundColor(.white)
+
+                Spacer()
+
+                Menu {
+                    Button {
+                        openInFirefox()
+                    } label: {
+                        Label("Open in Firefox", systemImage: "flame")
+                    }
+                    Button {
+                        UIApplication.shared.open(browser.currentURL, options: [:], completionHandler: nil)
+                    } label: {
+                        Label("Open in Safari", systemImage: "safari")
+                    }
+                } label: {
+                    Image(systemName: "safari")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(width: 44, height: 36)
+                        .foregroundColor(.white)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Color(red: 18.0 / 255.0, green: 18.0 / 255.0, blue: 22.0 / 255.0))
+        }
+        .background(Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0).ignoresSafeArea())
+        .preferredColorScheme(.dark)
+    }
 }
 
 // MARK: - Native AVPlayer Controller (PiP + Range Streaming + Auto-Sync + Remote Controls)
@@ -14780,6 +15238,21 @@ struct ContentView: View {
             OfflineVideosSheet(offlineManager: offlineManager) { item in
                 nativePlayer.open(offlineManager.makeNativeRequest(for: item))
             }
+        }
+        .fullScreenCover(item: $store.inAppBrowserItem) { item in
+            InAppBrowserSheet(
+                initialURL: item.url,
+                matchFirefoxUA: matchFirefoxUA,
+                onClose: {
+                    store.inAppBrowserItem = nil
+                },
+                onScanInImporter: { url, title, html in
+                    store.inAppBrowserItem = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        store.handoffPageToImporter(url: url, title: title, html: html)
+                    }
+                }
+            )
         }
     }
 
