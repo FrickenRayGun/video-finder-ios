@@ -7800,11 +7800,14 @@ private struct LockerHallwaySceneView: View {
     }
 
     private func hallwayRecedingDepth(t: Double, env: Double) -> some View {
-        ZStack {
-            ForEach(0..<4, id: \.self) { idx in
-                let u = ((t / 8.8) + Double(idx) / 4.0).truncatingRemainder(dividingBy: 1.0)
-                let sc = CGFloat(2.16 * pow(0.40 / 2.16, u))
-                let op = min(1.0, u / 0.08) * min(1.0, (1.0 - u) / 0.22)
+        let invStart = 1.0 / 3.06
+        let invEnd = 1.0 / 0.405
+        return ZStack {
+            ForEach(0..<6, id: \.self) { idx in
+                let raw = ((t / 7.2) + Double(idx) / 6.0).truncatingRemainder(dividingBy: 1.0)
+                let u = raw < 0 ? raw + 1.0 : raw
+                let sc = CGFloat(1.0 / (invStart + u * (invEnd - invStart)))
+                let op = min(1.0, u / 0.05) * min(1.0, (1.0 - u) / 0.22)
                 ZStack {
                     Path { p in
                         p.move(to: CGPoint(x: 73.6, y: 98.2)); p.addLine(to: CGPoint(x: 73.6, y: 206.2))
@@ -9793,7 +9796,7 @@ private struct AnklePoolStandoutSceneView: View {
                     .clipped()
                 case .streetDressTie:
                     ZStack {
-                        fullBleedStreetAvenueBackdrop(t: t)
+                        fullBleedMovingStreetBackdrop(t: t)
                         streetAvenueWatchers(t: t)
                         streetDressTieScene(t: t)
                             .frame(width: 120, height: 164)
@@ -11242,11 +11245,14 @@ private struct AnklePoolStandoutSceneView: View {
     }
 
     private func loungeRecedingDepth(t: Double) -> some View {
-        ZStack {
-            ForEach(0..<4, id: \.self) { idx in
-                let u = ((t / 8.8) + Double(idx) / 4.0).truncatingRemainder(dividingBy: 1.0)
-                let sc = CGFloat(2.16 * pow(0.40 / 2.16, u))
-                let op = min(1.0, u / 0.08) * min(1.0, (1.0 - u) / 0.22)
+        let invStart = 1.0 / 3.06
+        let invEnd = 1.0 / 0.405
+        return ZStack {
+            ForEach(0..<6, id: \.self) { idx in
+                let raw = ((t / 7.2) + Double(idx) / 6.0).truncatingRemainder(dividingBy: 1.0)
+                let u = raw < 0 ? raw + 1.0 : raw
+                let sc = CGFloat(1.0 / (invStart + u * (invEnd - invStart)))
+                let op = min(1.0, u / 0.05) * min(1.0, (1.0 - u) / 0.22)
                 ZStack {
                     Path { p in
                         p.move(to: CGPoint(x: 117.8, y: 121.7)); p.addLine(to: CGPoint(x: 104.8, y: 195.6)); p.addLine(to: CGPoint(x: 140.8, y: 195.6)); p.addLine(to: CGPoint(x: 127.8, y: 121.7)); p.closeSubpath()
@@ -11275,6 +11281,9 @@ private struct AnklePoolStandoutSceneView: View {
                         p.move(to: CGPoint(x: 246.4, y: 94.9)); p.addLine(to: CGPoint(x: 246.4, y: 205.1))
                         p.move(to: CGPoint(x: 73.6, y: 205.1)); p.addLine(to: CGPoint(x: 246.4, y: 205.1))
                     }.stroke(Color.white.opacity(0.22), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+                    Path { p in
+                        p.move(to: CGPoint(x: 102.0, y: 205.1)); p.addLine(to: CGPoint(x: 218.0, y: 205.1))
+                    }.stroke(pink.opacity(0.52), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
                 }
                 .scaleEffect(sc, anchor: UnitPoint(x: 0.5, y: 150.0 / 320.0))
                 .opacity(op)
@@ -11322,11 +11331,14 @@ private struct AnklePoolStandoutSceneView: View {
     }
 
     private func cityBlockRecedingDepth(t: Double) -> some View {
-        ZStack {
-            ForEach(0..<4, id: \.self) { idx in
-                let u = ((t / 8.8) + Double(idx) / 4.0).truncatingRemainder(dividingBy: 1.0)
-                let sc = CGFloat(2.16 * pow(0.40 / 2.16, u))
-                let op = min(1.0, u / 0.08) * min(1.0, (1.0 - u) / 0.22)
+        let invStart = 1.0 / 3.06
+        let invEnd = 1.0 / 0.405
+        return ZStack {
+            ForEach(0..<6, id: \.self) { idx in
+                let raw = ((t / 7.2) + Double(idx) / 6.0).truncatingRemainder(dividingBy: 1.0)
+                let u = raw < 0 ? raw + 1.0 : raw
+                let sc = CGFloat(1.0 / (invStart + u * (invEnd - invStart)))
+                let op = min(1.0, u / 0.05) * min(1.0, (1.0 - u) / 0.22)
                 ZStack {
                     Capsule().fill(pink.opacity(0.78)).frame(width: 36, height: 3.4).position(x: 160, y: 117.0)
                     Path { p in
@@ -11406,11 +11418,14 @@ private struct AnklePoolStandoutSceneView: View {
     }
 
     private func streetAvenueRecedingDepth(t: Double) -> some View {
-        ZStack {
-            ForEach(0..<4, id: \.self) { idx in
-                let u = ((t / 9.6) + Double(idx) / 4.0).truncatingRemainder(dividingBy: 1.0)
-                let sc = CGFloat(2.16 * pow(0.40 / 2.16, u))
-                let op = min(1.0, u / 0.08) * min(1.0, (1.0 - u) / 0.22)
+        let invStart = 1.0 / 3.06
+        let invEnd = 1.0 / 0.405
+        return ZStack {
+            ForEach(0..<6, id: \.self) { idx in
+                let raw = ((t / 7.8) + Double(idx) / 6.0).truncatingRemainder(dividingBy: 1.0)
+                let u = raw < 0 ? raw + 1.0 : raw
+                let sc = CGFloat(1.0 / (invStart + u * (invEnd - invStart)))
+                let op = min(1.0, u / 0.05) * min(1.0, (1.0 - u) / 0.22)
                 ZStack {
                     Capsule().fill(pink.opacity(0.82)).frame(width: 36, height: 3.6).position(x: 160, y: 116.9)
                     Path { p in
