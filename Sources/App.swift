@@ -1434,6 +1434,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
 
     let webView: WKWebView
     var onOpenNativePlayer: ((NativeVideoRequest) -> Void)?
+    var onPrewarmNativePlayer: ((URL, Double, [String: String]) -> Void)?
     var onJSRequestBackgroundUpload: ((String?, String?) -> Void)?
 
     // Kept unattached so WKWebView's fixed topbar never shifts from UIRefreshControl contentInset mutations.
@@ -1448,6 +1449,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     private var activePickerCoordinator: NativeMediaPickerCoordinator?
 
     private static let openPlayerHandler = "openNativePlayer"
+    private static let prewarmPlayerHandler = "prewarmNativePlayer"
     private static let syncAuthHandler = "syncAuth"
     private static let backgroundUploadHandler = "openBackgroundUpload"
     private static let uiStateHandler = "uiState"
@@ -1482,6 +1484,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
 
         let weakProxy = WeakScriptMessageHandler(delegate: self)
         userContentController.add(weakProxy, name: Self.openPlayerHandler)
+        userContentController.add(weakProxy, name: Self.prewarmPlayerHandler)
         userContentController.add(weakProxy, name: Self.syncAuthHandler)
         userContentController.add(weakProxy, name: Self.backgroundUploadHandler)
         let uiStateProxy = ClosureScriptMessageHandler { [weak self] message in
@@ -1521,6 +1524,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         scrollOffsetObservation?.invalidate()
         let controller = webView.configuration.userContentController
         controller.removeScriptMessageHandler(forName: Self.openPlayerHandler)
+        controller.removeScriptMessageHandler(forName: Self.prewarmPlayerHandler)
         controller.removeScriptMessageHandler(forName: Self.syncAuthHandler)
         controller.removeScriptMessageHandler(forName: Self.backgroundUploadHandler)
         controller.removeScriptMessageHandler(forName: Self.uiStateHandler)
@@ -1908,6 +1912,28 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             setTimeout(probeAuthToken, 600);
           });
 
+          // Pre-warm native AVURLAsset metadata/tracks as soon as the web player loads a main video.
+          let lastPrewarmUrl = '';
+          function prewarmNativeForVideo(video) {
+            if (!window.__vfNativePlayerEnabled) return;
+            if (!window.webkit || !window.webkit.messageHandlers || !window.webkit.messageHandlers.prewarmNativePlayer) return;
+            if (!isMainPlayerVideo(video)) return;
+            const url = resolveVideoURL(video);
+            if (!url || url === lastPrewarmUrl) return;
+            lastPrewarmUrl = url;
+            try {
+              window.webkit.messageHandlers.prewarmNativePlayer.postMessage({
+                url: url,
+                currentTime: Number.isFinite(video.currentTime) ? video.currentTime : 0,
+                cookie: document.cookie || '',
+                headers: collectHeaders()
+              });
+            } catch (_) {}
+          }
+          document.addEventListener('loadedmetadata', function(e) {
+            if (e.target instanceof HTMLVideoElement) prewarmNativeForVideo(e.target);
+          }, true);
+
           // Track active watch video without forcing fullscreen on play (plays inline like YouTube).
           document.addEventListener('play', function(e) {
             const target = e.target;
@@ -1916,6 +1942,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
               target.setAttribute('playsinline', '');
               target.setAttribute('webkit-playsinline', '');
               window.__vfLastVideoEl = target;
+              prewarmNativeForVideo(target);
             }
           }, true);
 
@@ -2145,6 +2172,31 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             let mediaType = body?["mediaType"] as? String
             DispatchQueue.main.async {
                 self.onJSRequestBackgroundUpload?(endpoint, mediaType)
+            }
+            return
+        }
+
+        if message.name == Self.prewarmPlayerHandler {
+            guard nativePlayerEnabled,
+                  let body = message.body as? [String: Any],
+                  let rawURL = body["url"] as? String,
+                  let url = URL(string: rawURL) else {
+                return
+            }
+            let startTime = body["currentTime"] as? Double ?? 0
+            let jsCookie = (body["cookie"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            var headers = body["headers"] as? [String: String] ?? [:]
+            if let token = headers["X-Finder-Token"] ?? headers["x-finder-token"] {
+                saveCapturedToken(token)
+            }
+            fetchCookieHeader(for: url) { [weak self] storeCookie in
+                guard let self = self else { return }
+                if let storeCookie = storeCookie, !storeCookie.isEmpty {
+                    headers["Cookie"] = storeCookie
+                } else if !jsCookie.isEmpty {
+                    headers["Cookie"] = jsCookie
+                }
+                self.onPrewarmNativePlayer?(url, max(0, startTime), headers)
             }
             return
         }
@@ -2864,6 +2916,9 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     private var wasControlsVisibleBeforeFastSpeed = false
     private var remoteCommandsConfigured = false
     private var lastSyncedWebTime: Double = -10
+    private var prewarmedURL: URL?
+    private var prewarmedAsset: AVURLAsset?
+    private var prewarmedItem: AVPlayerItem?
 
     override init() {
         super.init()
@@ -2989,6 +3044,31 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         }
     }
 
+    func prewarm(url: URL, startTime: Double, headers: [String: String]) {
+        let work = { [weak self] in
+            guard let self = self else { return }
+            guard self.activeRequest == nil else { return }
+            if self.prewarmedURL == url && self.prewarmedItem != nil {
+                return
+            }
+            let options: [String: Any]? = !headers.isEmpty
+                ? ["AVURLAssetHTTPHeaderFieldsKey": headers]
+                : nil
+            let asset = AVURLAsset(url: url, options: options)
+            asset.loadValuesAsynchronously(forKeys: ["playable", "tracks", "duration"], completionHandler: nil)
+            let item = AVPlayerItem(asset: asset)
+            item.preferredForwardBufferDuration = 3
+            self.prewarmedURL = url
+            self.prewarmedAsset = asset
+            self.prewarmedItem = item
+        }
+        if Thread.isMainThread {
+            work()
+        } else {
+            DispatchQueue.main.async(execute: work)
+        }
+    }
+
     func open(_ request: NativeVideoRequest) {
         let startOnMain = { [weak self] in
             guard let self = self else { return }
@@ -3043,13 +3123,28 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                 self.isLandscape = self.currentSceneIsLandscape()
             }
 
-            let options: [String: Any]? = (!request.isLocalOfflineFile && !request.headers.isEmpty)
-                ? ["AVURLAssetHTTPHeaderFieldsKey": request.headers]
-                : nil
-            let asset = AVURLAsset(url: request.url, options: options)
-            let item = AVPlayerItem(asset: asset)
+            let item: AVPlayerItem
+            if !request.isLocalOfflineFile && self.prewarmedURL == request.url,
+               let warmItem = self.prewarmedItem, warmItem.status != .failed {
+                item = warmItem
+                self.prewarmedURL = nil
+                self.prewarmedAsset = nil
+                self.prewarmedItem = nil
+            } else if !request.isLocalOfflineFile && self.prewarmedURL == request.url,
+                      let warmAsset = self.prewarmedAsset {
+                item = AVPlayerItem(asset: warmAsset)
+                self.prewarmedURL = nil
+                self.prewarmedAsset = nil
+                self.prewarmedItem = nil
+            } else {
+                let options: [String: Any]? = (!request.isLocalOfflineFile && !request.headers.isEmpty)
+                    ? ["AVURLAssetHTTPHeaderFieldsKey": request.headers]
+                    : nil
+                let asset = AVURLAsset(url: request.url, options: options)
+                item = AVPlayerItem(asset: asset)
+            }
             if !request.isLocalOfflineFile {
-                item.preferredForwardBufferDuration = 15
+                item.preferredForwardBufferDuration = 3
             }
 
             self.observeItem(item)
@@ -3061,7 +3156,8 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
 
             if request.startTime > 0.5 {
                 let target = CMTime(seconds: request.startTime, preferredTimescale: 600)
-                self.player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                let tol = CMTime(seconds: 0.75, preferredTimescale: 600)
+                self.player.seek(to: target, toleranceBefore: tol, toleranceAfter: tol) { [weak self] _ in
                     guard let self = self else { return }
                     self.player.isMuted = self.isMuted
                     self.player.playImmediately(atRate: self.playbackRate)
@@ -15914,6 +16010,9 @@ struct ContentView: View {
         .onAppear {
             store.onOpenNativePlayer = { request in
                 nativePlayer.open(request)
+            }
+            store.onPrewarmNativePlayer = { url, startTime, headers in
+                nativePlayer.prewarm(url: url, startTime: startTime, headers: headers)
             }
             store.onJSRequestBackgroundUpload = { endpoint, mediaType in
                 store.presentNativeMediaPicker(mediaType: mediaType) { files in
