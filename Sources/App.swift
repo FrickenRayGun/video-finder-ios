@@ -1555,6 +1555,19 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             }
         }
         userContentController.add(inAppBrowserProxy, name: "openInAppBrowser")
+        let openFirefoxProxy = ClosureScriptMessageHandler { message in
+            guard let body = message.body as? [String: Any],
+                  let raw = body["url"] as? String,
+                  let url = URL(string: raw),
+                  let scheme = url.scheme?.lowercased(),
+                  (scheme == "http" || scheme == "https") else {
+                return
+            }
+            DispatchQueue.main.async {
+                openURLInFirefox(url)
+            }
+        }
+        userContentController.add(openFirefoxProxy, name: "openExternalInFirefox")
 
         let bgColor = UIColor(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0, alpha: 1.0)
         webView.navigationDelegate = self
@@ -2372,7 +2385,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
         if navigationAction.navigationType == .linkActivated,
-           navigationAction.targetFrame?.isMainFrame == true,
+           (navigationAction.targetFrame == nil || navigationAction.targetFrame?.isMainFrame == true),
            let targetURL = navigationAction.request.url,
            let scheme = targetURL.scheme?.lowercased(),
            (scheme == "http" || scheme == "https"),
@@ -2796,9 +2809,16 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
 private func openURLInFirefox(_ url: URL, fallback: (() -> Void)? = nil) {
     let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
     if let encoded = url.absoluteString.addingPercentEncoding(withAllowedCharacters: allowed),
-       let ffURL = URL(string: "firefox://open-url?url=\(encoded)"),
-       UIApplication.shared.canOpenURL(ffURL) {
-        UIApplication.shared.open(ffURL, options: [:], completionHandler: nil)
+       let ffURL = URL(string: "firefox://open-url?url=\(encoded)") {
+        UIApplication.shared.open(ffURL, options: [:]) { opened in
+            if !opened {
+                if let fallback = fallback {
+                    fallback()
+                } else {
+                    UIApplication.shared.open(url, options: [:], completionHandler: nil)
+                }
+            }
+        }
     } else if let fallback = fallback {
         fallback()
     } else {
@@ -2868,9 +2888,16 @@ struct InAppBrowserSheet: View {
                 .buttonStyle(.plain)
 
                 if isEditingURL {
-                    TextField("Enter URL", text: $urlDraft, onCommit: {
+                    TextField("Search or enter URL", text: $urlDraft, onCommit: {
                         isEditingURL = false
-                        browser.load(urlString: urlDraft)
+                        let trimmed = urlDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else { return }
+                        let looksLikeURL = trimmed.contains("://") || (!trimmed.contains(" ") && trimmed.contains("."))
+                        if looksLikeURL {
+                            browser.load(urlString: trimmed)
+                        } else if let q = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+                            browser.load(urlString: "https://duckduckgo.com/?q=\(q)")
+                        }
                     })
                     .font(.system(size: 13))
                     .foregroundColor(.white)
