@@ -325,6 +325,10 @@ struct OfflineVideoItem: Identifiable, Codable, Equatable {
     let filename: String
     let fileSize: Int64
     let savedAt: Date
+    var duration: Double? = nil
+    var isFavorite: Bool? = nil
+    var watchCount: Int? = nil
+    var creator: String? = nil
 }
 
 struct OfflineDownloadProgress: Equatable {
@@ -2914,6 +2918,8 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     let player = AVPlayer()
     var onTimeSync: ((Double) -> Void)?
     var onDismiss: ((Double, Bool) -> Void)?
+    var onNativePlaybackStarted: ((NativeVideoRequest) -> Void)?
+    private var recordedWatchForRequestID: UUID?
     var onRotateLandscapeWhileInline: (() -> Void)?
 
     private weak var attachedLayer: AVPlayerLayer?
@@ -3725,6 +3731,10 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                     self.isPlaying = true
                     self.isBuffering = false
                     self.scheduleAutoHideControls()
+                    if let req = self.activeRequest, self.recordedWatchForRequestID != req.id {
+                        self.recordedWatchForRequestID = req.id
+                        self.onNativePlaybackStarted?(req)
+                    }
                 case .waitingToPlayAtSpecifiedRate:
                     self.isBuffering = true
                 case .paused:
@@ -5166,14 +5176,86 @@ struct ScrubProgressBar: View {
 
 // MARK: - Offline Videos Browser View & Sheet
 
+private enum VFVideoSortChip: String, CaseIterable, Identifiable {
+    case recentlyAdded = "Recently Added"
+    case favorites = "Favorites"
+    case longest = "Longest"
+    case shortest = "Shortest"
+    case mostWatched = "Most Watched"
+
+    var id: String { rawValue }
+}
+
 struct OfflineVideosListView: View {
     @ObservedObject var offlineManager: OfflineVideoManager
     let onPlayOffline: (OfflineVideoItem) -> Void
 
     @State private var confirmDeleteAll = false
+    @State private var selectedChip: VFVideoSortChip = .recentlyAdded
+
+    private var displayedItems: [OfflineVideoItem] {
+        let list = offlineManager.items
+        switch selectedChip {
+        case .recentlyAdded:
+            return list.sorted { $0.savedAt > $1.savedAt }
+        case .favorites:
+            return list.filter { $0.isFavorite == true }.sorted { $0.savedAt > $1.savedAt }
+        case .longest:
+            return list.sorted {
+                let a = ($0.duration ?? -1) > 0 ? ($0.duration ?? -1) : -1
+                let b = ($1.duration ?? -1) > 0 ? ($1.duration ?? -1) : -1
+                return a != b ? a > b : $0.savedAt > $1.savedAt
+            }
+        case .shortest:
+            return list.sorted {
+                let a = ($0.duration ?? 0) > 0 ? ($0.duration ?? 0) : .greatestFiniteMagnitude
+                let b = ($1.duration ?? 0) > 0 ? ($1.duration ?? 0) : .greatestFiniteMagnitude
+                return a != b ? a < b : $0.savedAt > $1.savedAt
+            }
+        case .mostWatched:
+            return list.sorted {
+                let a = $0.watchCount ?? 0
+                let b = $1.watchCount ?? 0
+                return a != b ? a > b : $0.savedAt > $1.savedAt
+            }
+        }
+    }
+
+    private var sortChipsBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(VFVideoSortChip.allCases) { chip in
+                    let active = selectedChip == chip
+                    Button {
+                        selectedChip = chip
+                    } label: {
+                        Text(chip.rawValue)
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(
+                                active
+                                    ? Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0)
+                                    : Color.white.opacity(0.08),
+                                in: Capsule()
+                            )
+                            .foregroundStyle(active ? Color.black : Color.primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 4)
+        }
+    }
 
     var body: some View {
         List {
+            if !offlineManager.items.isEmpty {
+                Section {
+                    sortChipsBar
+                }
+            }
             if !offlineManager.activeDownloads.isEmpty {
                 Section("Downloading") {
                     ForEach(Array(offlineManager.activeDownloads.values).sorted(by: { $0.title < $1.title }), id: \.url) { dl in
@@ -16115,6 +16197,16 @@ struct ContentView: View {
             }
             nativePlayer.onDismiss = { seconds, resumeInWeb in
                 store.syncNativePlayerClosed(at: seconds, resumeInWeb: resumeInWeb)
+            }
+            nativePlayer.onNativePlaybackStarted = { request in
+                if !request.isLocalOfflineFile {
+                    let raw = request.url.absoluteString
+                    if let jsonData = try? JSONSerialization.data(withJSONObject: [raw]),
+                       let jsonStr = String(data: jsonData, encoding: .utf8) {
+                        let js = "window.__vfRecordNativeWatch && window.__vfRecordNativeWatch((\(jsonStr))[0]);"
+                        store.webView.evaluateJavaScript(js, completionHandler: nil)
+                    }
+                }
             }
             nativePlayer.onRotateLandscapeWhileInline = {
                 store.webView.evaluateJavaScript("window.__vfTryEnterFullscreenFromLandscape && window.__vfTryEnterFullscreenFromLandscape();", completionHandler: nil)
