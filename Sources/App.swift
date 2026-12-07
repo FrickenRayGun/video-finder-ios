@@ -1869,7 +1869,11 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             const isPortrait = vh > vw && vh > 0;
             const startMutedEl = document.getElementById('startMuted');
             let startMutedPref = Boolean(startMutedEl && startMutedEl.checked);
-            try { if (localStorage.getItem('videoFinder.startMuted') === '1') startMutedPref = true; } catch (_) {}
+            try {
+              const storedMute = localStorage.getItem('videoFinder.startMuted');
+              if (storedMute === '1') startMutedPref = true;
+              else if (storedMute === '0' && !startMutedEl) startMutedPref = false;
+            } catch (_) {}
             const shouldStartMuted = Boolean(startMutedPref || video.muted);
             const srcToStash = video.currentSrc || video.src;
             try {
@@ -1892,6 +1896,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
               isPortrait: isPortrait,
               markers: markers,
               startMutedPref: startMutedPref,
+              startMuted: shouldStartMuted,
               muted: shouldStartMuted,
               cookie: document.cookie || '',
               headers: collectHeaders()
@@ -2273,12 +2278,17 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             let vw = (body["videoWidth"] as? NSNumber)?.intValue ?? 0
             let vh = (body["videoHeight"] as? NSNumber)?.intValue ?? 0
             let isPortrait = (body["isPortrait"] as? Bool) ?? (vh > vw && vh > 0)
-            if let pref = body["startMutedPref"] as? Bool {
+            let parsedPref = (body["startMutedPref"] as? Bool) ?? (body["startMutedPref"] as? NSNumber)?.boolValue
+            if let pref = parsedPref {
                 UserDefaults.standard.set(pref, forKey: "vfStartMuted")
             }
-            let startMuted = (body["muted"] as? Bool)
-                ?? (body["startMutedPref"] as? Bool)
-                ?? UserDefaults.standard.bool(forKey: "vfStartMuted")
+            let prefActive = parsedPref ?? UserDefaults.standard.bool(forKey: "vfStartMuted")
+            let mutedFlag = (body["startMuted"] as? Bool)
+                ?? (body["startMuted"] as? NSNumber)?.boolValue
+                ?? (body["muted"] as? Bool)
+                ?? (body["muted"] as? NSNumber)?.boolValue
+                ?? false
+            let startMuted = prefActive || mutedFlag
             let rawMarkers = body["markers"] as? [[String: Any]] ?? []
             let markers: [VideoTimelineMarker] = rawMarkers.compactMap { m in
                 guard let t = (m["time"] as? NSNumber)?.doubleValue, t.isFinite, t >= 0 else { return nil }
@@ -3128,6 +3138,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             guard let self = self else { return }
             self.isMuted = request.startMuted
             self.player.isMuted = request.startMuted
+            self.player.volume = request.startMuted ? 0.0 : 1.0
             self.activatePlaybackAudioSession()
             self.configureRemoteCommandsIfNeeded()
             self.clearItemObservers()
@@ -3198,21 +3209,31 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             self.observeItem(item)
             self.player.replaceCurrentItem(with: item)
             self.player.isMuted = request.startMuted
+            self.player.volume = request.startMuted ? 0.0 : 1.0
             if let layer = self.attachedLayer {
                 layer.player = self.player
+            }
+
+            let enforceMuteAndPlay = { [weak self] in
+                guard let self = self else { return }
+                self.player.isMuted = self.isMuted
+                self.player.volume = self.isMuted ? 0.0 : 1.0
+                self.player.playImmediately(atRate: self.playbackRate)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self else { return }
+                    self.player.isMuted = self.isMuted
+                    self.player.volume = self.isMuted ? 0.0 : 1.0
+                }
             }
 
             if request.startTime > 0.5 {
                 let target = CMTime(seconds: request.startTime, preferredTimescale: 600)
                 let tol: CMTime = request.isLocalOfflineFile ? .zero : CMTime(seconds: 0.25, preferredTimescale: 600)
-                self.player.seek(to: target, toleranceBefore: tol, toleranceAfter: tol) { [weak self] _ in
-                    guard let self = self else { return }
-                    self.player.isMuted = self.isMuted
-                    self.player.playImmediately(atRate: self.playbackRate)
+                self.player.seek(to: target, toleranceBefore: tol, toleranceAfter: tol) { _ in
+                    enforceMuteAndPlay()
                 }
             } else {
-                self.player.isMuted = self.isMuted
-                self.player.playImmediately(atRate: self.playbackRate)
+                enforceMuteAndPlay()
             }
 
             self.scheduleAutoHideControls()
@@ -3429,6 +3450,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     func toggleMute() {
         isMuted.toggle()
         player.isMuted = isMuted
+        player.volume = isMuted ? 0.0 : 1.0
         activatePlaybackAudioSession()
         scheduleAutoHideControls()
     }
@@ -4285,6 +4307,7 @@ struct NativePlayerOverlayView: View {
                 // Unified high-quality Main Animation loader during initial load & mid-stream buffering.
                 if controller.isBuffering && controller.errorMessage == nil {
                     PantsPullLoadingView(compact: false, mainOnly: true, videoOverlay: true)
+                        .id(controller.activeRequest?.id)
                         .ignoresSafeArea()
                         .allowsHitTesting(false)
                         .transition(.opacity.animation(.easeInOut(duration: 0.14)))
@@ -15327,7 +15350,7 @@ private struct PantsPullLoadingView: View {
             }
         }
         var isFullBleed: Bool {
-            isMainAnimation || self == .cartPush
+            isMainAnimation
         }
         var isWidescreen: Bool {
             isAirplaneVariant
@@ -15533,7 +15556,13 @@ private struct PantsPullLoadingView: View {
         self.videoOverlay = videoOverlay
         _variant = State(initialValue: forcedVariant ?? (mainOnly ? LoadingVariant.nextMainForVideoBuffer() : LoadingVariant.nextRandom()))
     }
-    private var activeVariant: LoadingVariant { forcedVariant ?? variant }
+    private var activeVariant: LoadingVariant {
+        let resolved = forcedVariant ?? variant
+        if mainOnly && !resolved.isMainAnimation {
+            return .lockerHallway
+        }
+        return resolved
+    }
 
     private var isTallVariant: Bool { activeVariant.isTall }
     private let bg = Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0)
@@ -16712,7 +16741,7 @@ private struct PantsPullLoadingView: View {
             AirplaneChallengeSceneView(variant: v, pink: pink)
         } else if v == .lockerHallway {
             LockerHallwaySceneView(pulled: pulled, pink: pink)
-        } else if v == .treadmillShuffle || v == .waitressTray || v == .cartPush || v == .afroHoldup || v == .afroTwerk || v == .streetDressTie || v == .blindfoldWaddle {
+        } else if v == .treadmillShuffle || v == .waitressTray || v == .afroHoldup || v == .afroTwerk || v == .streetDressTie || v == .blindfoldWaddle || v == .classroomAnkleSquats {
             AnklePoolStandoutSceneView(variant: v, pink: pink)
         } else {
             EmptyView()
@@ -16723,7 +16752,8 @@ private struct PantsPullLoadingView: View {
         GeometryReader { geo in
             let cw: CGFloat = compact ? min(224, max(164, geo.size.width * 0.74)) : geo.size.width
             let ch: CGFloat = compact ? min(136, max(106, geo.size.height * 0.56)) : geo.size.height
-            let fillScale = max(cw / 320.0, ch / 320.0)
+            let side = max(cw, ch)
+            let fillScale = side / 320.0
 
             ZStack {
                 if !compact && !previewMode {
@@ -16732,12 +16762,14 @@ private struct PantsPullLoadingView: View {
                 fullBleedMainScene(activeVariant)
                     .frame(width: 320, height: 320)
                     .scaleEffect(fillScale)
+                    .frame(width: side, height: side)
+                    .aspectRatio(1, contentMode: .fill)
                     .frame(width: cw, height: ch)
                     .clipped()
                     .clipShape(RoundedRectangle(cornerRadius: compact ? 14 : (previewMode ? 14 : 0)))
                     .shadow(color: pink.opacity(compact ? 0.24 : 0.0), radius: 8, y: 3)
 
-                if !compact && !previewMode {
+                if !compact && !previewMode && !videoOverlay {
                     VStack {
                         Text("VIDEO FINDER")
                             .font(.system(size: 12, weight: .bold, design: .rounded))
