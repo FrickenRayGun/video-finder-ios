@@ -50,6 +50,11 @@ struct VideoFinderApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     init() {
+        URLCache.shared = URLCache(
+            memoryCapacity: 64 * 1024 * 1024,
+            diskCapacity: 256 * 1024 * 1024,
+            diskPath: "vf_http_cache"
+        )
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
         } catch {
@@ -1448,6 +1453,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     private var isPullToRefreshAllowed = true
     private var isScrollLocked = false
     private var lastRequestedURL: String = ""
+    private var isWebAudioSessionActive = false
     private var nativePlayerEnabled: Bool
     let matchFirefoxUA: Bool
     private var activePickerCoordinator: NativeMediaPickerCoordinator?
@@ -1537,13 +1543,19 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     @Published var isMiniplayerPlaying: Bool = false
 
     func activateWebPlaybackAudioSession() {
+        guard !isWebAudioSessionActive else { return }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .moviePlayback, options: [])
             try session.setActive(true)
+            isWebAudioSessionActive = true
         } catch {
             // Keep web playback active even if audio session update fails.
         }
+    }
+
+    func markWebAudioSessionInactive() {
+        isWebAudioSessionActive = false
     }
 
     func prepareWebMiniplayerForBackgroundPiP() {
@@ -1563,14 +1575,24 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             activateWebPlaybackAudioSession()
         }
         DispatchQueue.main.async {
-            self.isMiniplayerPlaying = miniPlaying
+            if self.isMiniplayerPlaying != miniPlaying {
+                self.isMiniplayerPlaying = miniPlaying
+            }
             self.isScrollLocked = guideOpen
             self.isPullToRefreshAllowed = !guideOpen && !disablePullRefresh
-            self.webView.scrollView.isScrollEnabled = !guideOpen
-            self.webView.scrollView.bounces = !guideOpen && !disablePullRefresh
+            let scrollEnabled = !guideOpen
+            if self.webView.scrollView.isScrollEnabled != scrollEnabled {
+                self.webView.scrollView.isScrollEnabled = scrollEnabled
+            }
+            let bouncesAllowed = !guideOpen && !disablePullRefresh
+            if self.webView.scrollView.bounces != bouncesAllowed {
+                self.webView.scrollView.bounces = bouncesAllowed
+            }
             if !self.isPullToRefreshAllowed {
-                self.pullThresholdReached = false
-                if !self.isPullRefreshing {
+                if self.pullThresholdReached {
+                    self.pullThresholdReached = false
+                }
+                if !self.isPullRefreshing && self.pullRefreshProgress != 0 {
                     self.pullRefreshProgress = 0
                 }
             }
@@ -1578,6 +1600,9 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     }
 
     private func handleScrollOffsetChange(_ scrollView: UIScrollView) {
+        if scrollView.contentOffset.y >= 0 && pullRefreshProgress == 0 && !pullThresholdReached {
+            return
+        }
         guard isPullToRefreshAllowed, !isScrollLocked, !isPullRefreshing else { return }
         let pull = -scrollView.contentOffset.y
         if scrollView.isDragging {
