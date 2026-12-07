@@ -3801,10 +3801,21 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                             }
                         }
                     }
+                    let nsErr = item.error as NSError?
+                    let underlying = nsErr?.userInfo[NSUnderlyingErrorKey] as? NSError
+                    let lastLog = item.errorLog()?.events.last
+                    print(
+                        "[NativePlayer] FAILED url=\((item.asset as? AVURLAsset)?.url.absoluteString ?? "nil")",
+                        "domain=\(nsErr?.domain ?? "nil") code=\(nsErr?.code ?? 0)",
+                        "underlying=\(underlying?.domain ?? "nil"):\(underlying?.code ?? 0)",
+                        "httpStatus=\(lastLog?.errorStatusCode ?? 0)",
+                        "comment=\(lastLog?.errorComment ?? "none")"
+                    )
                     self.isBuffering = false
                     self.isPlaying = false
                     self.showControls = true
-                    self.errorMessage = item.error?.localizedDescription ?? "Unable to play this video natively."
+                    let codeTag = nsErr.map { " (\($0.domain) \($0.code))" } ?? ""
+                    self.errorMessage = (nsErr?.localizedDescription ?? "Unable to play this video natively.") + codeTag
                 default:
                     break
                 }
