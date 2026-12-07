@@ -4247,10 +4247,12 @@ struct NativePlayerOverlayView: View {
                     .transition(.opacity)
                 }
 
-                // Buffering animation when controls are hidden.
-                if controller.isBuffering && !controller.showControls && controller.errorMessage == nil {
-                    PantsPullLoadingView(compact: true)
+                // Unified high-quality Main Animation loader during initial load & mid-stream buffering.
+                if controller.isBuffering && controller.errorMessage == nil {
+                    PantsPullLoadingView(compact: false, mainOnly: true, videoOverlay: true)
+                        .ignoresSafeArea()
                         .allowsHitTesting(false)
+                        .transition(.opacity.animation(.easeInOut(duration: 0.14)))
                 }
 
                 // Floating unlock pill when Screen Lock is active.
@@ -4763,16 +4765,14 @@ struct NativePlayerOverlayView: View {
                     .background(Color.black.opacity(0.42), in: Circle())
             }
 
-            Button {
-                controller.togglePlayPause()
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(Color.black.opacity(0.55))
-                        .frame(width: 66, height: 66)
-                    if controller.isBuffering {
-                        PantsPullLoadingView(compact: true)
-                    } else {
+            if !controller.isBuffering {
+                Button {
+                    controller.togglePlayPause()
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(Color.black.opacity(0.55))
+                            .frame(width: 66, height: 66)
                         Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 28, weight: .bold))
                             .foregroundStyle(.white)
@@ -7835,8 +7835,8 @@ private struct LockerHallwaySceneView: View {
     private let darkFill = Color(red: 17.0 / 255.0, green: 17.0 / 255.0, blue: 22.0 / 255.0)
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
-            let ph = LockerHallwayPhase.evaluate(at: timeline.date)
+        VFThrottledAnimationTimeline(fps: 30.0) { date in
+            let ph = LockerHallwayPhase.evaluate(at: date)
             let sway = CGFloat(sin(ph.waddlePhase)) * ph.waddleEnv
             let bob = -abs(CGFloat(sin(ph.waddlePhase))) * 2.0 * ph.waddleEnv
             let startleJump: CGFloat = (ph.cycle > 0.13 && ph.cycle < 0.22)
@@ -9371,8 +9371,8 @@ private struct AirplaneChallengeSceneView: View {
     @State private var startedAt = Date()
 
     var body: some View {
-        TimelineView(.animation) { timeline in
-            let elapsed = max(0, timeline.date.timeIntervalSince(startedAt))
+        VFThrottledAnimationTimeline(fps: 30.0) { date in
+            let elapsed = max(0, date.timeIntervalSince(startedAt))
             let pose = AirplaneChallengeTiming.sample(elapsed: elapsed)
             ZStack {
                 stageBackdrop(elapsed)
@@ -10084,8 +10084,8 @@ private struct AnklePoolStandoutSceneView: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
+        VFThrottledAnimationTimeline(fps: 30.0) { date in
+            let t = date.timeIntervalSinceReferenceDate
             Group {
                 switch variant {
                 case .elevatorReveal:
@@ -14429,10 +14429,33 @@ private struct AnklePoolStandoutSceneView: View {
         }
     }
 }
+private struct VFThrottledAnimationTimeline<Content: View>: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var isVisible = false
+    let fps: Double
+    let content: (Date) -> Content
+
+    init(fps: Double = 30.0, @ViewBuilder content: @escaping (Date) -> Content) {
+        self.fps = fps
+        self.content = content
+    }
+
+    var body: some View {
+        let paused = !isVisible || scenePhase != .active
+        TimelineView(.animation(minimumInterval: 1.0 / max(1.0, fps), paused: paused)) { timeline in
+            content(timeline.date)
+        }
+        .onAppear { isVisible = true }
+        .onDisappear { isVisible = false }
+    }
+}
+
 private struct PantsPullLoadingView: View {
     var compact: Bool = false
     var forcedVariant: LoadingVariant? = nil
     var previewMode: Bool = false
+    var mainOnly: Bool = false
+    var videoOverlay: Bool = false
 
     enum LoadingVariant: Int, CaseIterable, Identifiable {
         case panties = 0, bra = 1, dress = 2, towel = 3, dressHead = 4, bikini = 5, stageDangle = 6, airplane = 7
@@ -14499,6 +14522,28 @@ private struct PantsPullLoadingView: View {
 
         static let prefKey = "vf_boot_pref_raw"
         static let favsKey = "vf_boot_favs_csv"
+        static let lastBufferKey = "vf_last_video_buffer_variant"
+        static let mainFullBleedVariants: [LoadingVariant] = [
+            .airplane, .airplaneCropTop, .airplaneSweater, .airplaneTShirt, .airplaneBra,
+            .lockerHallway, .treadmillShuffle, .waitressTray,
+            .afroHoldup, .afroTwerk, .streetDressTie, .blindfoldWaddle
+        ]
+        static func nextMainForVideoBuffer() -> LoadingVariant {
+            let defaults = UserDefaults.standard
+            let prefRaw = defaults.object(forKey: prefKey) as? Int ?? -1
+            let favs = parseFavorites(defaults.string(forKey: favsKey) ?? "")
+            let mainSet = Set(mainFullBleedVariants)
+            if prefRaw >= 0, let locked = LoadingVariant(rawValue: prefRaw), mainSet.contains(locked) {
+                return locked
+            }
+            let favMain = mainFullBleedVariants.filter { favs.contains($0.rawValue) }
+            let pool = favMain.isEmpty ? mainFullBleedVariants : favMain
+            let last = defaults.object(forKey: lastBufferKey) as? Int ?? -1
+            let choices = pool.count > 1 ? pool.filter { $0.rawValue != last } : pool
+            let picked = choices.randomElement() ?? pool.first ?? .lockerHallway
+            defaults.set(picked.rawValue, forKey: lastBufferKey)
+            return picked
+        }
         var id: Int { rawValue }
 
         var category: String {
@@ -14646,7 +14691,22 @@ private struct PantsPullLoadingView: View {
     }
 
     @State private var pulled = false
-    @State private var variant: LoadingVariant = LoadingVariant.nextRandom()
+    @State private var variant: LoadingVariant
+
+    init(
+        compact: Bool = false,
+        forcedVariant: LoadingVariant? = nil,
+        previewMode: Bool = false,
+        mainOnly: Bool = false,
+        videoOverlay: Bool = false
+    ) {
+        self.compact = compact
+        self.forcedVariant = forcedVariant
+        self.previewMode = previewMode
+        self.mainOnly = mainOnly
+        self.videoOverlay = videoOverlay
+        _variant = State(initialValue: forcedVariant ?? (mainOnly ? LoadingVariant.nextMainForVideoBuffer() : LoadingVariant.nextRandom()))
+    }
     private var activeVariant: LoadingVariant { forcedVariant ?? variant }
 
     private var isTallVariant: Bool { activeVariant.isTall }
