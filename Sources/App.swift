@@ -1842,7 +1842,15 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             let startMutedPref = Boolean(startMutedEl && startMutedEl.checked);
             try { if (localStorage.getItem('videoFinder.startMuted') === '1') startMutedPref = true; } catch (_) {}
             const shouldStartMuted = Boolean(startMutedPref || video.muted);
-            try { video.pause(); } catch (_) {}
+            const srcToStash = video.currentSrc || video.src;
+            try {
+              video.pause();
+              if (srcToStash && !video.dataset.vfStashedSrc) {
+                video.dataset.vfStashedSrc = srcToStash;
+                video.removeAttribute('src');
+                video.load();
+              }
+            } catch (_) {}
 
             const markers = typeof video.__vfMarkers === 'function' ? video.__vfMarkers() : [];
 
@@ -1890,6 +1898,11 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             const v = window.__vfLastVideoEl;
             if (!v || !v.isConnected) return;
             try {
+              if (v.dataset.vfStashedSrc && !v.currentSrc && !v.src) {
+                v.src = v.dataset.vfStashedSrc;
+                delete v.dataset.vfStashedSrc;
+                v.load();
+              }
               if (Number.isFinite(seconds) && seconds >= 0) {
                 v.currentTime = seconds;
                 v.dispatchEvent(new Event('timeupdate'));
@@ -3154,7 +3167,8 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                 item = AVPlayerItem(asset: asset)
             }
             if !request.isLocalOfflineFile {
-                item.preferredForwardBufferDuration = 3
+                item.preferredForwardBufferDuration = 5.0
+                item.canUseNetworkResourcesForLiveStreamingWhilePaused = false
             }
 
             self.observeItem(item)
@@ -3166,7 +3180,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
 
             if request.startTime > 0.5 {
                 let target = CMTime(seconds: request.startTime, preferredTimescale: 600)
-                let tol = CMTime(seconds: 0.75, preferredTimescale: 600)
+                let tol: CMTime = request.isLocalOfflineFile ? .zero : CMTime(seconds: 0.25, preferredTimescale: 600)
                 self.player.seek(to: target, toleranceBefore: tol, toleranceAfter: tol) { [weak self] _ in
                     guard let self = self else { return }
                     self.player.isMuted = self.isMuted
