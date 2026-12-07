@@ -1489,8 +1489,43 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         userContentController.addUserScript(bridgeScript)
         config.userContentController = userContentController
 
+        let copyCaptureJS = """
+        (() => {
+          if (window.__vfIabCopyHooked) return;
+          window.__vfIabCopyHooked = true;
+          const post = (val) => {
+            try {
+              const s = String(val || '').trim();
+              if (/https?:\/\/\S+/i.test(s)) {
+                window.webkit?.messageHandlers?.vfCopiedURL?.postMessage(s);
+              }
+            } catch {}
+          };
+          document.addEventListener('copy', () => {
+            const sel = String(window.getSelection?.() || '').trim();
+            if (sel) post(sel);
+          }, true);
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            const origWrite = navigator.clipboard.writeText.bind(navigator.clipboard);
+            navigator.clipboard.writeText = function(text) {
+              post(text);
+              return origWrite(text);
+            };
+          }
+        })();
+        """
+        let copyUserScript = WKUserScript(source: copyCaptureJS, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        config.userContentController.addUserScript(copyUserScript)
+
         self.webView = WKWebView(frame: .zero, configuration: config)
         super.init()
+
+        let copyProxy = ClosureScriptMessageHandler { [weak self] message in
+            if let raw = message.body as? String {
+                self?.emitCopiedURLIfValid(raw)
+            }
+        }
+        config.userContentController.add(copyProxy, name: "vfCopiedURL")
 
         let weakProxy = WeakScriptMessageHandler(delegate: self)
         userContentController.add(weakProxy, name: Self.openPlayerHandler)
@@ -1501,6 +1536,25 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             self?.handleUIStateMessage(message.body)
         }
         userContentController.add(uiStateProxy, name: Self.uiStateHandler)
+        let inAppBrowserProxy = ClosureScriptMessageHandler { [weak self] message in
+            guard let self = self else { return }
+            let rawURL: String?
+            if let dict = message.body as? [String: Any] {
+                rawURL = dict["url"] as? String
+            } else {
+                rawURL = message.body as? String
+            }
+            guard let str = rawURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  let url = URL(string: str),
+                  let scheme = url.scheme?.lowercased(),
+                  (scheme == "http" || scheme == "https") else {
+                return
+            }
+            DispatchQueue.main.async {
+                self.inAppBrowserItem = InAppBrowserItem(url: url)
+            }
+        }
+        userContentController.add(inAppBrowserProxy, name: "openInAppBrowser")
 
         let bgColor = UIColor(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0, alpha: 1.0)
         webView.navigationDelegate = self
@@ -2326,9 +2380,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
            let targetHost = targetURL.host?.lowercased(),
            targetHost != currentHost {
             DispatchQueue.main.async {
-                openURLInFirefox(targetURL) {
-                    self.inAppBrowserItem = InAppBrowserItem(url: targetURL)
-                }
+                self.inAppBrowserItem = InAppBrowserItem(url: targetURL)
             }
             decisionHandler(.cancel)
             return
@@ -2391,14 +2443,29 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             webView.load(navigationAction.request)
         } else if scheme == "http" || scheme == "https" {
             DispatchQueue.main.async {
-                openURLInFirefox(targetURL) {
-                    self.inAppBrowserItem = InAppBrowserItem(url: targetURL)
-                }
+                self.inAppBrowserItem = InAppBrowserItem(url: targetURL)
             }
         } else {
             UIApplication.shared.open(targetURL, options: [:], completionHandler: nil)
         }
         return nil
+    }
+
+    func autoBookmarkURL(url: String, title: String) {
+        let js = """
+        if (typeof window.__vfAutoBookmarkUrl === 'function') {
+          window.__vfAutoBookmarkUrl(bmUrl, bmTitle);
+        }
+        """
+        DispatchQueue.main.async {
+            self.webView.callAsyncJavaScript(
+                js,
+                arguments: ["bmUrl": url, "bmTitle": title],
+                in: nil,
+                in: .page,
+                completionHandler: nil
+            )
+        }
     }
 
     func handoffPageToImporter(url: String, title: String, html: String) {
@@ -2513,7 +2580,12 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
     @Published var estimatedProgress: Double = 0
 
     let webView: WKWebView
+    var onCapturedCopiedURL: ((String) -> Void)?
     private var observations: [NSKeyValueObservation] = []
+    private var lastCapturedURL: String = ""
+    private var lastCapturedAt: Date = .distantPast
+    private var pasteboardObserver: NSObjectProtocol?
+    private var lastPasteboardChangeCount: Int = UIPasteboard.general.changeCount
 
     init(initialURL: URL, matchFirefoxUA: Bool) {
         self.currentURL = initialURL
@@ -2579,6 +2651,63 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
         }
         guard let url = URL(string: trimmed) else { return }
         webView.load(URLRequest(url: url))
+    }
+
+    func startMonitoringClipboard() {
+        stopMonitoringClipboard()
+        lastPasteboardChangeCount = UIPasteboard.general.changeCount
+        pasteboardObserver = NotificationCenter.default.addObserver(
+            forName: UIPasteboard.changedNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self else { return }
+            let count = UIPasteboard.general.changeCount
+            guard count != self.lastPasteboardChangeCount else { return }
+            self.lastPasteboardChangeCount = count
+            let raw = UIPasteboard.general.url?.absoluteString ?? UIPasteboard.general.string ?? ""
+            self.emitCopiedURLIfValid(raw)
+        }
+    }
+
+    func stopMonitoringClipboard() {
+        if let obs = pasteboardObserver {
+            NotificationCenter.default.removeObserver(obs)
+            pasteboardObserver = nil
+        }
+    }
+
+    private func extractFirstHTTPURL(from raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
+            let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+            if let match = detector.firstMatch(in: trimmed, options: [], range: range),
+               let url = match.url,
+               let scheme = url.scheme?.lowercased(),
+               (scheme == "http" || scheme == "https") {
+                return url.absoluteString
+            }
+        }
+        if let url = URL(string: trimmed),
+           let scheme = url.scheme?.lowercased(),
+           (scheme == "http" || scheme == "https") {
+            return url.absoluteString
+        }
+        return nil
+    }
+
+    func emitCopiedURLIfValid(_ raw: String) {
+        guard let urlStr = extractFirstHTTPURL(from: raw) else { return }
+        let now = Date()
+        if urlStr == lastCapturedURL && now.timeIntervalSince(lastCapturedAt) < 8.0 {
+            return
+        }
+        lastCapturedURL = urlStr
+        lastCapturedAt = now
+        DispatchQueue.main.async {
+            self.onCapturedCopiedURL?(urlStr)
+        }
     }
 
     func capturePageForImporter(completion: @escaping (String, String, String) -> Void) {
@@ -2682,24 +2811,36 @@ struct InAppBrowserSheet: View {
     let matchFirefoxUA: Bool
     let onClose: () -> Void
     let onScanInImporter: (String, String, String) -> Void
+    let onAutoBookmarkURL: (String, String) -> Void
 
     @StateObject private var browser: InAppBrowserStore
     @State private var isEditingURL = false
     @State private var urlDraft = ""
     @State private var isCapturing = false
     @State private var copiedToast = false
+    @State private var toastText = "Copied & Auto-Bookmarked"
 
     init(
         initialURL: URL,
         matchFirefoxUA: Bool,
         onClose: @escaping () -> Void,
-        onScanInImporter: @escaping (String, String, String) -> Void
+        onScanInImporter: @escaping (String, String, String) -> Void,
+        onAutoBookmarkURL: @escaping (String, String) -> Void = { _, _ in }
     ) {
         self.initialURL = initialURL
         self.matchFirefoxUA = matchFirefoxUA
         self.onClose = onClose
         self.onScanInImporter = onScanInImporter
+        self.onAutoBookmarkURL = onAutoBookmarkURL
         _browser = StateObject(wrappedValue: InAppBrowserStore(initialURL: initialURL, matchFirefoxUA: matchFirefoxUA))
+    }
+
+    private func showToast(_ text: String) {
+        toastText = text
+        withAnimation { copiedToast = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+            withAnimation { copiedToast = false }
+        }
     }
 
     private var displayHost: String {
@@ -2816,17 +2957,33 @@ struct InAppBrowserSheet: View {
             ZStack(alignment: .top) {
                 WebViewContainer(webView: browser.webView)
                     .ignoresSafeArea(.container, edges: [])
+                    .onAppear {
+                        browser.onCapturedCopiedURL = { capturedURL in
+                            onAutoBookmarkURL(capturedURL, browser.pageTitle)
+                            showToast("Link Auto-Bookmarked")
+                        }
+                        browser.startMonitoringClipboard()
+                    }
+                    .onDisappear {
+                        browser.stopMonitoringClipboard()
+                    }
 
                 if copiedToast {
-                    Text("URL Copied")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Color.black.opacity(0.82))
-                        .clipShape(Capsule())
-                        .padding(.top, 10)
-                        .transition(.opacity)
+                    HStack(spacing: 6) {
+                        Image(systemName: "bookmark.fill")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0))
+                        Text(toastText)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(.white)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Color.black.opacity(0.86))
+                    .overlay(Capsule().stroke(Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0).opacity(0.45), lineWidth: 1))
+                    .clipShape(Capsule())
+                    .padding(.top, 10)
+                    .transition(.opacity)
                 }
             }
 
@@ -2866,11 +3023,10 @@ struct InAppBrowserSheet: View {
                 Spacer()
 
                 Button {
-                    UIPasteboard.general.string = browser.currentURL.absoluteString
-                    withAnimation { copiedToast = true }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-                        withAnimation { copiedToast = false }
-                    }
+                    let currentStr = browser.currentURL.absoluteString
+                    UIPasteboard.general.string = currentStr
+                    browser.emitCopiedURLIfValid(currentStr)
+                    showToast("Copied & Auto-Bookmarked")
                 } label: {
                     Image(systemName: "doc.on.doc")
                         .font(.system(size: 16, weight: .semibold))
@@ -17066,7 +17222,7 @@ struct ContentView: View {
                 nativePlayer.open(offlineManager.makeNativeRequest(for: item))
             }
         }
-        .fullScreenCover(item: $store.inAppBrowserItem) { item in
+        .sheet(item: $store.inAppBrowserItem) { item in
             InAppBrowserSheet(
                 initialURL: item.url,
                 matchFirefoxUA: matchFirefoxUA,
@@ -17078,6 +17234,9 @@ struct ContentView: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                         store.handoffPageToImporter(url: url, title: title, html: html)
                     }
+                },
+                onAutoBookmarkURL: { url, title in
+                    store.autoBookmarkURL(url: url, title: title)
                 }
             )
         }
