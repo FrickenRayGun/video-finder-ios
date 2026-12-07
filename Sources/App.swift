@@ -3148,13 +3148,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
 
             let item: AVPlayerItem
             if !request.isLocalOfflineFile && self.prewarmedURL == request.url,
-               let warmItem = self.prewarmedItem, warmItem.status != .failed {
-                item = warmItem
-                self.prewarmedURL = nil
-                self.prewarmedAsset = nil
-                self.prewarmedItem = nil
-            } else if !request.isLocalOfflineFile && self.prewarmedURL == request.url,
-                      let warmAsset = self.prewarmedAsset {
+               let warmAsset = self.prewarmedAsset {
                 item = AVPlayerItem(asset: warmAsset)
                 self.prewarmedURL = nil
                 self.prewarmedAsset = nil
@@ -3168,7 +3162,6 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             }
             if !request.isLocalOfflineFile {
                 item.preferredForwardBufferDuration = 5.0
-                item.canUseNetworkResourcesForLiveStreamingWhilePaused = false
             }
 
             self.observeItem(item)
