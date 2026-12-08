@@ -1499,6 +1499,13 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         userContentController.add(weakProxy, name: Self.syncAuthHandler)
         userContentController.add(weakProxy, name: Self.backgroundUploadHandler)
         let uiStateProxy = ClosureScriptMessageHandler { [weak self] message in
+            if let dict = message.body as? [String: Any],
+               let rawQ = dict["streamQuality"] as? String {
+                let cleaned = rawQ.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if ["auto", "480", "720", "orig"].contains(cleaned) {
+                    UserDefaults.standard.set(cleaned, forKey: "vfStreamQuality")
+                }
+            }
             self?.handleUIStateMessage(message.body)
         }
         userContentController.add(uiStateProxy, name: Self.uiStateHandler)
@@ -3374,21 +3381,43 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         return nil
     }
 
+    private func effectiveStreamTarget(for url: URL) -> (url: URL, lowWifiTier: String?) {
+        guard !url.isFileURL, let tier = self.preferredLowWifiQuality(for: url) else {
+            return (url, nil)
+        }
+        let rawPath = url.path
+        if let match = rawPath.range(of: #"^/video/([^/?#]+)"#, options: .regularExpression) {
+            let videoId = String(rawPath[match].dropFirst("/video/".count))
+            var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            comps?.path = "/video-hls/\(videoId)/index.m3u8"
+            comps?.queryItems = [URLQueryItem(name: "q", value: tier)]
+            if let hlsURL = comps?.url {
+                return (hlsURL, tier)
+            }
+        }
+        return (url, nil)
+    }
+
     func prewarm(url: URL, startTime: Double, headers: [String: String]) {
         let work = { [weak self] in
             guard let self = self else { return }
+            self.probeNetworkSpeedIfNeeded(for: url, headers: headers)
             guard self.activeRequest == nil else { return }
-            if self.prewarmedURL == url && self.prewarmedItem != nil {
+            let target = self.effectiveStreamTarget(for: url)
+            if self.prewarmedURL == target.url && self.prewarmedItem != nil {
                 return
             }
             let options: [String: Any]? = !headers.isEmpty
                 ? ["AVURLAssetHTTPHeaderFieldsKey": headers]
                 : nil
-            let asset = AVURLAsset(url: url, options: options)
+            let asset = AVURLAsset(url: target.url, options: options)
             asset.loadValuesAsynchronously(forKeys: ["playable", "tracks", "duration"], completionHandler: nil)
             let item = AVPlayerItem(asset: asset)
             item.preferredForwardBufferDuration = 3
-            self.prewarmedURL = url
+            if let tier = target.lowWifiTier {
+                item.preferredPeakBitRate = (tier == "480") ? 1_400_000 : 2_600_000
+            }
+            self.prewarmedURL = target.url
             self.prewarmedAsset = asset
             self.prewarmedItem = item
         }
@@ -3456,21 +3485,11 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             }
 
             self.probeNetworkSpeedIfNeeded(for: request.url, headers: request.headers)
-            var effectiveURL = request.url
-            var lowWifiTier: String? = nil
-            if !request.isLocalOfflineFile, let tier = self.preferredLowWifiQuality(for: request.url) {
-                let rawPath = request.url.path
-                if let match = rawPath.range(of: #"^/video/([^/?#]+)"#, options: .regularExpression) {
-                    let videoId = String(rawPath[match].dropFirst("/video/".count))
-                    var comps = URLComponents(url: request.url, resolvingAgainstBaseURL: false)
-                    comps?.path = "/video-hls/\(videoId)/index.m3u8"
-                    comps?.queryItems = [URLQueryItem(name: "q", value: tier)]
-                    if let hlsURL = comps?.url {
-                        effectiveURL = hlsURL
-                        lowWifiTier = tier
-                    }
-                }
-            }
+            let target = request.isLocalOfflineFile
+                ? (url: request.url, lowWifiTier: Optional<String>.none)
+                : self.effectiveStreamTarget(for: request.url)
+            let effectiveURL = target.url
+            let lowWifiTier = target.lowWifiTier
 
             let item: AVPlayerItem
             if !request.isLocalOfflineFile && self.prewarmedURL == effectiveURL,
