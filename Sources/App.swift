@@ -3332,6 +3332,48 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         }
     }
 
+    private var lastNetProbeAt: Date = .distantPast
+    private var measuredNetMbps: Double = 0
+    private var netProbeInFlight = false
+
+    private func probeNetworkSpeedIfNeeded(for url: URL, headers: [String: String]) {
+        guard !url.isFileURL else { return }
+        if netProbeInFlight || Date().timeIntervalSince(lastNetProbeAt) < 90 { return }
+        guard var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
+        comps.path = "/api/net-probe"
+        comps.query = nil
+        guard let probeURL = comps.url else { return }
+        netProbeInFlight = true
+        lastNetProbeAt = Date()
+        var req = URLRequest(url: probeURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        let started = CFAbsoluteTimeGetCurrent()
+        URLSession.shared.dataTask(with: req) { [weak self] data, resp, _ in
+            let elapsed = max(0.005, CFAbsoluteTimeGetCurrent() - started)
+            let bytes = Double(data?.count ?? 0)
+            let ok = (resp as? HTTPURLResponse)?.statusCode == 200 && bytes >= 32768
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.netProbeInFlight = false
+                if ok {
+                    self.measuredNetMbps = (bytes * 8.0) / (elapsed * 1_000_000.0)
+                }
+            }
+        }.resume()
+    }
+
+    private func preferredLowWifiQuality(for url: URL) -> String? {
+        guard !url.isFileURL else { return nil }
+        let mode = (UserDefaults.standard.string(forKey: "vfStreamQuality") ?? "auto").lowercased()
+        if mode == "orig" { return nil }
+        if mode == "480" || mode == "720" { return mode }
+        if measuredNetMbps > 0 {
+            if measuredNetMbps < 2.2 { return "480" }
+            if measuredNetMbps < 4.5 { return "720" }
+        }
+        return nil
+    }
+
     func prewarm(url: URL, startTime: Double, headers: [String: String]) {
         let work = { [weak self] in
             guard let self = self else { return }
@@ -3413,8 +3455,25 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                 self.isLandscape = self.currentSceneIsLandscape()
             }
 
+            self.probeNetworkSpeedIfNeeded(for: request.url, headers: request.headers)
+            var effectiveURL = request.url
+            var lowWifiTier: String? = nil
+            if !request.isLocalOfflineFile, let tier = self.preferredLowWifiQuality(for: request.url) {
+                let rawPath = request.url.path
+                if let match = rawPath.range(of: #"^/video/([^/?#]+)"#, options: .regularExpression) {
+                    let videoId = String(rawPath[match].dropFirst("/video/".count))
+                    var comps = URLComponents(url: request.url, resolvingAgainstBaseURL: false)
+                    comps?.path = "/video-hls/\(videoId)/index.m3u8"
+                    comps?.queryItems = [URLQueryItem(name: "q", value: tier)]
+                    if let hlsURL = comps?.url {
+                        effectiveURL = hlsURL
+                        lowWifiTier = tier
+                    }
+                }
+            }
+
             let item: AVPlayerItem
-            if !request.isLocalOfflineFile && self.prewarmedURL == request.url,
+            if !request.isLocalOfflineFile && self.prewarmedURL == effectiveURL,
                let warmAsset = self.prewarmedAsset {
                 item = AVPlayerItem(asset: warmAsset)
                 self.prewarmedURL = nil
@@ -3424,11 +3483,14 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                 let options: [String: Any]? = (!request.isLocalOfflineFile && !request.headers.isEmpty)
                     ? ["AVURLAssetHTTPHeaderFieldsKey": request.headers]
                     : nil
-                let asset = AVURLAsset(url: request.url, options: options)
+                let asset = AVURLAsset(url: effectiveURL, options: options)
                 item = AVPlayerItem(asset: asset)
             }
             if !request.isLocalOfflineFile {
-                item.preferredForwardBufferDuration = 5.0
+                item.preferredForwardBufferDuration = 3.5
+                if let tier = lowWifiTier {
+                    item.preferredPeakBitRate = (tier == "480") ? 1_400_000 : 2_600_000
+                }
             }
 
             self.observeItem(item)
@@ -4042,6 +4104,10 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                 case .playing:
                     self.isPlaying = true
                     self.isBuffering = false
+                    if let curItem = self.player.currentItem, self.activeRequest?.isLocalOfflineFile == false,
+                       curItem.preferredForwardBufferDuration < 14.0 {
+                        curItem.preferredForwardBufferDuration = 14.0
+                    }
                     if self.player.isMuted != self.isMuted {
                         self.player.isMuted = self.isMuted
                     }
@@ -4119,15 +4185,23 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                 case .failed:
                     if !self.fallbackAttemptedForCurrentRequest, let req = self.activeRequest, !req.isLocalOfflineFile {
                         self.fallbackAttemptedForCurrentRequest = true
-                        let rawPath = req.url.path
-                        if let match = rawPath.range(of: #"^/video/([^/?#]+)"#, options: .regularExpression) {
-                            let videoId = String(rawPath[match].dropFirst("/video/".count))
+                        let failedURL = (item.asset as? AVURLAsset)?.url
+                        let opts: [String: Any]? = !req.headers.isEmpty ? ["AVURLAssetHTTPHeaderFieldsKey": req.headers] : nil
+                        var fallbackURL: URL? = nil
+                        if failedURL?.path.hasPrefix("/video-hls/") == true && failedURL != req.url {
+                            fallbackURL = req.url
+                        } else if let match = req.url.path.range(of: #"^/video/([^/?#]+)"#, options: .regularExpression) {
+                            let videoId = String(req.url.path[match].dropFirst("/video/".count))
                             var comps = URLComponents(url: req.url, resolvingAgainstBaseURL: false)
                             comps?.path = "/video-hls/\(videoId)/index.m3u8"
                             if let hlsURL = comps?.url, hlsURL != req.url {
-                                let opts: [String: Any]? = !req.headers.isEmpty ? ["AVURLAssetHTTPHeaderFieldsKey": req.headers] : nil
+                                fallbackURL = hlsURL
+                            }
+                        }
+                        if let hlsURL = fallbackURL {
+                            if true {
                                 let hlsItem = AVPlayerItem(asset: AVURLAsset(url: hlsURL, options: opts))
-                                hlsItem.preferredForwardBufferDuration = 12
+                                hlsItem.preferredForwardBufferDuration = 4.0
                                 self.clearItemObservers()
                                 self.observeItem(hlsItem)
                                 self.player.replaceCurrentItem(with: hlsItem)
