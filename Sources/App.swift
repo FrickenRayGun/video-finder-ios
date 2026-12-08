@@ -1454,6 +1454,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     private var isScrollLocked = false
     private var lastRequestedURL: String = ""
     private var isWebAudioSessionActive = false
+    private var willResignActiveObserver: NSObjectProtocol?
     private var nativePlayerEnabled: Bool
     let matchFirefoxUA: Bool
     private var activePickerCoordinator: NativeMediaPickerCoordinator?
@@ -1489,43 +1490,8 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         userContentController.addUserScript(bridgeScript)
         config.userContentController = userContentController
 
-        let copyCaptureJS = """
-        (() => {
-          if (window.__vfIabCopyHooked) return;
-          window.__vfIabCopyHooked = true;
-          const post = (val) => {
-            try {
-              const s = String(val || '').trim();
-              if (/https?:\/\/\S+/i.test(s)) {
-                window.webkit?.messageHandlers?.vfCopiedURL?.postMessage(s);
-              }
-            } catch {}
-          };
-          document.addEventListener('copy', () => {
-            const sel = String(window.getSelection?.() || '').trim();
-            if (sel) post(sel);
-          }, true);
-          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-            const origWrite = navigator.clipboard.writeText.bind(navigator.clipboard);
-            navigator.clipboard.writeText = function(text) {
-              post(text);
-              return origWrite(text);
-            };
-          }
-        })();
-        """
-        let copyUserScript = WKUserScript(source: copyCaptureJS, injectionTime: .atDocumentStart, forMainFrameOnly: false)
-        config.userContentController.addUserScript(copyUserScript)
-
         self.webView = WKWebView(frame: .zero, configuration: config)
         super.init()
-
-        let copyProxy = ClosureScriptMessageHandler { [weak self] message in
-            if let raw = message.body as? String {
-                self?.emitCopiedURLIfValid(raw)
-            }
-        }
-        config.userContentController.add(copyProxy, name: "vfCopiedURL")
 
         let weakProxy = WeakScriptMessageHandler(delegate: self)
         userContentController.add(weakProxy, name: Self.openPlayerHandler)
@@ -1594,6 +1560,15 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         settingsTap.delegate = self
         webView.addGestureRecognizer(settingsTap)
 
+        willResignActiveObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self, self.isMiniplayerPlaying else { return }
+            self.prepareWebMiniplayerForBackgroundPiP()
+        }
+
         load(urlString: initialURL)
     }
 
@@ -1626,14 +1601,43 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     }
 
     func prepareWebMiniplayerForBackgroundPiP() {
-        activateWebPlaybackAudioSession()
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .moviePlayback, options: [])
+            try session.setActive(true)
+            isWebAudioSessionActive = true
+        } catch {
+            activateWebPlaybackAudioSession()
+        }
+        let triggerJS = "window.__vfMiniPrepareBackgroundPiP && window.__vfMiniPrepareBackgroundPiP();"
+        if Thread.isMainThread {
+            self.webView.evaluateJavaScript(triggerJS, completionHandler: nil)
+        } else {
+            DispatchQueue.main.async {
+                self.webView.evaluateJavaScript(triggerJS, completionHandler: nil)
+            }
+        }
+    }
+
+    func syncNativePiPState(active: Bool, videoURL: String?) {
+        let js = "window.__vfSetExternalPiPState && window.__vfSetExternalPiPState(active, url);"
         DispatchQueue.main.async {
-            self.webView.evaluateJavaScript("window.__vfMiniPrepareBackgroundPiP && window.__vfMiniPrepareBackgroundPiP();", completionHandler: nil)
+            self.webView.callAsyncJavaScript(
+                js,
+                arguments: ["active": active, "url": videoURL ?? ""],
+                in: nil,
+                in: .page,
+                completionHandler: nil
+            )
         }
     }
 
     private func handleUIStateMessage(_ body: Any) {
         guard let dict = body as? [String: Any] else { return }
+        if let startMutedPref = (dict["startMutedPref"] as? Bool) ?? (dict["startMutedPref"] as? NSNumber)?.boolValue {
+            UserDefaults.standard.set(startMutedPref, forKey: "vfStartMuted")
+            if dict.count == 1 { return }
+        }
         let guideOpen = dict["guideOpen"] as? Bool ?? false
         let disablePullRefresh = dict["disablePullRefresh"] as? Bool ?? false
         let miniPlaying = dict["miniPlaying"] as? Bool ?? false
@@ -1935,13 +1939,14 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             const vh = Number(video.videoHeight) || 0;
             const isPortrait = vh > vw && vh > 0;
             const startMutedEl = document.getElementById('startMuted');
-            let startMutedPref = Boolean(startMutedEl && startMutedEl.checked);
-            try {
-              const storedMute = localStorage.getItem('videoFinder.startMuted');
-              if (storedMute === '1') startMutedPref = true;
-              else if (storedMute === '0' && !startMutedEl) startMutedPref = false;
-            } catch (_) {}
-            const shouldStartMuted = Boolean(startMutedPref || video.muted);
+            let startMutedPref = false;
+            if (startMutedEl) {
+              startMutedPref = Boolean(startMutedEl.checked);
+            } else {
+              try { startMutedPref = localStorage.getItem('videoFinder.startMuted') === '1'; } catch (_) {}
+            }
+            const userUnmuted = video.dataset && video.dataset.vfUserMute === 'unmuted';
+            const shouldStartMuted = userUnmuted ? false : Boolean(startMutedPref || video.muted);
             const srcToStash = video.currentSrc || video.src;
             try {
               video.pause();
@@ -2355,7 +2360,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                 ?? (body["muted"] as? Bool)
                 ?? (body["muted"] as? NSNumber)?.boolValue
                 ?? false
-            let startMuted = prefActive || mutedFlag
+            let startMuted = mutedFlag || (parsedPref == nil && prefActive)
             let rawMarkers = body["markers"] as? [[String: Any]] ?? []
             let markers: [VideoTimelineMarker] = rawMarkers.compactMap { m in
                 guard let t = (m["time"] as? NSNumber)?.doubleValue, t.isFinite, t >= 0 else { return nil }
@@ -2615,8 +2620,43 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
             config.applicationNameForUserAgent = "FxiOS/130.0"
         }
 
+        let copyCaptureJS = """
+        (() => {
+          if (window.__vfIabCopyHooked) return;
+          window.__vfIabCopyHooked = true;
+          const post = (val) => {
+            try {
+              const s = String(val || '').trim();
+              if (/https?:\/\/\S+/i.test(s)) {
+                window.webkit?.messageHandlers?.vfCopiedURL?.postMessage(s);
+              }
+            } catch {}
+          };
+          document.addEventListener('copy', () => {
+            const sel = String(window.getSelection?.() || '').trim();
+            if (sel) post(sel);
+          }, true);
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            const origWrite = navigator.clipboard.writeText.bind(navigator.clipboard);
+            navigator.clipboard.writeText = function(text) {
+              post(text);
+              return origWrite(text);
+            };
+          }
+        })();
+        """
+        let copyUserScript = WKUserScript(source: copyCaptureJS, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        config.userContentController.addUserScript(copyUserScript)
+
         self.webView = WKWebView(frame: .zero, configuration: config)
         super.init()
+
+        let copyProxy = ClosureScriptMessageHandler { [weak self] message in
+            if let raw = message.body as? String {
+                self?.emitCopiedURLIfValid(raw)
+            }
+        }
+        config.userContentController.add(copyProxy, name: "vfCopiedURL")
 
         let bgColor = UIColor(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0, alpha: 1.0)
         webView.navigationDelegate = self
@@ -3139,6 +3179,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     var onNativePlaybackStarted: ((NativeVideoRequest) -> Void)?
     private var recordedWatchForRequestID: UUID?
     var onRotateLandscapeWhileInline: (() -> Void)?
+    var onPiPStateChanged: ((Bool, String?) -> Void)?
 
     private weak var attachedLayer: AVPlayerLayer?
     private var pipController: AVPictureInPictureController?
@@ -3342,6 +3383,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             self.errorMessage = nil
             self.isBuffering = !request.isLocalOfflineFile
             self.isPiPActive = false
+            self.onPiPStateChanged?(false, nil)
             self.isTempFastSpeed = false
             self.isSettingsMenuOpen = false
             self.isScreenLocked = false
@@ -3701,6 +3743,38 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         scheduleAutoHideControls()
     }
 
+    func toggleWindowLoop() {
+        if hasActiveABLoop {
+            loopA = nil
+            loopB = nil
+            isMomentsOnly = false
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            showTransientBadge("Loop Off")
+        } else {
+            let anchor = max(0, currentTime)
+            let startA = max(0, anchor - 5.0)
+            let maxDur = duration > 0 ? duration : (anchor + 5.0)
+            let endB = min(maxDur, anchor + 5.0)
+            guard endB > startA + 0.4 else { return }
+            loopA = startA
+            loopB = endB
+            isMomentsOnly = false
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            showTransientBadge("Loop ±5s")
+        }
+        scheduleAutoHideControls()
+    }
+
+    private func showTransientBadge(_ text: String) {
+        aspectFeedbackText = text
+        aspectFeedbackWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.aspectFeedbackText = nil
+        }
+        aspectFeedbackWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: item)
+    }
+
     func clearABLoop() {
         loopA = nil
         loopB = nil
@@ -3879,7 +3953,13 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     }
 
     func togglePictureInPicture() {
-        activatePlaybackAudioSession()
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .moviePlayback, options: [])
+            try session.setActive(true)
+        } catch {
+            activatePlaybackAudioSession()
+        }
         if pipController == nil, let layer = attachedLayer {
             configurePiPController(for: layer)
         }
@@ -3890,6 +3970,8 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         } else if pip.isPictureInPicturePossible {
             pipSessionID = activeRequest?.id
             isRestoringFromPiP = false
+            attachedLayer?.videoGravity = .resizeAspect
+            isAspectFill = false
             pip.startPictureInPicture()
         }
     }
@@ -3960,6 +4042,13 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                 case .playing:
                     self.isPlaying = true
                     self.isBuffering = false
+                    if self.player.isMuted != self.isMuted {
+                        self.player.isMuted = self.isMuted
+                    }
+                    let expectedVol: Float = self.isMuted ? 0.0 : 1.0
+                    if abs(self.player.volume - expectedVol) > 0.01 {
+                        self.player.volume = expectedVol
+                    }
                     self.scheduleAutoHideControls()
                     if let req = self.activeRequest, self.recordedWatchForRequestID != req.id {
                         self.recordedWatchForRequestID = req.id
@@ -3988,21 +4077,33 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                 guard let self = self else { return }
                 switch item.status {
                 case .readyToPlay:
+                    self.player.isMuted = self.isMuted
+                    self.player.volume = self.isMuted ? 0.0 : 1.0
                     let dur = CMTimeGetSeconds(item.duration)
                     if dur.isFinite && dur > 0 {
                         self.duration = dur
                     }
                     if !self.orientationApplied {
-                        let sz = item.presentationSize
-                        if sz.width > 0 && sz.height > 0 {
+                        var resolvedSize = item.presentationSize
+                        if let vTrack = item.asset.tracks(withMediaType: .video).first {
+                            let transformed = vTrack.naturalSize.applying(vTrack.preferredTransform)
+                            let tw = abs(transformed.width)
+                            let th = abs(transformed.height)
+                            if tw > 0 && th > 0 {
+                                resolvedSize = CGSize(width: tw, height: th)
+                            }
+                        }
+                        if resolvedSize.width > 0 && resolvedSize.height > 0 {
                             self.orientationApplied = true
-                            self.isPortraitVideo = sz.height > sz.width
-                            if self.isPortraitVideo {
-                                self.isLandscape = false
-                                self.requestOrientation(.portrait)
-                            } else {
-                                self.isLandscape = true
-                                self.requestOrientation(.landscapeRight)
+                            self.isPortraitVideo = resolvedSize.height > resolvedSize.width
+                            if !self.isPiPActive {
+                                if self.isPortraitVideo {
+                                    self.isLandscape = false
+                                    self.requestOrientation(.portrait)
+                                } else {
+                                    self.isLandscape = true
+                                    self.requestOrientation(.landscapeRight)
+                                }
                             }
                         }
                     }
@@ -4030,6 +4131,8 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                                 self.clearItemObservers()
                                 self.observeItem(hlsItem)
                                 self.player.replaceCurrentItem(with: hlsItem)
+                                self.player.isMuted = self.isMuted
+                                self.player.volume = self.isMuted ? 0.0 : 1.0
                                 if self.currentTime > 0.5 {
                                     self.player.seek(to: CMTime(seconds: self.currentTime, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
                                         self?.player.playImmediately(atRate: self?.playbackRate ?? 1.0)
@@ -4089,9 +4192,15 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             object: item,
             queue: .main
         ) { [weak self] _ in
-            self?.isPlaying = false
-            self?.isTempFastSpeed = false
-            self?.showControls = true
+            guard let self = self else { return }
+            if let a = self.loopA, let b = self.loopB, b > a + 0.4 {
+                self.jumpSilently(to: a)
+                self.player.playImmediately(atRate: self.playbackRate)
+                return
+            }
+            self.isPlaying = false
+            self.isTempFastSpeed = false
+            self.showControls = true
         }
     }
 
@@ -4173,12 +4282,17 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             self.isRestoringFromPiP = false
             self.isSettingsMenuOpen = false
             self.endTemporaryFastSpeed()
+            self.isLandscape = false
+            AppDelegate.orientationLock = .allButUpsideDown
+            self.requestOrientation(.portrait)
+            self.onPiPStateChanged?(true, self.activeRequest?.url.absoluteString)
         }
     }
 
     func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         DispatchQueue.main.async {
             self.isPiPActive = true
+            self.onPiPStateChanged?(true, self.activeRequest?.url.absoluteString)
         }
     }
 
@@ -4189,6 +4303,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             self.isRestoringFromPiP = false
             self.pipSessionID = nil
             self.isPiPActive = false
+            self.onPiPStateChanged?(false, nil)
             if !wasRestoring, let stoppedSession, self.activeRequest?.id == stoppedSession {
                 self.close(resumeInWeb: false)
             }
@@ -4213,6 +4328,14 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         DispatchQueue.main.async {
             self.isRestoringFromPiP = true
             self.isPiPActive = false
+            self.onPiPStateChanged?(false, nil)
+            if self.isPortraitVideo {
+                self.isLandscape = false
+                self.requestOrientation(.portrait)
+            } else {
+                self.isLandscape = true
+                self.requestOrientation(.landscapeRight)
+            }
             self.showControlsTemporarily(autoHide: true)
             DispatchQueue.main.async {
                 completionHandler(true)
@@ -4720,74 +4843,8 @@ struct NativePlayerOverlayView: View {
                 }
             }
 
-            Divider().overlay(Color.white.opacity(0.12))
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text("HIGHLIGHTS & A-B LOOP")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(.white.opacity(0.6))
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        if let markers = activeReq?.markers, !markers.isEmpty {
-                            Button {
-                                controller.toggleMomentsOnly()
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: "sparkles")
-                                    Text("Moments (\(markers.count))")
-                                }
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(controller.isMomentsOnly ? .black : .white)
-                                .padding(.horizontal, 12)
-                                .frame(height: 34)
-                                .background(controller.isMomentsOnly ? finderPink : Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
-                            }
-                            .buttonStyle(.plain)
-                        }
-
-                        Button {
-                            controller.setLoopPointA()
-                        } label: {
-                            Text(controller.loopA.map { "A: \(formatTime($0))" } ?? "Set A")
-                                .font(.caption.weight(.bold).monospacedDigit())
-                                .foregroundStyle(controller.loopA != nil ? .black : .white)
-                                .padding(.horizontal, 12)
-                                .frame(height: 34)
-                                .background(controller.loopA != nil ? finderPink : Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            controller.setLoopPointB()
-                        } label: {
-                            Text(controller.loopB.map { "B: \(formatTime($0))" } ?? "Set B")
-                                .font(.caption.weight(.bold).monospacedDigit())
-                                .foregroundStyle(controller.loopB != nil ? .black : .white)
-                                .padding(.horizontal, 12)
-                                .frame(height: 34)
-                                .background(controller.loopB != nil ? finderPink : Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
-                        }
-                        .buttonStyle(.plain)
-
-                        if controller.isMomentsOnly || controller.loopA != nil || controller.loopB != nil {
-                            Button {
-                                controller.clearABLoop()
-                            } label: {
-                                Text("Clear")
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 12)
-                                    .frame(height: 34)
-                                    .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-            }
-
             if let req = activeReq {
+                Divider().overlay(Color.white.opacity(0.12))
                 if !req.isLocalOfflineFile {
                     Button {
                         controller.grabCurrentFrameToPosts()
@@ -5083,6 +5140,30 @@ struct NativePlayerOverlayView: View {
                         .foregroundStyle(.white)
                         .frame(width: 34, height: 34)
                 }
+
+                Button {
+                    controller.toggleWindowLoop()
+                } label: {
+                    Image(systemName: "repeat")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(controller.hasActiveABLoop ? Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0) : .white)
+                        .frame(width: 34, height: 34)
+                        .background(
+                            controller.hasActiveABLoop
+                                ? Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0).opacity(0.22)
+                                : Color.clear,
+                            in: Circle()
+                        )
+                        .overlay(
+                            Circle().stroke(
+                                controller.hasActiveABLoop
+                                    ? Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0).opacity(0.65)
+                                    : Color.clear,
+                                lineWidth: 1
+                            )
+                        )
+                }
+                .accessibilityLabel(controller.hasActiveABLoop ? "Disable 5 second loop" : "Loop 5 seconds around current time")
             }
 
             ScrubProgressBar(
@@ -17155,7 +17236,12 @@ struct ContentView: View {
                 store.syncNativePlayerProgress(at: seconds)
             }
             nativePlayer.onDismiss = { seconds, resumeInWeb in
+                store.markWebAudioSessionInactive()
+                store.syncNativePiPState(active: false, videoURL: nil)
                 store.syncNativePlayerClosed(at: seconds, resumeInWeb: resumeInWeb)
+            }
+            nativePlayer.onPiPStateChanged = { active, videoURL in
+                store.syncNativePiPState(active: active, videoURL: videoURL)
             }
             nativePlayer.onNativePlaybackStarted = { request in
                 if !request.isLocalOfflineFile {
