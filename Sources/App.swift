@@ -17421,6 +17421,10 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @AppStorage("serverURL") private var serverURL: String = ContentView.defaultURL
+    @AppStorage("vfConnectionMode") private var connectionMode: String = "auto"
+    @ObservedObject private var driveAuth = DriveAuthManager.shared
+    @ObservedObject private var vaultManager = CryptomatorVault.shared
+    @ObservedObject private var vaultProxy = LocalVaultProxy.shared
     @AppStorage("matchFirefoxUA") private var matchFirefoxUA: Bool = false
     @AppStorage("useNativePlayer") private var useNativePlayer: Bool = true
     @AppStorage("requireBiometricLock") private var requireBiometricLock: Bool = false
@@ -17443,8 +17447,16 @@ struct ContentView: View {
         let nativeEnabled = defaults.object(forKey: "useNativePlayer") == nil
             ? true
             : defaults.bool(forKey: "useNativePlayer")
+        let mode = defaults.string(forKey: "vfConnectionMode") ?? "auto"
+        let startURL: String
+        if mode == "vault" {
+            LocalVaultProxy.shared.start()
+            startURL = LocalVaultProxy.shared.baseURLString ?? "about:blank"
+        } else {
+            startURL = savedURL
+        }
         _store = StateObject(wrappedValue: WebViewStore(
-            initialURL: savedURL,
+            initialURL: startURL,
             matchFirefoxUA: firefoxUA,
             useNativePlayer: nativeEnabled
         ))
@@ -17522,11 +17534,17 @@ struct ContentView: View {
                         .foregroundStyle(.tertiary)
                     HStack(spacing: 12) {
                         Button("Retry") {
-                            store.load(urlString: serverURL)
+                            resolveConnectionRoute(forceProbe: true)
                         }
                         .buttonStyle(.borderedProminent)
 
-                        Button("Change URL") {
+                        Button("Drive Vault") {
+                            activateDriveVaultFallback()
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.pink)
+
+                        Button("Settings") {
                             store.showSettings = true
                         }
                         .buttonStyle(.bordered)
@@ -17621,6 +17639,7 @@ struct ContentView: View {
             if nativePlayer.activeRequest == nil {
                 AppDelegate.enforcePortraitLock()
             }
+            resolveConnectionRoute()
         }
         .onChange(of: useNativePlayer) { newValue in
             store.setNativePlayerEnabled(newValue)
@@ -17636,24 +17655,6 @@ struct ContentView: View {
         }
         .onChange(of: requireBiometricLock) { newValue in
             lockManager.handleToggleChanged(requireBiometricLock: newValue)
-        }
-        .onOpenURL { incoming in
-            guard incoming.scheme?.lowercased() == "videofinder",
-                  incoming.host?.lowercased() == "enqueue",
-                  let comps = URLComponents(url: incoming, resolvingAgainstBaseURL: false),
-                  let rawURL = comps.queryItems?.first(where: { $0.name == "url" })?.value,
-                  !rawURL.isEmpty else {
-                return
-            }
-            let priority = comps.queryItems?.first(where: { $0.name == "priority" })?.value == "later" ? "later" : "now"
-            let manual = manualFinderToken.trimmingCharacters(in: .whitespacesAndNewlines)
-            let tok = manual.isEmpty ? store.capturedFinderToken : manual
-            offlineManager.enqueueSharedURLFromExtension(
-                rawURL: rawURL,
-                priority: priority,
-                serverURL: serverURL,
-                token: tok
-            )
         }
         .onOpenURL { incoming in
             guard incoming.scheme?.lowercased() == "videofinder",
@@ -17740,6 +17741,57 @@ struct ContentView: View {
             store.fetchCookieHeader(for: normalized, completion: finishEnqueue)
         } else {
             finishEnqueue(nil)
+        }
+    }
+
+    private func activateDriveVaultFallback() {
+        LocalVaultProxy.shared.start()
+        Task {
+            for _ in 0..<20 {
+                if let base = LocalVaultProxy.shared.baseURLString {
+                    try? await LocalVaultProxy.shared.refreshMetadataCache()
+                    await MainActor.run {
+                        store.errorMessage = nil
+                        store.load(urlString: base)
+                    }
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+    }
+
+    private func resolveConnectionRoute(forceProbe: Bool = false) {
+        if connectionMode == "vault" {
+            activateDriveVaultFallback()
+            return
+        }
+        if connectionMode == "pc" {
+            if forceProbe { store.load(urlString: serverURL) }
+            return
+        }
+        // Auto mode: probe Tailscale PC with 2.5s timeout; auto-fallback to Drive Vault if unreachable
+        guard let url = URL(string: serverURL) else {
+            if vaultManager.isUnlocked && driveAuth.isSignedIn {
+                activateDriveVaultFallback()
+            }
+            return
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 2.5)
+        req.httpMethod = "HEAD"
+        Task {
+            do {
+                let (_, resp) = try await URLSession.shared.data(for: req)
+                if let http = resp as? HTTPURLResponse, (200...499).contains(http.statusCode) {
+                    if forceProbe {
+                        await MainActor.run { store.load(urlString: serverURL) }
+                    }
+                    return
+                }
+            } catch {}
+            if vaultManager.isUnlocked && driveAuth.isSignedIn {
+                activateDriveVaultFallback()
+            }
         }
     }
 }
@@ -17869,6 +17921,24 @@ struct SettingsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                DriveVaultSettingsSection(
+                    serverURL: serverURL,
+                    store: store,
+                    onActivateVault: {
+                        LocalVaultProxy.shared.start()
+                        Task {
+                            try? await Task.sleep(nanoseconds: 250_000_000)
+                            if let base = LocalVaultProxy.shared.baseURLString {
+                                try? await LocalVaultProxy.shared.refreshMetadataCache()
+                                await MainActor.run {
+                                    store.errorMessage = nil
+                                    store.load(urlString: base)
+                                }
+                            }
+                        }
+                    }
+                )
+
                 Section("Server") {
                     TextField("http://100.66.41.6:8766", text: $draftURL)
                         .keyboardType(.URL)
@@ -17916,12 +17986,6 @@ struct SettingsSheet: View {
                 } footer: {
                     Text("Saved videos stay on your iPhone in Documents/OfflineVideos/ and play even when Tailscale or your Windows server is unreachable.")
                 }
-
-                AutoOfflinePackSettingsSection(
-                    serverURL: serverURL,
-                    token: effectiveFinderToken,
-                    offlineManager: offlineManager
-                )
 
                 AutoOfflinePackSettingsSection(
                     serverURL: serverURL,
@@ -18171,6 +18235,172 @@ struct SettingsSheet: View {
         case .completed: return .green
         case .duplicate: return .orange
         case .failed: return .red
+        }
+    }
+}
+
+
+private struct DriveVaultSettingsSection: View {
+    let serverURL: String
+    @ObservedObject var store: WebViewStore
+    let onActivateVault: () -> Void
+
+    @AppStorage("vfConnectionMode") private var connectionMode: String = "auto"
+    @ObservedObject private var driveAuth = DriveAuthManager.shared
+    @ObservedObject private var vault = CryptomatorVault.shared
+    @ObservedObject private var proxy = LocalVaultProxy.shared
+
+    @State private var clientIDDraft: String = DriveAuthManager.shared.clientID
+    @State private var vaultPassword: String = ""
+    @State private var busy: Bool = false
+    @State private var note: String?
+
+    var body: some View {
+        Section {
+            Picker("Connection Mode", selection: $connectionMode) {
+                Text("Auto (PC → Drive Vault)").tag("auto")
+                Text("Tailscale PC Only").tag("pc")
+                Text("Drive Vault (Read-Only)").tag("vault")
+            }
+            .onChange(of: connectionMode) { newMode in
+                if newMode == "vault" {
+                    onActivateVault()
+                } else if newMode == "pc" {
+                    store.load(urlString: serverURL)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Google OAuth iOS Client ID")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField("12345-abc.apps.googleusercontent.com", text: $clientIDDraft)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.footnote.monospaced())
+                    .onChange(of: clientIDDraft) { val in
+                        driveAuth.clientID = val
+                    }
+            }
+
+            if driveAuth.isSignedIn {
+                HStack {
+                    Label("Google Drive Connected", systemImage: "checkmark.seal.fill")
+                        .foregroundStyle(.green)
+                    Spacer()
+                    Button("Sign Out", role: .destructive) {
+                        driveAuth.signOut()
+                        note = "Signed out of Google Drive."
+                    }
+                    .font(.footnote)
+                }
+            } else {
+                Button {
+                    busy = true
+                    note = nil
+                    Task {
+                        do {
+                            try await driveAuth.signIn()
+                            await MainActor.run {
+                                busy = false
+                                note = "Google Drive connected."
+                            }
+                        } catch {
+                            await MainActor.run {
+                                busy = false
+                                note = error.localizedDescription
+                            }
+                        }
+                    }
+                } label: {
+                    Label("Sign in with Google Drive", systemImage: "person.badge.key.fill")
+                }
+                .disabled(busy || clientIDDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            TextField("Vault Folder Path (e.g. VF Archive)", text: $vault.vaultDriveFolderPath)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .font(.footnote.monospaced())
+
+            if vault.isUnlocked {
+                HStack {
+                    Label("Cryptomator Masterkey Saved", systemImage: "lock.open.fill")
+                        .foregroundStyle(.green)
+                    Spacer()
+                    Button("Lock & Forget", role: .destructive) {
+                        vault.lockAndForgetKey()
+                        proxy.stop()
+                        note = "Masterkey removed from Keychain."
+                    }
+                    .font(.footnote)
+                }
+
+                Button {
+                    busy = true
+                    note = nil
+                    Task {
+                        do {
+                            try await LocalVaultProxy.shared.refreshMetadataCache()
+                            await MainActor.run {
+                                busy = false
+                                note = "Synced catalog.json & HTML from Drive Vault."
+                            }
+                        } catch {
+                            await MainActor.run {
+                                busy = false
+                                note = error.localizedDescription
+                            }
+                        }
+                    }
+                } label: {
+                    Label(busy ? "Syncing Vault Metadata..." : "Sync Vault Metadata Now", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .disabled(busy || !driveAuth.isSignedIn)
+
+                Button("Open Drive Vault Now") {
+                    onActivateVault()
+                }
+                .disabled(!driveAuth.isSignedIn)
+            } else {
+                SecureField("Cryptomator Vault Password", text: $vaultPassword)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+
+                Button {
+                    let pw = vaultPassword
+                    vaultPassword = ""
+                    busy = true
+                    note = nil
+                    Task {
+                        do {
+                            try await vault.unlockWithPassword(pw)
+                            await MainActor.run {
+                                busy = false
+                                note = "Vault unlocked and masterkey saved to Keychain."
+                            }
+                        } catch {
+                            await MainActor.run {
+                                busy = false
+                                note = error.localizedDescription
+                            }
+                        }
+                    }
+                } label: {
+                    Label(busy ? "Deriving Masterkey..." : "Unlock & Save Masterkey", systemImage: "key.fill")
+                }
+                .disabled(busy || vaultPassword.isEmpty || !driveAuth.isSignedIn)
+            }
+
+            if let note = note {
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Drive Vault Fallback (Read-Only)")
+        } footer: {
+            Text("Decrypts E:\.vf-mobile and .c9r video chunks directly from Google Drive on iPhone when your Windows PC is offline.")
         }
     }
 }

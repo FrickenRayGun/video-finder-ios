@@ -1,0 +1,278 @@
+﻿import Foundation
+import AuthenticationServices
+import CryptoKit
+import Security
+import UIKit
+
+final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPresentationContextProviding {
+    static let shared = DriveAuthManager()
+
+    @Published private(set) var isSignedIn: Bool = false
+    @Published private(set) var userEmail: String = ""
+    @Published var authError: String?
+
+    var clientID: String {
+        get { UserDefaults.standard.string(forKey: "vfDriveClientID") ?? "" }
+        set { UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "vfDriveClientID") }
+    }
+
+    private var redirectScheme: String {
+        let parts = clientID.split(separator: ".")
+        return parts.reversed().joined(separator: ".")
+    }
+
+    private var redirectURI: String {
+        "\(redirectScheme):/oauth2redirect"
+    }
+
+    private let keychainService = "com.frickenraygun.videofinder.drive"
+    private let refreshAccount = "google_refresh_token"
+    private var cachedAccessToken: String?
+    private var accessTokenExpiry: Date = .distantPast
+
+    override init() {
+        super.init()
+        self.isSignedIn = (readKeychain(account: refreshAccount) != nil)
+        self.userEmail = UserDefaults.standard.string(forKey: "vfDriveUserEmail") ?? ""
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first { $0.isKeyWindow } ?? ASPresentationAnchor()
+    }
+
+    @MainActor
+    func signIn() async throws {
+        let cid = clientID
+        guard !cid.isEmpty else {
+            throw NSError(domain: "DriveAuth", code: 1, userInfo: [NSLocalizedDescriptionKey: "Enter your Google OAuth iOS Client ID first."])
+        }
+
+        let verifier = Self.randomURLSafeString(length: 64)
+        let challenge = Self.codeChallenge(for: verifier)
+
+        var comps = URLComponents(string: "https://accounts.google.com/o/oauth2/v2/auth")!
+        comps.queryItems = [
+            URLQueryItem(name: "client_id", value: cid),
+            URLQueryItem(name: "redirect_uri", value: redirectURI),
+            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "scope", value: "https://www.googleapis.com/auth/drive.readonly email"),
+            URLQueryItem(name: "code_challenge", value: challenge),
+            URLQueryItem(name: "code_challenge_method", value: "S256"),
+            URLQueryItem(name: "access_type", value: "offline"),
+            URLQueryItem(name: "prompt", value: "consent"),
+        ]
+
+        let callbackURL: URL = try await withCheckedThrowingContinuation { cont in
+            let session = ASWebAuthenticationSession(url: comps.url!, callbackURLScheme: redirectScheme) { url, error in
+                if let error = error {
+                    cont.resume(throwing: error)
+                } else if let url = url {
+                    cont.resume(returning: url)
+                } else {
+                    cont.resume(throwing: URLError(.badServerResponse))
+                }
+            }
+            session.presentationContextProvider = self
+            session.prefersEphemeralWebBrowserSession = false
+            session.start()
+        }
+
+        guard let code = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false)?
+            .queryItems?.first(where: { $0.name == "code" })?.value else {
+            throw NSError(domain: "DriveAuth", code: 2, userInfo: [NSLocalizedDescriptionKey: "Missing OAuth authorization code."])
+        }
+
+        try await exchangeCode(code, verifier: verifier, clientID: cid)
+    }
+
+    func signOut() {
+        deleteKeychain(account: refreshAccount)
+        cachedAccessToken = nil
+        accessTokenExpiry = .distantPast
+        UserDefaults.standard.removeObject(forKey: "vfDriveUserEmail")
+        DispatchQueue.main.async {
+            self.isSignedIn = false
+            self.userEmail = ""
+        }
+    }
+
+    func validAccessToken() async throws -> String {
+        if let token = cachedAccessToken, Date() < accessTokenExpiry.addingTimeInterval(-60) {
+            return token
+        }
+        guard let refresh = readKeychain(account: refreshAccount), !refresh.isEmpty else {
+            throw NSError(domain: "DriveAuth", code: 401, userInfo: [NSLocalizedDescriptionKey: "Google Drive is not signed in."])
+        }
+        let cid = clientID
+        var req = URLRequest(url: URL(string: "https://oauth2.googleapis.com/token")!)
+        req.httpMethod = "POST"
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        let body = [
+            "client_id=\(Self.urlEncode(cid))",
+            "grant_type=refresh_token",
+            "refresh_token=\(Self.urlEncode(refresh))",
+        ].joined(separator: "&")
+        req.httpBody = body.data(using: .utf8)
+
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let token = json["access_token"] as? String else {
+            throw NSError(domain: "DriveAuth", code: 401, userInfo: [NSLocalizedDescriptionKey: "Failed to refresh Google Drive token."])
+        }
+        let expiresIn = (json["expires_in"] as? Double) ?? 3500
+        self.cachedAccessToken = token
+        self.accessTokenExpiry = Date().addingTimeInterval(expiresIn)
+        return token
+    }
+
+    private func exchangeCode(_ code: String, verifier: String, clientID: String) async throws {
+        var req = URLRequest(url: URL(string: "https://oauth2.googleapis.com/token")!)
+        req.httpMethod = "POST"
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        let body = [
+            "client_id=\(Self.urlEncode(clientID))",
+            "code=\(Self.urlEncode(code))",
+            "code_verifier=\(Self.urlEncode(verifier))",
+            "grant_type=authorization_code",
+            "redirect_uri=\(Self.urlEncode(redirectURI))",
+        ].joined(separator: "&")
+        req.httpBody = body.data(using: .utf8)
+
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let access = json["access_token"] as? String else {
+            throw NSError(domain: "DriveAuth", code: 3, userInfo: [NSLocalizedDescriptionKey: "OAuth token exchange failed."])
+        }
+        if let refresh = json["refresh_token"] as? String, !refresh.isEmpty {
+            saveKeychain(account: refreshAccount, value: refresh)
+        }
+        let expiresIn = (json["expires_in"] as? Double) ?? 3500
+        self.cachedAccessToken = access
+        self.accessTokenExpiry = Date().addingTimeInterval(expiresIn)
+        await MainActor.run {
+            self.isSignedIn = true
+            self.authError = nil
+        }
+    }
+
+    struct DriveFile: Decodable {
+        let id: String
+        let name: String
+        let mimeType: String
+        let size: String?
+        var byteSize: Int64 { Int64(size ?? "0") ?? 0 }
+    }
+
+    private struct DriveListResponse: Decodable {
+        let files: [DriveFile]
+    }
+
+    func findChild(named name: String, inParent parentID: String) async throws -> DriveFile? {
+        let token = try await validAccessToken()
+        let escaped = name.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
+        let q = "'\(parentID)' in parents and name = '\(escaped)' and trashed = false"
+        var comps = URLComponents(string: "https://www.googleapis.com/drive/v3/files")!
+        comps.queryItems = [
+            URLQueryItem(name: "q", value: q),
+            URLQueryItem(name: "fields", value: "files(id,name,mimeType,size)"),
+            URLQueryItem(name: "pageSize", value: "5"),
+        ]
+        var req = URLRequest(url: comps.url!)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        return try JSONDecoder().decode(DriveListResponse.self, from: data).files.first
+    }
+
+    func findFolderByPath(_ components: [String]) async throws -> DriveFile? {
+        var parent = "root"
+        var current: DriveFile?
+        for part in components where !part.isEmpty {
+            guard let found = try await findChild(named: part, inParent: parent) else { return nil }
+            current = found
+            parent = found.id
+        }
+        return current
+    }
+
+    func downloadBytes(fileID: String, byteRange: ClosedRange<Int64>? = nil) async throws -> Data {
+        let token = try await validAccessToken()
+        var comps = URLComponents(string: "https://www.googleapis.com/drive/v3/files/\(fileID)")!
+        comps.queryItems = [URLQueryItem(name: "alt", value: "media")]
+        var req = URLRequest(url: comps.url!)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let r = byteRange {
+            req.setValue("bytes=\(r.lowerBound)-\(r.upperBound)", forHTTPHeaderField: "Range")
+        }
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        return data
+    }
+
+    private func saveKeychain(account: String, value: String) {
+        let data = Data(value.utf8)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(query as CFDictionary)
+        var add = query
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(add as CFDictionary, nil)
+    }
+
+    private func readKeychain(account: String) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private func deleteKeychain(account: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+
+    private static func randomURLSafeString(length: Int) -> String {
+        var bytes = [UInt8](repeating: 0, count: length)
+        _ = SecRandomCopyBytes(kSecRandomDefault, length, &bytes)
+        return Data(bytes).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    private static func codeChallenge(for verifier: String) -> String {
+        let hash = SHA256.hash(data: Data(verifier.utf8))
+        return Data(hash).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    private static func urlEncode(_ s: String) -> String {
+        s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? s
+    }
+}
