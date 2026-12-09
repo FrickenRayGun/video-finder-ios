@@ -97,8 +97,9 @@ final class ShareViewController: UIViewController {
     }
 
     @objc private func handleSend() {
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
         guard let raw = sharedURLString,
-              let encoded = raw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
+              let encoded = raw.addingPercentEncoding(withAllowedCharacters: allowed) else {
             handleCancel()
             return
         }

@@ -1,4 +1,4 @@
-﻿import Foundation
+import Foundation
 import AuthenticationServices
 import CryptoKit
 import Security
@@ -32,8 +32,10 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
 
     private let keychainService = "com.frickenraygun.videofinder.drive"
     private let refreshAccount = "google_refresh_token"
+    private let tokenLock = NSLock()
     private var cachedAccessToken: String?
     private var accessTokenExpiry: Date = .distantPast
+    private var activeAuthSession: ASWebAuthenticationSession?
 
     override init() {
         super.init()
@@ -71,7 +73,10 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
         ]
 
         let callbackURL: URL = try await withCheckedThrowingContinuation { cont in
-            let session = ASWebAuthenticationSession(url: comps.url!, callbackURLScheme: redirectScheme) { url, error in
+            let session = ASWebAuthenticationSession(url: comps.url!, callbackURLScheme: redirectScheme) { [weak self] url, error in
+                DispatchQueue.main.async {
+                    self?.activeAuthSession = nil
+                }
                 if let error = error {
                     cont.resume(throwing: error)
                 } else if let url = url {
@@ -82,7 +87,11 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
             }
             session.presentationContextProvider = self
             session.prefersEphemeralWebBrowserSession = false
-            session.start()
+            self.activeAuthSession = session
+            if !session.start() {
+                self.activeAuthSession = nil
+                cont.resume(throwing: NSError(domain: "DriveAuth", code: 4, userInfo: [NSLocalizedDescriptionKey: "Could not start Google sign-in session."]))
+            }
         }
 
         guard let code = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false)?
@@ -95,8 +104,10 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
 
     func signOut() {
         deleteKeychain(account: refreshAccount)
+        tokenLock.lock()
         cachedAccessToken = nil
         accessTokenExpiry = .distantPast
+        tokenLock.unlock()
         UserDefaults.standard.removeObject(forKey: "vfDriveUserEmail")
         DispatchQueue.main.async {
             self.isSignedIn = false
@@ -104,9 +115,22 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
         }
     }
 
-    func validAccessToken() async throws -> String {
-        if let token = cachedAccessToken, Date() < accessTokenExpiry.addingTimeInterval(-60) {
-            return token
+    func invalidateCachedAccessToken() {
+        tokenLock.lock()
+        cachedAccessToken = nil
+        accessTokenExpiry = .distantPast
+        tokenLock.unlock()
+    }
+
+    func validAccessToken(forceRefresh: Bool = false) async throws -> String {
+        if !forceRefresh {
+            tokenLock.lock()
+            let tok = cachedAccessToken
+            let exp = accessTokenExpiry
+            tokenLock.unlock()
+            if let token = tok, Date() < exp.addingTimeInterval(-60) {
+                return token
+            }
         }
         guard let refresh = readKeychain(account: refreshAccount), !refresh.isEmpty else {
             throw NSError(domain: "DriveAuth", code: 401, userInfo: [NSLocalizedDescriptionKey: "Google Drive is not signed in."])
@@ -126,11 +150,14 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
         guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
               let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let token = json["access_token"] as? String else {
-            throw NSError(domain: "DriveAuth", code: 401, userInfo: [NSLocalizedDescriptionKey: "Failed to refresh Google Drive token."])
+            let detail = String(data: data, encoding: .utf8) ?? ""
+            throw NSError(domain: "DriveAuth", code: 401, userInfo: [NSLocalizedDescriptionKey: "Failed to refresh Google Drive token. \(detail)"])
         }
-        let expiresIn = (json["expires_in"] as? Double) ?? 3500
+        let expiresIn = (json["expires_in"] as? NSNumber)?.doubleValue ?? 3500
+        tokenLock.lock()
         self.cachedAccessToken = token
         self.accessTokenExpiry = Date().addingTimeInterval(expiresIn)
+        tokenLock.unlock()
         return token
     }
 
@@ -151,14 +178,17 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
         guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
               let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let access = json["access_token"] as? String else {
-            throw NSError(domain: "DriveAuth", code: 3, userInfo: [NSLocalizedDescriptionKey: "OAuth token exchange failed."])
+            let detail = String(data: data, encoding: .utf8) ?? ""
+            throw NSError(domain: "DriveAuth", code: 3, userInfo: [NSLocalizedDescriptionKey: "OAuth token exchange failed. \(detail)"])
         }
         if let refresh = json["refresh_token"] as? String, !refresh.isEmpty {
             saveKeychain(account: refreshAccount, value: refresh)
         }
-        let expiresIn = (json["expires_in"] as? Double) ?? 3500
+        let expiresIn = (json["expires_in"] as? NSNumber)?.doubleValue ?? 3500
+        tokenLock.lock()
         self.cachedAccessToken = access
         self.accessTokenExpiry = Date().addingTimeInterval(expiresIn)
+        tokenLock.unlock()
         await MainActor.run {
             self.isSignedIn = true
             self.authError = nil
@@ -177,21 +207,44 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
         let files: [DriveFile]
     }
 
-    func findChild(named name: String, inParent parentID: String) async throws -> DriveFile? {
+    private func authorizedData(for requestBuilder: (String) -> URLRequest) async throws -> (Data, HTTPURLResponse) {
         let token = try await validAccessToken()
+        let (data, resp) = try await URLSession.shared.data(for: requestBuilder(token))
+        if let http = resp as? HTTPURLResponse, http.statusCode == 401 {
+            invalidateCachedAccessToken()
+            let fresh = try await validAccessToken(forceRefresh: true)
+            let (retryData, retryResp) = try await URLSession.shared.data(for: requestBuilder(fresh))
+            guard let retryHttp = retryResp as? HTTPURLResponse else {
+                throw URLError(.badServerResponse)
+            }
+            return (retryData, retryHttp)
+        }
+        guard let http = resp as? HTTPURLResponse else {
+            throw URLError(.badServerResponse)
+        }
+        return (data, http)
+    }
+
+    func findChild(named name: String, inParent parentID: String, foldersOnly: Bool = false) async throws -> DriveFile? {
         let escaped = name.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
-        let q = "'\(parentID)' in parents and name = '\(escaped)' and trashed = false"
+        var q = "'\(parentID)' in parents and name = '\(escaped)' and trashed = false"
+        if foldersOnly {
+            q += " and mimeType = 'application/vnd.google-apps.folder'"
+        }
         var comps = URLComponents(string: "https://www.googleapis.com/drive/v3/files")!
         comps.queryItems = [
             URLQueryItem(name: "q", value: q),
             URLQueryItem(name: "fields", value: "files(id,name,mimeType,size)"),
             URLQueryItem(name: "pageSize", value: "5"),
         ]
-        var req = URLRequest(url: comps.url!)
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw URLError(.badServerResponse)
+        let url = comps.url!
+        let (data, http) = try await authorizedData { token in
+            var req = URLRequest(url: url)
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            return req
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw NSError(domain: "DriveAuth", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Google Drive lookup failed (HTTP \(http.statusCode))."])
         }
         return try JSONDecoder().decode(DriveListResponse.self, from: data).files.first
     }
@@ -200,7 +253,7 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
         var parent = "root"
         var current: DriveFile?
         for part in components where !part.isEmpty {
-            guard let found = try await findChild(named: part, inParent: parent) else { return nil }
+            guard let found = try await findChild(named: part, inParent: parent, foldersOnly: true) else { return nil }
             current = found
             parent = found.id
         }
@@ -208,17 +261,19 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
     }
 
     func downloadBytes(fileID: String, byteRange: ClosedRange<Int64>? = nil) async throws -> Data {
-        let token = try await validAccessToken()
         var comps = URLComponents(string: "https://www.googleapis.com/drive/v3/files/\(fileID)")!
         comps.queryItems = [URLQueryItem(name: "alt", value: "media")]
-        var req = URLRequest(url: comps.url!)
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        if let r = byteRange {
-            req.setValue("bytes=\(r.lowerBound)-\(r.upperBound)", forHTTPHeaderField: "Range")
+        let url = comps.url!
+        let (data, http) = try await authorizedData { token in
+            var req = URLRequest(url: url)
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            if let r = byteRange {
+                req.setValue("bytes=\(r.lowerBound)-\(r.upperBound)", forHTTPHeaderField: "Range")
+            }
+            return req
         }
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw URLError(.badServerResponse)
+        guard (200...299).contains(http.statusCode) else {
+            throw NSError(domain: "DriveAuth", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Google Drive download failed (HTTP \(http.statusCode))."])
         }
         return data
     }
@@ -277,7 +332,9 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
             .replacingOccurrences(of: "=", with: "")
     }
 
+    private static let formAllowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
     private static func urlEncode(_ s: String) -> String {
-        s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? s
+        s.addingPercentEncoding(withAllowedCharacters: formAllowed) ?? s
     }
 }

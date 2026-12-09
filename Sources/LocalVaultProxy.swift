@@ -1,4 +1,4 @@
-﻿import Foundation
+import Foundation
 import Network
 
 final class LocalVaultProxy: ObservableObject {
@@ -9,6 +9,7 @@ final class LocalVaultProxy: ObservableObject {
 
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "com.frickenraygun.videofinder.vaultproxy", qos: .userInitiated)
+    private let manifestLock = NSLock()
     private let cacheDir: URL
 
     private struct ManifestPayload: Decodable {
@@ -34,45 +35,64 @@ final class LocalVaultProxy: ObservableObject {
         return "http://127.0.0.1:\(port)"
     }
 
+    var hasCachedMetadata: Bool {
+        let fm = FileManager.default
+        return ["Video Finder.html", "catalog.json", "manifest.json"].allSatisfy {
+            fm.fileExists(atPath: cacheDir.appendingPathComponent($0).path)
+        }
+    }
+
     func start() {
-        guard listener == nil else { return }
-        do {
-            let params = NWParameters.tcp
-            params.allowLocalEndpointReuse = true
-            params.requiredInterfaceType = .loopback
-            let l = try NWListener(using: params, on: .any)
-            l.stateUpdateHandler = { [weak self] state in
-                guard let self = self else { return }
-                switch state {
-                case .ready:
-                    let p = l.port?.rawValue ?? 0
-                    DispatchQueue.main.async {
-                        self.port = p
-                        self.isRunning = p > 0
+        queue.async { [weak self] in
+            guard let self = self, self.listener == nil else { return }
+            do {
+                let params = NWParameters.tcp
+                params.allowLocalEndpointReuse = true
+                params.requiredInterfaceType = .loopback
+                let l = try NWListener(using: params, on: .any)
+                l.stateUpdateHandler = { [weak self] state in
+                    guard let self = self else { return }
+                    switch state {
+                    case .ready:
+                        let p = l.port?.rawValue ?? 0
+                        DispatchQueue.main.async {
+                            self.port = p
+                            self.isRunning = p > 0
+                        }
+                    case .failed, .cancelled:
+                        if self.listener === l {
+                            self.listener = nil
+                        }
+                        DispatchQueue.main.async {
+                            self.isRunning = false
+                            self.port = 0
+                        }
+                    default:
+                        break
                     }
-                case .failed, .cancelled:
-                    DispatchQueue.main.async {
-                        self.isRunning = false
-                        self.port = 0
-                    }
-                default:
-                    break
+                }
+                l.newConnectionHandler = { [weak self] conn in self?.handleConnection(conn) }
+                self.listener = l
+                l.start(queue: self.queue)
+            } catch {
+                self.listener = nil
+                DispatchQueue.main.async {
+                    self.isRunning = false
+                    self.port = 0
                 }
             }
-            l.newConnectionHandler = { [weak self] conn in self?.handleConnection(conn) }
-            self.listener = l
-            l.start(queue: queue)
-        } catch {
-            DispatchQueue.main.async { self.isRunning = false }
         }
     }
 
     func stop() {
-        listener?.cancel()
-        listener = nil
-        DispatchQueue.main.async {
-            self.isRunning = false
-            self.port = 0
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.listener?.cancel()
+            self.listener = nil
+            DispatchQueue.main.async {
+                self.isRunning = false
+                self.port = 0
+            }
         }
     }
 
@@ -85,9 +105,27 @@ final class LocalVaultProxy: ObservableObject {
             let dst = cacheDir.appendingPathComponent(name)
             try plain.write(to: dst, options: .atomic)
             if name == "manifest.json" {
-                self.manifestCache = try? JSONDecoder().decode(ManifestPayload.self, from: plain)
+                let decoded = try? JSONDecoder().decode(ManifestPayload.self, from: plain)
+                manifestLock.lock()
+                self.manifestCache = decoded
+                manifestLock.unlock()
             }
         }
+    }
+
+    private func getManifestEntry(for id: String) async throws -> ManifestPayload.Entry? {
+        manifestLock.lock()
+        let cached = manifestCache
+        manifestLock.unlock()
+        if let cached = cached {
+            return cached.videos[id]
+        }
+        let mData = try await loadOrFetchCached(name: "manifest.json")
+        let decoded = try JSONDecoder().decode(ManifestPayload.self, from: mData)
+        manifestLock.lock()
+        manifestCache = decoded
+        manifestLock.unlock()
+        return decoded.videos[id]
     }
 
     private func handleConnection(_ conn: NWConnection) {
@@ -107,9 +145,11 @@ final class LocalVaultProxy: ObservableObject {
         guard let first = lines.first else { conn.cancel(); return }
         let parts = first.split(separator: " ")
         guard parts.count >= 2 else { conn.cancel(); return }
-        let method = String(parts[0])
+        let method = String(parts[0]).uppercased()
         let target = String(parts[1])
-        let pathOnly = target.split(separator: "?").first.map(String.init) ?? "/"
+        let targetParts = target.split(separator: "?", maxSplits: 1)
+        let pathOnly = String(targetParts[0])
+        let queryOnly = targetParts.count > 1 ? String(targetParts[1]) : ""
 
         var headers: [String: String] = [:]
         for line in lines.dropFirst() {
@@ -125,30 +165,36 @@ final class LocalVaultProxy: ObservableObject {
             if pathOnly == "/" || pathOnly == "/index.html" {
                 let html = try await loadOrFetchCached(name: "Video Finder.html")
                 let patched = Self.injectReadOnlyPhoneMeta(html)
-                sendHTTP(conn: conn, status: "200 OK", contentType: "text/html; charset=utf-8", body: patched)
+                sendHTTP(conn: conn, status: "200 OK", contentType: "text/html; charset=utf-8", body: method == "HEAD" ? Data() : patched, contentLengthOverride: patched.count)
                 return
             }
             if pathOnly == "/api/state" || pathOnly == "/catalog" {
                 let cat = try await loadOrFetchCached(name: "catalog.json")
-                sendHTTP(conn: conn, status: "200 OK", contentType: "application/json; charset=utf-8", body: cat)
+                sendHTTP(conn: conn, status: "200 OK", contentType: "application/json; charset=utf-8", body: method == "HEAD" ? Data() : cat, contentLengthOverride: cat.count)
                 return
             }
             if pathOnly.hasPrefix("/thumb/") {
-                let id = String(pathOnly.dropFirst("/thumb/".count)).split(separator: ".").first.map(String.init) ?? ""
+                if queryOnly.contains("sprite=") {
+                    sendHTTP(conn: conn, status: "404 Not Found", contentType: "application/json", body: Data("{\"error\":\"Sprites unavailable in Drive Vault mode\"}".utf8))
+                    return
+                }
+                let rawId = String(pathOnly.dropFirst("/thumb/".count)).split(separator: ".").first.map(String.init) ?? ""
+                let id = rawId.removingPercentEncoding ?? rawId
                 let thumbData = try await fetchOrDecryptThumb(id: id)
-                sendHTTP(conn: conn, status: "200 OK", contentType: "image/jpeg", body: thumbData, extraHeaders: ["Cache-Control": "private, max-age=86400"])
+                sendHTTP(conn: conn, status: "200 OK", contentType: "image/jpeg", body: method == "HEAD" ? Data() : thumbData, contentLengthOverride: thumbData.count, extraHeaders: ["Cache-Control": "private, max-age=86400"])
                 return
             }
             if pathOnly.hasPrefix("/video/") || pathOnly.hasPrefix("/video-low/") || pathOnly.hasPrefix("/stream/") {
                 let prefix = pathOnly.hasPrefix("/video-low/") ? "/video-low/" : (pathOnly.hasPrefix("/stream/") ? "/stream/" : "/video/")
-                let id = String(pathOnly.dropFirst(prefix.count))
+                let rawId = String(pathOnly.dropFirst(prefix.count))
+                let id = rawId.removingPercentEncoding ?? rawId
                 try await serveEncryptedVideo(id: id, method: method, rangeHeader: headers["range"], conn: conn)
                 return
             }
             sendHTTP(conn: conn, status: "404 Not Found", contentType: "application/json", body: Data("{\"error\":\"Read-only Drive Vault mode\"}".utf8))
         } catch {
-            let msg = "{\"error\":\"\(error.localizedDescription.replacingOccurrences(of: "\"", with: "'"))\"}"
-            sendHTTP(conn: conn, status: "503 Service Unavailable", contentType: "application/json", body: Data(msg.utf8))
+            let errObj = (try? JSONSerialization.data(withJSONObject: ["error": error.localizedDescription])) ?? Data("{\"error\":\"Drive Vault error\"}".utf8)
+            sendHTTP(conn: conn, status: "503 Service Unavailable", contentType: "application/json", body: errObj)
         }
     }
 
@@ -164,49 +210,85 @@ final class LocalVaultProxy: ObservableObject {
     private func fetchOrDecryptThumb(id: String) async throws -> Data {
         let thumbsDir = cacheDir.appendingPathComponent("thumbs", isDirectory: true)
         try? FileManager.default.createDirectory(at: thumbsDir, withIntermediateDirectories: true)
-        let local = thumbsDir.appendingPathComponent("\(id).jpg")
+        let safeFile = id.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "..", with: "_")
+        let local = thumbsDir.appendingPathComponent("\(safeFile).jpg")
         if let existing = try? Data(contentsOf: local), !existing.isEmpty {
             return existing
         }
-        let df = try await CryptomatorVault.shared.resolveEncryptedFile(logicalRelPath: ".vf-mobile/thumbs/\(id).jpg")
+        let manifestThumbPath = (try? await getManifestEntry(for: id))?.thumbRelPath
+        let relPath = (manifestThumbPath?.isEmpty == false) ? manifestThumbPath! : ".vf-mobile/thumbs/\(id).jpg"
+        let df = try await CryptomatorVault.shared.resolveEncryptedFile(logicalRelPath: relPath)
         let plain = try await CryptomatorVault.shared.decryptFullFile(driveFile: df)
         try plain.write(to: local, options: .atomic)
         return plain
     }
 
     private func serveEncryptedVideo(id: String, method: String, rangeHeader: String?, conn: NWConnection) async throws {
-        if manifestCache == nil {
-            let mData = try await loadOrFetchCached(name: "manifest.json")
-            manifestCache = try JSONDecoder().decode(ManifestPayload.self, from: mData)
-        }
-        guard let entry = manifestCache?.videos[id] else {
+        guard let entry = try await getManifestEntry(for: id) else {
             sendHTTP(conn: conn, status: "404 Not Found", contentType: "application/json", body: Data("{\"error\":\"Video missing in vault manifest\"}".utf8))
             return
         }
         let driveFile = try await CryptomatorVault.shared.resolveEncryptedFile(logicalRelPath: entry.cloudRelPath)
+        let totalPlain = try CryptomatorVault.shared.plaintextSize(for: driveFile)
         let mime = entry.mimeType ?? "video/mp4"
+
+        if method == "HEAD" && rangeHeader == nil {
+            sendHTTP(
+                conn: conn,
+                status: "200 OK",
+                contentType: mime,
+                body: Data(),
+                contentLengthOverride: Int(min(Int64(Int.max), totalPlain)),
+                extraHeaders: ["Accept-Ranges": "bytes"]
+            )
+            return
+        }
+
+        if rangeHeader == nil && totalPlain > 0 && totalPlain <= 4 * 1024 * 1024 {
+            let (chunk, _, _) = try await CryptomatorVault.shared.decryptByteRange(
+                driveFile: driveFile,
+                requestedRange: 0...(totalPlain - 1)
+            )
+            sendHTTP(
+                conn: conn,
+                status: "200 OK",
+                contentType: mime,
+                body: method == "HEAD" ? Data() : chunk,
+                contentLengthOverride: chunk.count,
+                extraHeaders: ["Accept-Ranges": "bytes"]
+            )
+            return
+        }
 
         let reqRange: ClosedRange<Int64>
         if let rh = rangeHeader, rh.lowercased().hasPrefix("bytes=") {
             let spec = rh.dropFirst(6).split(separator: ",").first ?? ""
             let bounds = spec.split(separator: "-", omittingEmptySubsequences: false)
-            let start = Int64(bounds.first ?? "0") ?? 0
-            if bounds.count > 1, !bounds[1].isEmpty, let end = Int64(bounds[1]) {
-                reqRange = start...min(end, start + 4 * 1024 * 1024 - 1)
+            let firstPart = bounds.first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+            let secondPart = bounds.count > 1 ? bounds[1].trimmingCharacters(in: .whitespaces) : ""
+            if firstPart.isEmpty, let suffixLen = Int64(secondPart), suffixLen > 0, totalPlain > 0 {
+                let clampedLen = min(suffixLen, 4 * 1024 * 1024)
+                let start = max(0, totalPlain - clampedLen)
+                reqRange = start...(totalPlain - 1)
             } else {
-                reqRange = start...(start + 2 * 1024 * 1024 - 1)
+                let start = max(0, Int64(firstPart) ?? 0)
+                if !secondPart.isEmpty, let end = Int64(secondPart), end >= start {
+                    reqRange = start...min(end, start + 4 * 1024 * 1024 - 1)
+                } else {
+                    reqRange = start...(start + 2 * 1024 * 1024 - 1)
+                }
             }
         } else {
             reqRange = 0...(2 * 1024 * 1024 - 1)
         }
 
-        let (chunk, totalPlain, actualRange) = try await CryptomatorVault.shared.decryptByteRange(
+        let (chunk, resolvedTotal, actualRange) = try await CryptomatorVault.shared.decryptByteRange(
             driveFile: driveFile,
             requestedRange: reqRange
         )
         let extra = [
             "Accept-Ranges": "bytes",
-            "Content-Range": "bytes \(actualRange.lowerBound)-\(actualRange.upperBound)/\(totalPlain)",
+            "Content-Range": "bytes \(actualRange.lowerBound)-\(actualRange.upperBound)/\(resolvedTotal)",
         ]
         sendHTTP(
             conn: conn,

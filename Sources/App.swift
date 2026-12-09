@@ -381,8 +381,6 @@ final class OfflineVideoManager: NSObject, ObservableObject, URLSessionDownloadD
 
     @Published var isSyncingAutoPack = false
 
-    @Published var isSyncingAutoPack = false
-
     var totalStorageBytes: Int64 {
         items.reduce(0) { $0 + max(0, $1.fileSize) }
     }
@@ -1471,7 +1469,9 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             self.prepareWebMiniplayerForBackgroundPiP()
         }
 
-        load(urlString: initialURL)
+        if !initialURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            load(urlString: initialURL)
+        }
     }
 
     deinit {
@@ -1873,7 +1873,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
               startMuted: shouldStartMuted,
               muted: shouldStartMuted,
               cookie: document.cookie || '',
-              headers: collectHeaders()
+              headers: collectHeaders(url)
             });
             return true;
           }
@@ -1947,7 +1947,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                 url: url,
                 currentTime: Number.isFinite(video.currentTime) ? video.currentTime : 0,
                 cookie: document.cookie || '',
-                headers: collectHeaders()
+                headers: collectHeaders(url)
               });
             } catch (_) {}
           }
@@ -3239,7 +3239,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     private var netProbeInFlight = false
 
     private func probeNetworkSpeedIfNeeded(for url: URL, headers: [String: String]) {
-        guard !url.isFileURL else { return }
+        guard !url.isFileURL, url.host != "127.0.0.1", url.host != "localhost" else { return }
         if netProbeInFlight || Date().timeIntervalSince(lastNetProbeAt) < 90 { return }
         guard var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
         comps.path = "/api/net-probe"
@@ -3265,7 +3265,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     }
 
     private func preferredLowWifiQuality(for url: URL) -> String? {
-        guard !url.isFileURL else { return nil }
+        guard !url.isFileURL, url.host != "127.0.0.1", url.host != "localhost" else { return nil }
         let mode = (UserDefaults.standard.string(forKey: "vfStreamQuality") ?? "auto").lowercased()
         if mode == "orig" { return nil }
         if mode == "480" || mode == "720" { return mode }
@@ -4097,7 +4097,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                     self.errorMessage = nil
                     self.updateNowPlayingInfo()
                 case .failed:
-                    if !self.fallbackAttemptedForCurrentRequest, let req = self.activeRequest, !req.isLocalOfflineFile {
+                    if !self.fallbackAttemptedForCurrentRequest, let req = self.activeRequest, !req.isLocalOfflineFile, req.url.host != "127.0.0.1", req.url.host != "localhost" {
                         self.fallbackAttemptedForCurrentRequest = true
                         let failedURL = (item.asset as? AVURLAsset)?.url
                         let opts: [String: Any]? = !req.headers.isEmpty ? ["AVURLAssetHTTPHeaderFieldsKey": req.headers] : nil
@@ -5618,7 +5618,7 @@ struct OfflineVideosListView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 20)
                 } else {
-                    ForEach(offlineManager.items) { item in
+                    ForEach(displayedItems) { item in
                         Button {
                             onPlayOffline(item)
                         } label: {
@@ -17451,7 +17451,7 @@ struct ContentView: View {
         let startURL: String
         if mode == "vault" {
             LocalVaultProxy.shared.start()
-            startURL = LocalVaultProxy.shared.baseURLString ?? "about:blank"
+            startURL = LocalVaultProxy.shared.baseURLString ?? ""
         } else {
             startURL = savedURL
         }
@@ -17649,8 +17649,13 @@ struct ContentView: View {
             if (newPhase == .inactive || newPhase == .background) && nativePlayer.activeRequest == nil && store.isMiniplayerPlaying {
                 store.prepareWebMiniplayerForBackgroundPiP()
             }
-            if newPhase == .active && nativePlayer.activeRequest == nil {
-                AppDelegate.enforcePortraitLock()
+            if newPhase == .active {
+                if nativePlayer.activeRequest == nil {
+                    AppDelegate.enforcePortraitLock()
+                }
+                if (connectionMode == "vault" || store.webView.url?.host == "127.0.0.1") && !LocalVaultProxy.shared.isRunning {
+                    activateDriveVaultFallback()
+                }
             }
         }
         .onChange(of: requireBiometricLock) { newValue in
@@ -17745,17 +17750,38 @@ struct ContentView: View {
     }
 
     private func activateDriveVaultFallback() {
+        guard driveAuth.isSignedIn && vaultManager.isUnlocked else {
+            DispatchQueue.main.async {
+                self.store.isLoading = false
+                self.store.errorMessage = "Drive Vault is not configured yet. Open Settings to sign in with Google Drive and unlock your Cryptomator vault."
+            }
+            return
+        }
         LocalVaultProxy.shared.start()
         Task {
-            for _ in 0..<20 {
+            for _ in 0..<30 {
                 if let base = LocalVaultProxy.shared.baseURLString {
-                    try? await LocalVaultProxy.shared.refreshMetadataCache()
+                    if !LocalVaultProxy.shared.hasCachedMetadata {
+                        do {
+                            try await LocalVaultProxy.shared.refreshMetadataCache()
+                        } catch {
+                            await MainActor.run {
+                                store.isLoading = false
+                                store.errorMessage = "Drive Vault sync failed: \(error.localizedDescription)"
+                            }
+                            return
+                        }
+                    }
                     await MainActor.run {
                         store.load(urlString: base)
                     }
                     return
                 }
                 try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            await MainActor.run {
+                store.isLoading = false
+                store.errorMessage = "Local Drive Vault proxy failed to start."
             }
         }
     }
@@ -17770,7 +17796,7 @@ struct ContentView: View {
             return
         }
         // Auto mode: probe Tailscale PC with 2.5s timeout; auto-fallback to Drive Vault if unreachable
-        guard let url = URL(string: serverURL) else {
+        guard let url = store.normalizeURL(serverURL) else {
             if vaultManager.isUnlocked && driveAuth.isSignedIn {
                 activateDriveVaultFallback()
             }
@@ -17877,12 +17903,18 @@ struct SettingsSheet: View {
                     onActivateVault: {
                         LocalVaultProxy.shared.start()
                         Task {
-                            try? await Task.sleep(nanoseconds: 250_000_000)
-                            if let base = LocalVaultProxy.shared.baseURLString {
-                                try? await LocalVaultProxy.shared.refreshMetadataCache()
-                                await MainActor.run {
-                                                store.load(urlString: base)
+                            for _ in 0..<30 {
+                                if let base = LocalVaultProxy.shared.baseURLString {
+                                    if !LocalVaultProxy.shared.hasCachedMetadata {
+                                        try? await LocalVaultProxy.shared.refreshMetadataCache()
+                                    }
+                                    await MainActor.run {
+                                        store.load(urlString: base)
+                                        dismiss()
+                                    }
+                                    return
                                 }
+                                try? await Task.sleep(nanoseconds: 100_000_000)
                             }
                         }
                     }
@@ -18349,7 +18381,7 @@ private struct DriveVaultSettingsSection: View {
         } header: {
             Text("Drive Vault Fallback (Read-Only)")
         } footer: {
-            Text("Decrypts E:\.vf-mobile and .c9r video chunks directly from Google Drive on iPhone when your Windows PC is offline.")
+            Text("Decrypts E:\\.vf-mobile and .c9r video chunks directly from Google Drive on iPhone when your Windows PC is offline.")
         }
     }
 }
