@@ -128,6 +128,15 @@ final class LocalVaultProxy: ObservableObject {
         return decoded.videos[id]
     }
 
+    func resolveVaultVideo(for id: String) async throws -> (driveFile: DriveAuthManager.DriveFile, totalPlainSize: Int64) {
+        guard let entry = try await getManifestEntry(for: id) else {
+            throw NSError(domain: "LocalVaultProxy", code: 404, userInfo: [NSLocalizedDescriptionKey: "Video missing in Drive Vault manifest."])
+        }
+        let driveFile = try await CryptomatorVault.shared.resolveEncryptedFile(logicalRelPath: entry.cloudRelPath)
+        let totalPlain = try CryptomatorVault.shared.plaintextSize(for: driveFile)
+        return (driveFile, totalPlain)
+    }
+
     private func handleConnection(_ conn: NWConnection) {
         conn.start(queue: queue)
         conn.receive(minimumIncompleteLength: 1, maximumLength: 32768) { [weak self] data, _, _, error in

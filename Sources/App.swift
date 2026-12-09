@@ -345,6 +345,8 @@ struct OfflineDownloadProgress: Equatable {
 }
 
 final class OfflineVideoManager: NSObject, ObservableObject, URLSessionDownloadDelegate {
+    static let shared = OfflineVideoManager()
+
     @Published private(set) var items: [OfflineVideoItem] = []
     @Published private(set) var activeDownloads: [String: OfflineDownloadProgress] = [:]
     @Published var statusBanner: String?
@@ -361,6 +363,7 @@ final class OfflineVideoManager: NSObject, ObservableObject, URLSessionDownloadD
     private let stateLock = NSLock()
     private var taskMetaById: [Int: TaskMeta] = [:]
     private var tasksByURL: [String: URLSessionDownloadTask] = [:]
+    private var vaultDownloadTasks: [String: Task<Void, Never>] = [:]
     private var bannerClearWorkItem: DispatchWorkItem?
     private lazy var downloadSession: URLSession = {
         let config = URLSessionConfiguration.default
@@ -385,83 +388,145 @@ final class OfflineVideoManager: NSObject, ObservableObject, URLSessionDownloadD
         items.reduce(0) { $0 + max(0, $1.fileSize) }
     }
 
+    func maybeRunScheduledAutoOfflineSync(serverURL: String, token: String) {
+        let defaults = UserDefaults.standard
+        guard defaults.bool(forKey: "vfAutoOfflineEnabled") else { return }
+        let lastSync = defaults.double(forKey: "vfAutoOfflineLastSyncAt")
+        let now = Date().timeIntervalSince1970
+        guard now - lastSync >= 6 * 3600 else { return }
+        let source = defaults.string(forKey: "vfAutoOfflineSource") ?? "favourites"
+        let savedMax = defaults.integer(forKey: "vfAutoOfflineMaxCount")
+        let maxCount = savedMax > 0 ? savedMax : 5
+        let savedGB = defaults.double(forKey: "vfAutoOfflineMaxGB")
+        let maxGB = savedGB > 0 ? savedGB : 3.0
+        Task {
+            _ = await self.syncAutoOfflinePackAsync(
+                serverURL: serverURL,
+                token: token,
+                source: source,
+                maxCount: maxCount,
+                maxGB: maxGB,
+                silentOnFailure: true
+            )
+        }
+    }
+
     func syncAutoOfflinePack(serverURL: String, token: String, source: String, maxCount: Int, maxGB: Double) {
-        guard !isSyncingAutoPack else { return }
+        Task {
+            _ = await self.syncAutoOfflinePackAsync(
+                serverURL: serverURL,
+                token: token,
+                source: source,
+                maxCount: maxCount,
+                maxGB: maxGB,
+                silentOnFailure: false
+            )
+        }
+    }
+
+    func syncAutoOfflinePackAsync(
+        serverURL: String,
+        token: String,
+        source: String,
+        maxCount: Int,
+        maxGB: Double,
+        silentOnFailure: Bool = false
+    ) async -> String {
+        let canStart = await MainActor.run { () -> Bool in
+            if self.isSyncingAutoPack { return false }
+            self.isSyncingAutoPack = true
+            return true
+        }
+        guard canStart else { return "Auto-Offline Pack sync is already running." }
+
         var cleaned = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if !cleaned.contains("://") { cleaned = "http://" + cleaned }
-        guard let base = URL(string: cleaned), let scheme = base.scheme, let host = base.host else {
-            showBanner("Invalid server URL for Auto-Offline sync")
-            return
+        guard let base = URL(string: cleaned),
+              let scheme = base.scheme,
+              let host = base.host,
+              host != "127.0.0.1",
+              host != "localhost" else {
+            await MainActor.run {
+                self.isSyncingAutoPack = false
+                if !silentOnFailure { self.showBanner("Invalid server URL for Auto-Offline sync") }
+            }
+            return "Invalid server URL for Auto-Offline sync."
         }
         let origin = base.port != nil ? "\(scheme)://\(host):\(base.port!)" : "\(scheme)://\(host)"
-        guard let stateURL = URL(string: "\(origin)/api/state") else { return }
-
-        isSyncingAutoPack = true
-        showBanner("Syncing Auto-Offline Pack...")
-
-        Task.detached(priority: .utility) { [weak self] in
-            var req = URLRequest(url: stateURL)
-            req.timeoutInterval = 25
-            if !token.isEmpty { req.setValue(token, forHTTPHeaderField: "X-Finder-Token") }
-            guard let (data, resp) = try? await URLSession.shared.data(for: req),
-                  let http = resp as? HTTPURLResponse, http.statusCode == 200,
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let rawFiles = obj["files"] as? [[String: Any]] else {
-                await MainActor.run {
-                    self?.isSyncingAutoPack = false
-                    self?.showBanner("Could not reach server for Auto-Offline Pack")
-                }
-                return
-            }
-
-            let candidates = rawFiles.filter { entry in
-                if (entry["missing"] as? Bool) == true || (entry["hidden"] as? Bool) == true { return false }
-                let storage = (entry["storage"] as? String) ?? "local"
-                if storage == "cloud" { return false }
-                if source == "favourites" {
-                    return (entry["favorite"] as? Bool) == true
-                }
-                return true
-            }
-            let targetCount = max(1, min(20, maxCount))
-            let capBytes = Int64(max(1.0, maxGB) * 1024.0 * 1024.0 * 1024.0)
-            let sortedCandidates = candidates.sorted {
-                ($0["addedAt"] as? Double ?? 0) > ($1["addedAt"] as? Double ?? 0)
-            }
-            let picked = Array(sortedCandidates.prefix(targetCount))
-
-            await MainActor.run {
-                guard let self = self else { return }
-                // Evict oldest saved items if total storage exceeds cap
-                var currentBytes = self.totalStorageBytes
-                if currentBytes > capBytes {
-                    let oldestFirst = self.items.sorted { $0.savedAt < $1.savedAt }
-                    for oldItem in oldestFirst {
-                        if currentBytes <= capBytes { break }
-                        currentBytes -= max(0, oldItem.fileSize)
-                        self.delete(oldItem)
-                    }
-                }
-
-                var queued = 0
-                let headers = token.isEmpty ? [:] : ["X-Finder-Token": token]
-                for entry in picked {
-                    guard let vid = entry["id"] as? String,
-                          let encoded = vid.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-                          let videoURL = URL(string: "\(origin)/video/\(encoded)") else { continue }
-                    if self.savedItem(for: videoURL) != nil || self.activeDownload(for: videoURL) != nil {
-                        continue
-                    }
-                    let title = (entry["name"] as? String) ?? "Video"
-                    let vReq = NativeVideoRequest(url: videoURL, title: title, startTime: 0, headers: headers)
-                    self.download(request: vReq)
-                    queued += 1
-                    if queued >= targetCount { break }
-                }
-                self.isSyncingAutoPack = false
-                self.showBanner(queued > 0 ? "Auto-Offline: downloading \(queued) video(s)" : "Auto-Offline Pack is up to date")
-            }
+        guard let stateURL = URL(string: "\(origin)/api/state") else {
+            await MainActor.run { self.isSyncingAutoPack = false }
+            return "Invalid server URL for Auto-Offline sync."
         }
+
+        if !silentOnFailure {
+            showBanner("Syncing Auto-Offline Pack...")
+        }
+
+        var req = URLRequest(url: stateURL)
+        req.timeoutInterval = 25
+        if !token.isEmpty { req.setValue(token, forHTTPHeaderField: "X-Finder-Token") }
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, http.statusCode == 200,
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rawFiles = obj["files"] as? [[String: Any]] else {
+            await MainActor.run {
+                self.isSyncingAutoPack = false
+                if !silentOnFailure { self.showBanner("Could not reach server for Auto-Offline Pack") }
+            }
+            return "Could not reach Video Finder server."
+        }
+
+        let candidates = rawFiles.filter { entry in
+            if (entry["missing"] as? Bool) == true || (entry["hidden"] as? Bool) == true { return false }
+            let storage = (entry["storage"] as? String) ?? "local"
+            if storage == "cloud" { return false }
+            if source == "favourites" {
+                return (entry["favorite"] as? Bool) == true
+            }
+            return true
+        }
+        let targetCount = max(1, min(20, maxCount))
+        let capBytes = Int64(max(1.0, maxGB) * 1024.0 * 1024.0 * 1024.0)
+        let sortedCandidates = candidates.sorted {
+            ($0["addedAt"] as? Double ?? 0) > ($1["addedAt"] as? Double ?? 0)
+        }
+        let picked = Array(sortedCandidates.prefix(targetCount))
+
+        let summary = await MainActor.run { () -> String in
+            var currentBytes = self.totalStorageBytes
+            if currentBytes > capBytes {
+                let oldestFirst = self.items.sorted { $0.savedAt < $1.savedAt }
+                for oldItem in oldestFirst {
+                    if currentBytes <= capBytes { break }
+                    currentBytes -= max(0, oldItem.fileSize)
+                    self.delete(oldItem)
+                }
+            }
+
+            var queued = 0
+            let headers = token.isEmpty ? [:] : ["X-Finder-Token": token]
+            for entry in picked {
+                guard let vid = entry["id"] as? String,
+                      let encoded = vid.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+                      let videoURL = URL(string: "\(origin)/video/\(encoded)") else { continue }
+                if self.savedItem(for: videoURL) != nil || self.activeDownload(for: videoURL) != nil {
+                    continue
+                }
+                let title = (entry["name"] as? String) ?? "Video"
+                let vReq = NativeVideoRequest(url: videoURL, title: title, startTime: 0, headers: headers)
+                self.download(request: vReq)
+                queued += 1
+                if queued >= targetCount { break }
+            }
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "vfAutoOfflineLastSyncAt")
+            self.isSyncingAutoPack = false
+            let msg = queued > 0 ? "Auto-Offline: downloading \(queued) video(s)" : "Auto-Offline Pack is up to date"
+            if !silentOnFailure || queued > 0 {
+                self.showBanner(msg)
+            }
+            return msg
+        }
+        return summary
     }
 
     func enqueueSharedURLFromExtension(rawURL: String, priority: String, serverURL: String, token: String) {
@@ -500,16 +565,37 @@ final class OfflineVideoManager: NSObject, ObservableObject, URLSessionDownloadD
         directoryURL.appendingPathComponent(item.filename)
     }
 
+    private func canonicalKey(for url: URL) -> String {
+        if url.host == "127.0.0.1" || url.host == "localhost" {
+            return "vf-vault://\(url.path)"
+        }
+        return url.absoluteString
+    }
+
+    private func extractVaultVideoID(from url: URL) -> String? {
+        guard url.host == "127.0.0.1" || url.host == "localhost" else { return nil }
+        let path = url.path
+        for prefix in ["/video-low/", "/stream/", "/video/"] {
+            if path.hasPrefix(prefix) {
+                let raw = String(path.dropFirst(prefix.count))
+                let decoded = raw.removingPercentEncoding ?? raw
+                return decoded.isEmpty ? nil : decoded
+            }
+        }
+        return nil
+    }
+
     func savedItem(for remoteURL: URL) -> OfflineVideoItem? {
         if remoteURL.isFileURL {
             return items.first { localURL(for: $0).standardizedFileURL == remoteURL.standardizedFileURL }
         }
-        let target = remoteURL.absoluteString
-        return items.first { $0.url == target }
+        let key = canonicalKey(for: remoteURL)
+        let raw = remoteURL.absoluteString
+        return items.first { $0.url == key || $0.url == raw }
     }
 
     func activeDownload(for remoteURL: URL) -> OfflineDownloadProgress? {
-        activeDownloads[remoteURL.absoluteString]
+        activeDownloads[canonicalKey(for: remoteURL)] ?? activeDownloads[remoteURL.absoluteString]
     }
 
     func makeNativeRequest(for item: OfflineVideoItem) -> NativeVideoRequest {
@@ -523,6 +609,11 @@ final class OfflineVideoManager: NSObject, ObservableObject, URLSessionDownloadD
 
     func download(request: NativeVideoRequest) {
         guard !request.isLocalOfflineFile else { return }
+        if let vaultVideoID = extractVaultVideoID(from: request.url) {
+            downloadFromDriveVault(request: request, videoID: vaultVideoID)
+            return
+        }
+
         let urlString = request.url.absoluteString
 
         if savedItem(for: request.url) != nil {
@@ -570,15 +661,135 @@ final class OfflineVideoManager: NSObject, ObservableObject, URLSessionDownloadD
         task.resume()
     }
 
+    private func downloadFromDriveVault(request: NativeVideoRequest, videoID: String) {
+        let urlKey = canonicalKey(for: request.url)
+        if savedItem(for: request.url) != nil {
+            showBanner("Already saved offline.")
+            return
+        }
+
+        stateLock.lock()
+        let alreadyActive = vaultDownloadTasks[urlKey] != nil
+        stateLock.unlock()
+        if alreadyActive { return }
+
+        ensureDirectoryExists()
+        let itemId = UUID().uuidString
+        let filename = "\(itemId).mp4"
+        let destURL = directoryURL.appendingPathComponent(filename)
+        let tempURL = directoryURL.appendingPathComponent("\(itemId).part")
+        let title = request.title
+
+        DispatchQueue.main.async {
+            self.activeDownloads[urlKey] = OfflineDownloadProgress(
+                url: urlKey,
+                title: title,
+                fractionCompleted: 0,
+                writtenBytes: 0,
+                expectedBytes: 0
+            )
+            self.showBanner("Saving from Drive Vault…")
+        }
+
+        let task = Task.detached(priority: .utility) { [weak self] in
+            guard let self = self else { return }
+            do {
+                let (driveFile, totalPlain) = try await LocalVaultProxy.shared.resolveVaultVideo(for: videoID)
+                guard totalPlain > 0 else {
+                    throw NSError(domain: "OfflineVault", code: 500, userInfo: [NSLocalizedDescriptionKey: "Encrypted file is empty."])
+                }
+
+                try? FileManager.default.removeItem(at: tempURL)
+                FileManager.default.createFile(atPath: tempURL.path, contents: nil)
+                let handle = try FileHandle(forWritingTo: tempURL)
+                var handleClosed = false
+                defer {
+                    if !handleClosed { try? handle.close() }
+                }
+
+                let sliceSize: Int64 = 2 * 1024 * 1024
+                var written: Int64 = 0
+                while written < totalPlain {
+                    try Task.checkCancellation()
+                    let end = min(totalPlain - 1, written + sliceSize - 1)
+                    let (chunk, _, _) = try await CryptomatorVault.shared.decryptByteRange(
+                        driveFile: driveFile,
+                        requestedRange: written...end
+                    )
+                    try Task.checkCancellation()
+                    if chunk.isEmpty { break }
+                    try handle.write(contentsOf: chunk)
+                    written += Int64(chunk.count)
+
+                    let frac = min(1.0, max(0.0, Double(written) / Double(totalPlain)))
+                    let snapWritten = written
+                    await MainActor.run {
+                        self.activeDownloads[urlKey] = OfflineDownloadProgress(
+                            url: urlKey,
+                            title: title,
+                            fractionCompleted: frac,
+                            writtenBytes: snapWritten,
+                            expectedBytes: totalPlain
+                        )
+                    }
+                }
+
+                try handle.close()
+                handleClosed = true
+                try? FileManager.default.removeItem(at: destURL)
+                try FileManager.default.moveItem(at: tempURL, to: destURL)
+
+                let saved = OfflineVideoItem(
+                    id: itemId,
+                    title: title,
+                    url: urlKey,
+                    filename: filename,
+                    fileSize: written,
+                    savedAt: Date()
+                )
+
+                self.stateLock.lock()
+                self.vaultDownloadTasks.removeValue(forKey: urlKey)
+                self.stateLock.unlock()
+
+                await MainActor.run {
+                    self.activeDownloads.removeValue(forKey: urlKey)
+                    self.items.removeAll { $0.url == urlKey }
+                    self.items.insert(saved, at: 0)
+                    self.persistIndex()
+                    self.showBanner("Saved offline from Drive Vault (\(Formatters.byteCount(written))).")
+                }
+            } catch {
+                try? FileManager.default.removeItem(at: tempURL)
+                self.stateLock.lock()
+                self.vaultDownloadTasks.removeValue(forKey: urlKey)
+                self.stateLock.unlock()
+
+                await MainActor.run {
+                    self.activeDownloads.removeValue(forKey: urlKey)
+                    if !(error is CancellationError) {
+                        self.showBanner("Drive Vault save failed: \(error.localizedDescription)")
+                    }
+                }
+            }
+        }
+
+        stateLock.lock()
+        vaultDownloadTasks[urlKey] = task
+        stateLock.unlock()
+    }
+
     func cancelDownload(for urlString: String) {
         stateLock.lock()
         let task = tasksByURL.removeValue(forKey: urlString)
         if let t = task {
             taskMetaById.removeValue(forKey: t.taskIdentifier)
         }
+        let vaultTask = vaultDownloadTasks.removeValue(forKey: urlString)
         stateLock.unlock()
 
         task?.cancel()
+        vaultTask?.cancel()
         DispatchQueue.main.async {
             self.activeDownloads.removeValue(forKey: urlString)
             self.showBanner("Offline download cancelled.")
@@ -17442,7 +17653,7 @@ struct ContentView: View {
 
     @StateObject private var store: WebViewStore
     @StateObject private var nativePlayer = NativePlayerController()
-    @StateObject private var offlineManager = OfflineVideoManager()
+    @ObservedObject private var offlineManager = OfflineVideoManager.shared
     @StateObject private var lockManager = AppLockManager()
     @ObservedObject private var uploadManager = BackgroundUploadManager.shared
 
@@ -17664,6 +17875,9 @@ struct ContentView: View {
                 if (connectionMode == "vault" || store.webView.url?.host == "127.0.0.1") && !LocalVaultProxy.shared.isRunning {
                     activateDriveVaultFallback()
                 }
+                if connectionMode != "vault" {
+                    offlineManager.maybeRunScheduledAutoOfflineSync(serverURL: serverURL, token: effectiveFinderToken)
+                }
             }
         }
         .onChange(of: requireBiometricLock) { newValue in
@@ -17801,6 +18015,7 @@ struct ContentView: View {
         }
         if connectionMode == "pc" {
             if forceProbe { store.load(urlString: serverURL) }
+            offlineManager.maybeRunScheduledAutoOfflineSync(serverURL: serverURL, token: effectiveFinderToken)
             return
         }
         // Auto mode: probe Tailscale PC with 2.5s timeout; auto-fallback to Drive Vault if unreachable
@@ -17816,8 +18031,12 @@ struct ContentView: View {
             do {
                 let (_, resp) = try await URLSession.shared.data(for: req)
                 if let http = resp as? HTTPURLResponse, (200...499).contains(http.statusCode) {
-                    if forceProbe {
-                        await MainActor.run { store.load(urlString: serverURL) }
+                    await MainActor.run {
+                        if forceProbe { store.load(urlString: serverURL) }
+                        self.offlineManager.maybeRunScheduledAutoOfflineSync(
+                            serverURL: self.serverURL,
+                            token: self.effectiveFinderToken
+                        )
                     }
                     return
                 }
