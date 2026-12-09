@@ -17751,7 +17751,6 @@ struct ContentView: View {
                 if let base = LocalVaultProxy.shared.baseURLString {
                     try? await LocalVaultProxy.shared.refreshMetadataCache()
                     await MainActor.run {
-                        store.errorMessage = nil
                         store.load(urlString: base)
                     }
                     return
@@ -17843,55 +17842,6 @@ private struct AutoOfflinePackSettingsSection: View {
         }
     }
 }
-
-private struct AutoOfflinePackSettingsSection: View {
-    let serverURL: String
-    let token: String
-    @ObservedObject var offlineManager: OfflineVideoManager
-
-    @AppStorage("vfAutoOfflineEnabled") private var enabled = false
-    @AppStorage("vfAutoOfflineSource") private var source = "favourites"
-    @AppStorage("vfAutoOfflineMaxCount") private var maxCount = 5
-    @AppStorage("vfAutoOfflineMaxGB") private var maxGB = 3.0
-
-    var body: some View {
-        Section {
-            Toggle("Enable Smart Auto-Offline Pack", isOn: $enabled)
-
-            Picker("Pack Source", selection: $source) {
-                Text("Latest Favourites").tag("favourites")
-                Text("Recent Local Videos").tag("unwatched")
-            }
-
-            Stepper("Max Videos: \(maxCount)", value: $maxCount, in: 3...20)
-            Stepper("Storage Cap: \(Int(maxGB)) GB", value: $maxGB, in: 1...15, step: 1)
-
-            Button {
-                offlineManager.syncAutoOfflinePack(
-                    serverURL: serverURL,
-                    token: token,
-                    source: source,
-                    maxCount: maxCount,
-                    maxGB: maxGB
-                )
-            } label: {
-                HStack {
-                    Label(offlineManager.isSyncingAutoPack ? "Syncing Pack..." : "Sync Auto-Offline Pack Now", systemImage: "arrow.triangle.2.circlepath")
-                    Spacer()
-                    if offlineManager.isSyncingAutoPack {
-                        ProgressView()
-                    }
-                }
-            }
-            .disabled(offlineManager.isSyncingAutoPack)
-        } header: {
-            Text("Smart Auto-Offline Packs")
-        } footer: {
-            Text("Automatically caches your selected pack up to the GB cap and evicts oldest offline copies when over budget.")
-        }
-    }
-}
-
 struct SettingsSheet: View {
     @Binding var serverURL: String
     @Binding var matchFirefoxUA: Bool
@@ -17931,8 +17881,7 @@ struct SettingsSheet: View {
                             if let base = LocalVaultProxy.shared.baseURLString {
                                 try? await LocalVaultProxy.shared.refreshMetadataCache()
                                 await MainActor.run {
-                                    store.errorMessage = nil
-                                    store.load(urlString: base)
+                                                store.load(urlString: base)
                                 }
                             }
                         }

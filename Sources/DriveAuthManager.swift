@@ -11,8 +11,13 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
     @Published private(set) var userEmail: String = ""
     @Published var authError: String?
 
+    static let defaultClientID = "164265947918-fru5hs2q8n86a491jlitgprtdg37m2rb.apps.googleusercontent.com"
+
     var clientID: String {
-        get { UserDefaults.standard.string(forKey: "vfDriveClientID") ?? "" }
+        get {
+            let saved = UserDefaults.standard.string(forKey: "vfDriveClientID")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return saved.isEmpty ? Self.defaultClientID : saved
+        }
         set { UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "vfDriveClientID") }
     }
 

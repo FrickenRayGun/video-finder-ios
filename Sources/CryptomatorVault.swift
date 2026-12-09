@@ -98,7 +98,7 @@ final class CryptomatorVault: ObservableObject {
 
         var currentDirID = ""
         for dirName in segments.dropLast() {
-            let encDirName = try encryptName(dirName, dirID: currentDirID) + ".c9r"
+            let encDirName = shortenIfNeeded(try encryptName(dirName, dirID: currentDirID) + ".c9r")
             let dirFolder = try await findVaultEntry(encryptedName: encDirName, dirID: currentDirID, vaultRootID: vRoot, drive: drive)
             guard let dirFile = try await drive.findChild(named: "dir.c9r", inParent: dirFolder.id) else {
                 throw NSError(domain: "CryptomatorVault", code: 404, userInfo: [NSLocalizedDescriptionKey: "Missing dir.c9r for \(dirName)"])
@@ -110,7 +110,7 @@ final class CryptomatorVault: ObservableObject {
             currentDirID = nextID
         }
 
-        let encFileName = try encryptName(fileName, dirID: currentDirID) + ".c9r"
+        let encFileName = shortenIfNeeded(try encryptName(fileName, dirID: currentDirID) + ".c9r")
         let resolved = try await findVaultEntry(encryptedName: encFileName, dirID: currentDirID, vaultRootID: vRoot, drive: drive)
 
         cacheLock.lock()
@@ -266,6 +266,15 @@ final class CryptomatorVault: ObservableObject {
             chunkIdx += 1
         }
         return out
+    }
+
+    private func shortenIfNeeded(_ encryptedName: String) -> String {
+        guard encryptedName.count > 220 else { return encryptedName }
+        let digest = Insecure.SHA1.hash(data: Data(encryptedName.utf8))
+        let b64 = Data(digest).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+        return b64 + ".c9s"
     }
 
     private func encryptName(_ plaintextName: String, dirID: String) throws -> String {
