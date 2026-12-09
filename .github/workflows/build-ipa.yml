@@ -1,4 +1,4 @@
-name: Build Unsigned IPA
+﻿name: Build Unsigned IPA
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
