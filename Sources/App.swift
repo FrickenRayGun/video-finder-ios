@@ -2739,7 +2739,7 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
             config.applicationNameForUserAgent = "FxiOS/130.0"
         }
 
-        let copyCaptureJS = """
+        let copyCaptureJS = #"""
         (() => {
           if (window.__vfIabCopyHooked) return;
           window.__vfIabCopyHooked = true;
@@ -2763,7 +2763,7 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
             };
           }
         })();
-        """
+        """#
         let copyUserScript = WKUserScript(source: copyCaptureJS, injectionTime: .atDocumentStart, forMainFrameOnly: false)
         config.userContentController.addUserScript(copyUserScript)
 
@@ -8458,7 +8458,7 @@ private struct LockerHallwaySceneView: View {
 
             ZStack {
                 fullBleedHallwayBackdrop(phase: ph)
-                hallwayRecedingDepth(t: timeline.date.timeIntervalSinceReferenceDate, env: Double(ph.waddleEnv))
+                hallwayRecedingDepth(t: date.timeIntervalSinceReferenceDate, env: Double(ph.waddleEnv))
 
                 ZStack {
                     yankStreaks(phase: ph)
@@ -9296,7 +9296,8 @@ private struct LockerHallwaySceneView: View {
             ? CGFloat(sin(((ph.cycle - 0.13) / 0.14) * .pi * 2.0)) * 2.1
             : 0.0
         let stepJiggle = -abs(CGFloat(sin(ph.waddlePhase * 2.0))) * 1.4 * ph.waddleEnv
-        let braJiggleY = yankJiggle + stepJiggle        return ZStack {
+        let braJiggleY = yankJiggle + stepJiggle
+        return ZStack {
             Path { p in
                 p.move(to: CGPoint(x: 50.4, y: 35.2)); p.addLine(to: CGPoint(x: 51.0, y: 44.6))
                 p.move(to: CGPoint(x: 69.6, y: 35.2)); p.addLine(to: CGPoint(x: 69.0, y: 44.6))
@@ -9340,6 +9341,8 @@ private struct LockerHallwaySceneView: View {
             Circle().fill(darkFill).overlay(Circle().stroke(pink, lineWidth: 1.35))
                 .frame(width: 2.9, height: 2.9).position(x: 74.4, y: 63.4)
         }
+        .scaleEffect(x: 1.0 - braJiggleY * 0.025, y: 1.0 + braJiggleY * 0.034, anchor: UnitPoint(x: 0.5, y: 50.0 / 164.0))
+        .offset(x: -sway * 0.85, y: braJiggleY)
     }
     private var pantsPath: Path {
         Path { p in
@@ -9365,8 +9368,6 @@ private struct LockerHallwaySceneView: View {
             p.addCurve(to: CGPoint(x: 44.5, y: 136.5), control1: CGPoint(x: 41.4, y: 146.5), control2: CGPoint(x: 41.8, y: 140.4))
             p.closeSubpath()
         }
-        .scaleEffect(x: 1.0 - braJiggleY * 0.025, y: 1.0 + braJiggleY * 0.034, anchor: UnitPoint(x: 0.5, y: 50.0 / 164.0))
-        .offset(x: -sway * 0.85, y: braJiggleY)
     }
 
     private func animatedPantsAndPool(phase ph: LockerHallwayPhase, sway: CGFloat) -> some View {
@@ -9506,6 +9507,11 @@ private struct AirplaneChallengeTiming {
     let poolAngle: Double
     let poolScaleX: CGFloat
     let poolScaleY: CGFloat
+
+    var struggleCycle: Double {
+        let kickEnergy = min(1.0, (abs(leftLegAngle) + abs(rightLegAngle)) / 40.0)
+        return (hipAngle / 14.0) * 0.25 + kickEnergy * 0.25
+    }
 
     private static func smoothstep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
         let t = min(1.0, max(0.0, (x - edge0) / max(0.0001, edge1 - edge0)))
@@ -9992,8 +9998,37 @@ private struct AirplaneChallengeSceneView: View {
 
                 ZStack {
                     yankCues(pose)
-                    broomAndTorsoGroup(pose)
-                    pantsAndHandsGroup(pose)
+                    kickArcs(pose)
+
+                    ZStack {
+                        hipsAndLegs(pose)
+                        upperTorsoGroup(pose)
+                    }
+                    .frame(width: 120, height: 164)
+                    .offset(x: pose.hipShiftX, y: pose.hipShiftY)
+                    .rotationEffect(.degrees(pose.hipAngle), anchor: UnitPoint(x: 0.5, y: 156.0 / 164.0))
+                    .scaleEffect(x: pose.bodyJoltScaleX, y: pose.bodyJoltScaleY, anchor: UnitPoint(x: 0.5, y: 158.0 / 164.0))
+                    .offset(y: pose.bodyJoltY)
+
+                    AirplaneDroppingPantsView(
+                        pink: pink,
+                        offsetY: pose.dropPantsOffsetY,
+                        scaleX: pose.dropPantsScaleX,
+                        scaleY: pose.dropPantsScaleY,
+                        scrunchOpacity: pose.scrunchOpacity,
+                        opacity: pose.dropPantsOpacity
+                    )
+
+                    AirplanePooledAnklePantsView(
+                        pink: pink,
+                        offsetX: pose.poolOffsetX,
+                        offsetY: pose.poolOffsetY,
+                        angle: pose.poolAngle,
+                        scaleX: pose.poolScaleX,
+                        scaleY: pose.poolScaleY,
+                        opacity: pose.poolOpacity
+                    )
+
                     MinimalHandsPair(
                         leftX: 32.5,
                         rightX: 87.5,
@@ -11039,10 +11074,10 @@ private struct AnklePoolStandoutSceneView: View {
                 ZStack {
                     elevatorFigureSilhouette
                     cheekBlushView(y: 26.4, opacity: ya.blushOpacity)
-                    let hBraJiggle = -abs(sway) * 1.5 * ya.afterEnv + ya.startleJump * 0.65
+                    let hBraJiggle = -abs(squirm) * 1.5 * ya.afterEnv + ya.startleJump * 0.65
                 skimpyBraView(yShift: 0)
                     .scaleEffect(x: 1.0 - hBraJiggle * 0.025, y: 1.0 + hBraJiggle * 0.034, anchor: UnitPoint(x: 0.5, y: 50.0 / 164.0))
-                    .offset(x: -sway * 0.85, y: hBraJiggle)
+                    .offset(x: -squirm * 0.85, y: hBraJiggle)
                     elevatorCuffs
                     pantsAndHandsView(ya, sway: squirm, yShift: 0, poolYShift: 0, isRear: false)
                 }
@@ -16239,7 +16274,8 @@ private struct PantsPullLoadingView: View {
             switch self {
             case .panties, .bra, .dress, .towel, .dressHead, .bikini, .stageDangle, .airplane,
                  .airplaneCropTop, .airplaneSweater, .airplaneTShirt, .airplaneBra,
-                 .elevatorReveal, .treadmillShuffle, .waitressTray, .cartPush, .afroHoldup, .afroTwerk:
+                 .lockerHallway, .elevatorReveal, .treadmillShuffle, .waitressTray, .cartPush,
+                 .afroHoldup, .afroTwerk, .streetDressTie, .blindfoldWaddle, .classroomAnkleSquats:
                 return "Original"
             case .halterTop, .tubeTop, .hoodieUnzip, .curtainYank, .overallsUnclip,
                  .pantiesSidePull, .corsetBurst, .shirtRip, .pastiesPeel, .garterPeel,
