@@ -427,7 +427,10 @@ final class OfflineVideoManager: NSObject, ObservableObject, URLSessionDownloadD
             }
             let targetCount = max(1, min(20, maxCount))
             let capBytes = Int64(max(1.0, maxGB) * 1024.0 * 1024.0 * 1024.0)
-            let picked = Array(candidates.prefix(targetCount))
+            let sortedCandidates = candidates.sorted {
+                ($0["addedAt"] as? Double ?? 0) > ($1["addedAt"] as? Double ?? 0)
+            }
+            let picked = Array(sortedCandidates.prefix(targetCount))
 
             await MainActor.run {
                 guard let self = self else { return }
@@ -455,115 +458,7 @@ final class OfflineVideoManager: NSObject, ObservableObject, URLSessionDownloadD
                     let vReq = NativeVideoRequest(url: videoURL, title: title, startTime: 0, headers: headers)
                     self.download(request: vReq)
                     queued += 1
-                    if queued >= 4 { break }
-                }
-                self.isSyncingAutoPack = false
-                self.showBanner(queued > 0 ? "Auto-Offline: downloading \(queued) video(s)" : "Auto-Offline Pack is up to date")
-            }
-        }
-    }
-
-    func enqueueSharedURLFromExtension(rawURL: String, priority: String, serverURL: String, token: String) {
-        var cleaned = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !cleaned.contains("://") { cleaned = "http://" + cleaned }
-        guard let base = URL(string: cleaned), let scheme = base.scheme, let host = base.host else {
-            showBanner("Set Server URL before sharing links")
-            return
-        }
-        let origin = base.port != nil ? "\(scheme)://\(host):\(base.port!)" : "\(scheme)://\(host)"
-        guard let endpoint = URL(string: "\(origin)/api/importer/enqueue") else { return }
-
-        var req = URLRequest(url: endpoint)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 20
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(origin, forHTTPHeaderField: "Origin")
-        if !token.isEmpty { req.setValue(token, forHTTPHeaderField: "X-Finder-Token") }
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["url": rawURL, "priority": priority])
-        showBanner("Sending shared link (\(priority))...")
-
-        Task.detached { [weak self] in
-            var msg = "Failed to queue shared link"
-            if let (_, resp) = try? await URLSession.shared.data(for: req),
-               let http = resp as? HTTPURLResponse,
-               (200...299).contains(http.statusCode) {
-                msg = "Queued in Importer (\(priority))"
-            }
-            await MainActor.run {
-                self?.showBanner(msg)
-            }
-        }
-    }
-
-    func syncAutoOfflinePack(serverURL: String, token: String, source: String, maxCount: Int, maxGB: Double) {
-        guard !isSyncingAutoPack else { return }
-        var cleaned = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !cleaned.contains("://") { cleaned = "http://" + cleaned }
-        guard let base = URL(string: cleaned), let scheme = base.scheme, let host = base.host else {
-            showBanner("Invalid server URL for Auto-Offline sync")
-            return
-        }
-        let origin = base.port != nil ? "\(scheme)://\(host):\(base.port!)" : "\(scheme)://\(host)"
-        guard let stateURL = URL(string: "\(origin)/api/state") else { return }
-
-        isSyncingAutoPack = true
-        showBanner("Syncing Auto-Offline Pack...")
-
-        Task.detached(priority: .utility) { [weak self] in
-            var req = URLRequest(url: stateURL)
-            req.timeoutInterval = 25
-            if !token.isEmpty { req.setValue(token, forHTTPHeaderField: "X-Finder-Token") }
-            guard let (data, resp) = try? await URLSession.shared.data(for: req),
-                  let http = resp as? HTTPURLResponse, http.statusCode == 200,
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let rawFiles = obj["files"] as? [[String: Any]] else {
-                await MainActor.run {
-                    self?.isSyncingAutoPack = false
-                    self?.showBanner("Could not reach server for Auto-Offline Pack")
-                }
-                return
-            }
-
-            let candidates = rawFiles.filter { entry in
-                if (entry["missing"] as? Bool) == true || (entry["hidden"] as? Bool) == true { return false }
-                let storage = (entry["storage"] as? String) ?? "local"
-                if storage == "cloud" { return false }
-                if source == "favourites" {
-                    return (entry["favorite"] as? Bool) == true
-                }
-                return true
-            }
-            let targetCount = max(1, min(20, maxCount))
-            let capBytes = Int64(max(1.0, maxGB) * 1024.0 * 1024.0 * 1024.0)
-            let picked = Array(candidates.prefix(targetCount))
-
-            await MainActor.run {
-                guard let self = self else { return }
-                // Evict oldest saved items if total storage exceeds cap
-                var currentBytes = self.totalStorageBytes
-                if currentBytes > capBytes {
-                    let oldestFirst = self.items.sorted { $0.savedAt < $1.savedAt }
-                    for oldItem in oldestFirst {
-                        if currentBytes <= capBytes { break }
-                        currentBytes -= max(0, oldItem.fileSize)
-                        self.delete(oldItem)
-                    }
-                }
-
-                var queued = 0
-                let headers = token.isEmpty ? [:] : ["X-Finder-Token": token]
-                for entry in picked {
-                    guard let vid = entry["id"] as? String,
-                          let encoded = vid.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-                          let videoURL = URL(string: "\(origin)/video/\(encoded)") else { continue }
-                    if self.savedItem(for: videoURL) != nil || self.activeDownload(for: videoURL) != nil {
-                        continue
-                    }
-                    let title = (entry["name"] as? String) ?? "Video"
-                    let vReq = NativeVideoRequest(url: videoURL, title: title, startTime: 0, headers: headers)
-                    self.download(request: vReq)
-                    queued += 1
-                    if queued >= 4 { break }
+                    if queued >= targetCount { break }
                 }
                 self.isSyncingAutoPack = false
                 self.showBanner(queued > 0 ? "Auto-Offline: downloading \(queued) video(s)" : "Auto-Offline Pack is up to date")
@@ -3493,8 +3388,8 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
 
             let item: AVPlayerItem
             if !request.isLocalOfflineFile && self.prewarmedURL == effectiveURL,
-               let warmAsset = self.prewarmedAsset {
-                item = AVPlayerItem(asset: warmAsset)
+               let warmItem = self.prewarmedItem {
+                item = warmItem
                 self.prewarmedURL = nil
                 self.prewarmedAsset = nil
                 self.prewarmedItem = nil
@@ -4218,9 +4113,21 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                             }
                         }
                         if let hlsURL = fallbackURL {
+                            var resolvedFallbackURL = hlsURL
+                            let fallbackTier = self.preferredLowWifiQuality(for: req.url)
+                            if let tier = fallbackTier, var fComps = URLComponents(url: hlsURL, resolvingAgainstBaseURL: false) {
+                                var qItems = fComps.queryItems ?? []
+                                qItems.removeAll { $0.name == "q" }
+                                qItems.append(URLQueryItem(name: "q", value: tier))
+                                fComps.queryItems = qItems
+                                if let u = fComps.url { resolvedFallbackURL = u }
+                            }
                             if true {
-                                let hlsItem = AVPlayerItem(asset: AVURLAsset(url: hlsURL, options: opts))
+                                let hlsItem = AVPlayerItem(asset: AVURLAsset(url: resolvedFallbackURL, options: opts))
                                 hlsItem.preferredForwardBufferDuration = 4.0
+                                if let tier = fallbackTier {
+                                    hlsItem.preferredPeakBitRate = (tier == "480") ? 1_400_000 : 2_600_000
+                                }
                                 self.clearItemObservers()
                                 self.observeItem(hlsItem)
                                 self.player.replaceCurrentItem(with: hlsItem)
