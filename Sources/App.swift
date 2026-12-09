@@ -1476,12 +1476,18 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
 
     deinit {
         scrollOffsetObservation?.invalidate()
+        if let obs = willResignActiveObserver {
+            NotificationCenter.default.removeObserver(obs)
+            willResignActiveObserver = nil
+        }
         let controller = webView.configuration.userContentController
         controller.removeScriptMessageHandler(forName: Self.openPlayerHandler)
         controller.removeScriptMessageHandler(forName: Self.prewarmPlayerHandler)
         controller.removeScriptMessageHandler(forName: Self.syncAuthHandler)
         controller.removeScriptMessageHandler(forName: Self.backgroundUploadHandler)
         controller.removeScriptMessageHandler(forName: Self.uiStateHandler)
+        controller.removeScriptMessageHandler(forName: "openInAppBrowser")
+        controller.removeScriptMessageHandler(forName: "openExternalInFirefox")
     }
 
     @Published var isMiniplayerPlaying: Bool = false
@@ -2596,6 +2602,8 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
 
     deinit {
         observations.forEach { $0.invalidate() }
+        stopMonitoringClipboard()
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "vfCopiedURL")
     }
 
     func load(urlString: String) {
