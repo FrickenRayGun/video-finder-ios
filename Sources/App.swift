@@ -3496,7 +3496,10 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     }
 
     private func effectiveStreamTarget(for url: URL) -> (url: URL, lowWifiTier: String?) {
-        guard !url.isFileURL, let tier = self.preferredLowWifiQuality(for: url) else {
+        guard !url.isFileURL,
+              url.host != "127.0.0.1",
+              url.host != "localhost",
+              let tier = self.preferredLowWifiQuality(for: url) else {
             return (url, nil)
         }
         let rawPath = url.path

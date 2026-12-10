@@ -99,6 +99,7 @@ final class LocalVaultProxy: ObservableObject {
     func refreshMetadataCache() async throws {
         let vault = CryptomatorVault.shared
         let drive = DriveAuthManager.shared
+        vault.clearResolutionCache()
         for name in ["Video Finder.html", "catalog.json", "manifest.json"] {
             let df = try await vault.resolveEncryptedFile(logicalRelPath: ".vf-mobile/\(name)", drive: drive)
             let plain = try await vault.decryptFullFile(driveFile: df, drive: drive)
@@ -340,6 +341,14 @@ final class LocalVaultProxy: ObservableObject {
         let headData = Data((headerLines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
         var packet = headData
         packet.append(body)
-        conn.send(content: packet, completion: .contentProcessed { _ in conn.cancel() })
+        conn.send(content: packet, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { error in
+            if error != nil {
+                conn.cancel()
+            } else {
+                self.queue.asyncAfter(deadline: .now() + 0.25) {
+                    conn.cancel()
+                }
+            }
+        })
     }
 }

@@ -1,0 +1,6 @@
+
+# Token, cache & secret exclusions
+build/
+Payload/
+*.ipa
+*.xcodeproj/

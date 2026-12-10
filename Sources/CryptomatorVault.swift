@@ -86,8 +86,18 @@ final class CryptomatorVault: ObservableObject {
         DispatchQueue.main.async { self.isUnlocked = false }
     }
 
+    func clearResolutionCache() {
+        cacheLock.lock()
+        dirCache.removeAll()
+        fileCache.removeAll()
+        headerCache.removeAll()
+        cacheLock.unlock()
+    }
+
     func resolveEncryptedFile(logicalRelPath: String, drive: DriveAuthManager = .shared) async throws -> DriveAuthManager.DriveFile {
-        let clean = logicalRelPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let clean = logicalRelPath
+            .replacingOccurrences(of: "\\", with: "/")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         cacheLock.lock()
         if let hit = fileCache[clean] {
             cacheLock.unlock()
