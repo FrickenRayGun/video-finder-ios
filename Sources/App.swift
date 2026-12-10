@@ -1953,7 +1953,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
 
           function resolveVideoURL(video) {
             if (!video) return '';
-            let raw = video.currentSrc || video.getAttribute('src') || video.src || '';
+            let raw = video.currentSrc || video.getAttribute('src') || video.src || (video.dataset ? video.dataset.vfStashedSrc : '') || '';
             if (!raw) {
               const source = video.querySelector('source[src]');
               if (source) raw = source.getAttribute('src') || source.src || '';
@@ -2066,10 +2066,13 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             }
             const userUnmuted = video.dataset && video.dataset.vfUserMute === 'unmuted';
             const shouldStartMuted = userUnmuted ? false : Boolean(startMutedPref || video.muted);
+            window.__vfNativePlayerActive = true;
             const srcToStash = video.currentSrc || video.src;
+            const isLoopbackUrl = /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(url);
             try {
+              video.dataset.vfNativeHandoff = '1';
               video.pause();
-              if (srcToStash && !video.dataset.vfStashedSrc) {
+              if (!isLoopbackUrl && srcToStash && !video.dataset.vfStashedSrc) {
                 video.dataset.vfStashedSrc = srcToStash;
                 video.removeAttribute('src');
                 video.load();
@@ -2120,23 +2123,34 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
           };
 
           window.__vfNativePlayerClosed = function(seconds, resumeInWeb) {
+            window.__vfNativePlayerActive = false;
             const v = window.__vfLastVideoEl;
             if (!v || !v.isConnected) return;
             try {
+              delete v.dataset.vfNativeHandoff;
+              const finishRestore = function() {
+                try {
+                  if (Number.isFinite(seconds) && seconds >= 0) {
+                    v.currentTime = seconds;
+                    v.dispatchEvent(new Event('timeupdate'));
+                  }
+                  if (resumeInWeb) {
+                    const p = v.play();
+                    if (p && typeof p.catch === 'function') p.catch(() => {});
+                  } else {
+                    v.pause();
+                  }
+                } catch (_) {}
+              };
               if (v.dataset.vfStashedSrc && !v.currentSrc && !v.src) {
                 v.src = v.dataset.vfStashedSrc;
                 delete v.dataset.vfStashedSrc;
+                v.addEventListener('loadedmetadata', finishRestore, { once: true });
                 v.load();
-              }
-              if (Number.isFinite(seconds) && seconds >= 0) {
-                v.currentTime = seconds;
-                v.dispatchEvent(new Event('timeupdate'));
-              }
-              if (resumeInWeb) {
-                const p = v.play();
-                if (p && typeof p.catch === 'function') p.catch(() => {});
+              } else if (v.readyState >= 1) {
+                finishRestore();
               } else {
-                v.pause();
+                v.addEventListener('loadedmetadata', finishRestore, { once: true });
               }
             } catch (_) {}
           };
@@ -3465,7 +3479,6 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         comps.query = nil
         guard let probeURL = comps.url else { return }
         netProbeInFlight = true
-        lastNetProbeAt = Date()
         var req = URLRequest(url: probeURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
         for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
         let started = CFAbsoluteTimeGetCurrent()
@@ -3477,7 +3490,10 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                 guard let self = self else { return }
                 self.netProbeInFlight = false
                 if ok {
+                    self.lastNetProbeAt = Date()
                     self.measuredNetMbps = (bytes * 8.0) / (elapsed * 1_000_000.0)
+                } else {
+                    self.lastNetProbeAt = Date().addingTimeInterval(-80)
                 }
             }
         }.resume()
@@ -3518,19 +3534,27 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     func prewarm(url: URL, startTime: Double, headers: [String: String]) {
         let work = { [weak self] in
             guard let self = self else { return }
+            if url.host == "127.0.0.1" || url.host == "localhost" {
+                LocalVaultProxy.shared.prewarmVaultVideo(url: url)
+                return
+            }
             self.probeNetworkSpeedIfNeeded(for: url, headers: headers)
             guard self.activeRequest == nil else { return }
             let target = self.effectiveStreamTarget(for: url)
             if self.prewarmedURL == target.url && self.prewarmedItem != nil {
                 return
             }
-            let options: [String: Any]? = !headers.isEmpty
-                ? ["AVURLAssetHTTPHeaderFieldsKey": headers]
-                : nil
+            var options: [String: Any] = [
+                AVURLAssetAllowsConstrainedNetworkAccessKey: true,
+                AVURLAssetAllowsExpensiveNetworkAccessKey: true,
+            ]
+            if !headers.isEmpty {
+                options["AVURLAssetHTTPHeaderFieldsKey"] = headers
+            }
             let asset = AVURLAsset(url: target.url, options: options)
             asset.loadValuesAsynchronously(forKeys: ["playable", "tracks", "duration"], completionHandler: nil)
             let item = AVPlayerItem(asset: asset)
-            item.preferredForwardBufferDuration = 3
+            item.preferredForwardBufferDuration = startTime > 2.0 ? 1.0 : 3.0
             if let tier = target.lowWifiTier {
                 item.preferredPeakBitRate = (tier == "480") ? 1_400_000 : 2_600_000
             }
@@ -3583,7 +3607,6 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             self.storyboardSprite = nil
             self.isGrabbingFrame = false
             self.aspectFeedbackText = nil
-            self.loadStoryboardSprite(for: request)
             self.currentTime = request.startTime
             self.duration = 0
             self.bufferedDuration = 0
@@ -3609,21 +3632,27 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             let lowWifiTier = target.lowWifiTier
 
             let item: AVPlayerItem
-            if !request.isLocalOfflineFile && self.prewarmedURL == effectiveURL,
-               let warmItem = self.prewarmedItem {
+            let isLoopback = request.url.host == "127.0.0.1" || request.url.host == "localhost"
+            if !request.isLocalOfflineFile,
+               let warmItem = self.prewarmedItem,
+               (self.prewarmedURL == effectiveURL || (self.prewarmedURL == request.url && warmItem.status == .readyToPlay)) {
                 item = warmItem
                 self.prewarmedURL = nil
                 self.prewarmedAsset = nil
                 self.prewarmedItem = nil
             } else {
-                let options: [String: Any]? = (!request.isLocalOfflineFile && !request.headers.isEmpty)
-                    ? ["AVURLAssetHTTPHeaderFieldsKey": request.headers]
-                    : nil
-                let asset = AVURLAsset(url: effectiveURL, options: options)
+                var options: [String: Any] = [
+                    AVURLAssetAllowsConstrainedNetworkAccessKey: true,
+                    AVURLAssetAllowsExpensiveNetworkAccessKey: true,
+                ]
+                if !request.isLocalOfflineFile && !request.headers.isEmpty {
+                    options["AVURLAssetHTTPHeaderFieldsKey"] = request.headers
+                }
+                let asset = AVURLAsset(url: effectiveURL, options: request.isLocalOfflineFile ? nil : options)
                 item = AVPlayerItem(asset: asset)
             }
             if !request.isLocalOfflineFile {
-                item.preferredForwardBufferDuration = 3.5
+                item.preferredForwardBufferDuration = isLoopback ? 2.5 : 3.5
                 if let tier = lowWifiTier {
                     item.preferredPeakBitRate = (tier == "480") ? 1_400_000 : 2_600_000
                 }
@@ -4240,9 +4269,16 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                 case .playing:
                     self.isPlaying = true
                     self.isBuffering = false
-                    if let curItem = self.player.currentItem, self.activeRequest?.isLocalOfflineFile == false,
-                       curItem.preferredForwardBufferDuration < 14.0 {
-                        curItem.preferredForwardBufferDuration = 14.0
+                    if let curItem = self.player.currentItem, self.activeRequest?.isLocalOfflineFile == false {
+                        let isLoopback = self.activeRequest?.url.host == "127.0.0.1" || self.activeRequest?.url.host == "localhost"
+                        let targetBuffer: TimeInterval = isLoopback ? 6.0 : 14.0
+                        if curItem.preferredForwardBufferDuration < targetBuffer {
+                            curItem.preferredForwardBufferDuration = targetBuffer
+                        }
+                    }
+                    if let req = self.activeRequest, !req.isLocalOfflineFile,
+                       self.storyboardSprite == nil, self.spriteLoadTask == nil {
+                        self.loadStoryboardSprite(for: req)
                     }
                     if self.player.isMuted != self.isMuted {
                         self.player.isMuted = self.isMuted
@@ -17918,6 +17954,9 @@ struct ContentView: View {
                 store.webView.evaluateJavaScript("window.__vfTryEnterFullscreenFromLandscape && window.__vfTryEnterFullscreenFromLandscape();", completionHandler: nil)
             }
             store.setNativePlayerEnabled(useNativePlayer)
+            if connectionMode == "vault", let vaultURL = vaultProxy.baseURLString, store.webView.url == nil {
+                store.load(urlString: vaultURL)
+            }
             lockManager.configureInitialState(requireBiometricLock: requireBiometricLock)
             if nativePlayer.activeRequest == nil {
                 AppDelegate.enforcePortraitLock()
@@ -17946,6 +17985,13 @@ struct ContentView: View {
         }
         .onChange(of: requireBiometricLock) { newValue in
             lockManager.handleToggleChanged(requireBiometricLock: newValue)
+        }
+        .onChange(of: vaultProxy.port) { newPort in
+            if connectionMode == "vault", newPort > 0,
+               let vaultURL = vaultProxy.baseURLString,
+               (store.webView.url == nil || store.errorMessage != nil) {
+                store.load(urlString: vaultURL)
+            }
         }
         .onOpenURL { incoming in
             guard incoming.scheme?.lowercased() == "videofinder",

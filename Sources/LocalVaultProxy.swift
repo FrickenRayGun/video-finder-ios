@@ -9,8 +9,32 @@ final class LocalVaultProxy: ObservableObject {
 
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "com.frickenraygun.videofinder.vaultproxy", qos: .userInitiated)
+    private let connQueue = DispatchQueue(label: "com.frickenraygun.videofinder.vaultproxy.conn", qos: .userInitiated, attributes: .concurrent)
     private let manifestLock = NSLock()
     private let cacheDir: URL
+
+    private final class ActiveRequestBox {
+        private let lock = NSLock()
+        private var task: Task<Void, Never>?
+        private var cancelled = false
+
+        func set(_ task: Task<Void, Never>) {
+            lock.lock()
+            let alreadyCancelled = cancelled
+            if !alreadyCancelled { self.task = task }
+            lock.unlock()
+            if alreadyCancelled { task.cancel() }
+        }
+
+        func cancel() {
+            lock.lock()
+            cancelled = true
+            let t = task
+            task = nil
+            lock.unlock()
+            t?.cancel()
+        }
+    }
 
     private struct ManifestPayload: Decodable {
         struct Entry: Decodable {
@@ -99,18 +123,27 @@ final class LocalVaultProxy: ObservableObject {
     func refreshMetadataCache() async throws {
         let vault = CryptomatorVault.shared
         let drive = DriveAuthManager.shared
-        vault.clearResolutionCache()
-        for name in ["Video Finder.html", "catalog.json", "manifest.json"] {
+        vault.invalidateFileCachePrefix(".vf-mobile")
+
+        // Resolve manifest.json first to warm the .vf-mobile dirID cache, then fetch HTML + catalog concurrently.
+        let fetchAndSave: (String) async throws -> Void = { [self] name in
             let df = try await vault.resolveEncryptedFile(logicalRelPath: ".vf-mobile/\(name)", drive: drive)
             let plain = try await vault.decryptFullFile(driveFile: df, drive: drive)
-            let dst = cacheDir.appendingPathComponent(name)
+            let dst = self.cacheDir.appendingPathComponent(name)
             try plain.write(to: dst, options: .atomic)
             if name == "manifest.json" {
                 let decoded = try? JSONDecoder().decode(ManifestPayload.self, from: plain)
-                manifestLock.lock()
+                self.manifestLock.lock()
                 self.manifestCache = decoded
-                manifestLock.unlock()
+                self.manifestLock.unlock()
             }
+        }
+
+        try await fetchAndSave("manifest.json")
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask { try await fetchAndSave("Video Finder.html") }
+            group.addTask { try await fetchAndSave("catalog.json") }
+            try await group.waitForAll()
         }
     }
 
@@ -138,15 +171,64 @@ final class LocalVaultProxy: ObservableObject {
         return (driveFile, totalPlain)
     }
 
+    func prewarmVaultVideo(url: URL) {
+        let path = url.path
+        var videoID: String?
+        for prefix in ["/video-low/", "/stream/", "/video/"] {
+            if path.hasPrefix(prefix) {
+                let raw = String(path.dropFirst(prefix.count))
+                let decoded = raw.removingPercentEncoding ?? raw
+                if !decoded.isEmpty { videoID = decoded }
+                break
+            }
+        }
+        guard let id = videoID else { return }
+        Task.detached(priority: .utility) { [weak self] in
+            guard let self = self else { return }
+            if let (driveFile, _) = try? await self.resolveVaultVideo(for: id) {
+                await CryptomatorVault.shared.prewarmHeaderAndHead(driveFile: driveFile)
+            }
+        }
+    }
+
     private func handleConnection(_ conn: NWConnection) {
-        conn.start(queue: queue)
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 32768) { [weak self] data, _, _, error in
-            guard let self = self, let data = data, error == nil,
-                  let rawReq = String(data: data, encoding: .utf8) else {
+        let box = ActiveRequestBox()
+        conn.stateUpdateHandler = { state in
+            switch state {
+            case .failed, .cancelled:
+                box.cancel()
+            default:
+                break
+            }
+        }
+        conn.start(queue: connQueue)
+        receiveRequestHeader(conn: conn, buffer: Data(), box: box)
+    }
+
+    private func receiveRequestHeader(conn: NWConnection, buffer: Data, box: ActiveRequestBox) {
+        let headerTerminator = Data("\r\n\r\n".utf8)
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] data, _, isComplete, error in
+            guard let self = self, error == nil else {
+                box.cancel()
                 conn.cancel()
                 return
             }
-            Task { await self.routeRequest(rawReq: rawReq, conn: conn) }
+            var acc = buffer
+            if let data = data, !data.isEmpty {
+                acc.append(data)
+            }
+            if acc.range(of: headerTerminator) != nil || isComplete || acc.count >= 32768 {
+                guard !acc.isEmpty, let rawReq = String(data: acc, encoding: .utf8) else {
+                    conn.cancel()
+                    return
+                }
+                let task = Task { [weak self] in
+                    await self?.routeRequest(rawReq: rawReq, conn: conn)
+                }
+                box.set(task)
+            } else {
+                self.receiveRequestHeader(conn: conn, buffer: acc, box: box)
+            }
         }
     }
 
@@ -242,29 +324,30 @@ final class LocalVaultProxy: ObservableObject {
         let totalPlain = try CryptomatorVault.shared.plaintextSize(for: driveFile)
         let mime = entry.mimeType ?? "video/mp4"
 
-        if method == "HEAD" && rangeHeader == nil {
-            sendHTTP(
-                conn: conn,
-                status: "200 OK",
-                contentType: mime,
-                body: Data(),
-                contentLengthOverride: Int(min(Int64(Int.max), totalPlain)),
-                extraHeaders: ["Accept-Ranges": "bytes"]
-            )
+        if totalPlain <= 0 {
+            sendHTTP(conn: conn, status: "200 OK", contentType: mime, body: Data(), contentLengthOverride: 0, extraHeaders: ["Accept-Ranges": "bytes"])
             return
         }
 
-        if rangeHeader == nil && totalPlain > 0 && totalPlain <= 4 * 1024 * 1024 {
-            let (chunk, _, _) = try await CryptomatorVault.shared.decryptByteRange(
-                driveFile: driveFile,
-                requestedRange: 0...(totalPlain - 1)
-            )
-            sendHTTP(
+        if rangeHeader == nil {
+            if method == "HEAD" {
+                sendHTTP(
+                    conn: conn,
+                    status: "200 OK",
+                    contentType: mime,
+                    body: Data(),
+                    contentLengthOverride: Int(min(Int64(Int.max), totalPlain)),
+                    extraHeaders: ["Accept-Ranges": "bytes"]
+                )
+                return
+            }
+            try await streamDecryptedRange(
                 conn: conn,
+                driveFile: driveFile,
+                mime: mime,
                 status: "200 OK",
-                contentType: mime,
-                body: method == "HEAD" ? Data() : chunk,
-                contentLengthOverride: chunk.count,
+                range: 0...(totalPlain - 1),
+                totalPlain: totalPlain,
                 extraHeaders: ["Accept-Ranges": "bytes"]
             )
             return
@@ -276,38 +359,139 @@ final class LocalVaultProxy: ObservableObject {
             let bounds = spec.split(separator: "-", omittingEmptySubsequences: false)
             let firstPart = bounds.first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
             let secondPart = bounds.count > 1 ? bounds[1].trimmingCharacters(in: .whitespaces) : ""
-            if firstPart.isEmpty, let suffixLen = Int64(secondPart), suffixLen > 0, totalPlain > 0 {
-                let clampedLen = min(suffixLen, 4 * 1024 * 1024)
-                let start = max(0, totalPlain - clampedLen)
+            if firstPart.isEmpty, let suffixLen = Int64(secondPart), suffixLen > 0 {
+                let start = max(0, totalPlain - suffixLen)
                 reqRange = start...(totalPlain - 1)
             } else {
                 let start = max(0, Int64(firstPart) ?? 0)
+                if start >= totalPlain {
+                    sendHTTP(
+                        conn: conn,
+                        status: "416 Range Not Satisfiable",
+                        contentType: "text/plain",
+                        body: Data(),
+                        contentLengthOverride: 0,
+                        extraHeaders: ["Content-Range": "bytes */\(totalPlain)"]
+                    )
+                    return
+                }
                 if !secondPart.isEmpty, let end = Int64(secondPart), end >= start {
-                    reqRange = start...min(end, start + 1024 * 1024 - 1)
+                    // Honor explicit end bounds (streamed in 1 MiB slices) so CoreMedia never sees truncated ranges.
+                    reqRange = start...min(totalPlain - 1, end)
                 } else {
-                    reqRange = start...(start + 1024 * 1024 - 1)
+                    // Open-ended range (bytes=start-): cap to 1 MiB window for fast turnaround.
+                    reqRange = start...min(totalPlain - 1, start + 1024 * 1024 - 1)
                 }
             }
         } else {
-            reqRange = 0...(1024 * 1024 - 1)
+            reqRange = 0...min(totalPlain - 1, 1024 * 1024 - 1)
         }
 
-        let (chunk, resolvedTotal, actualRange) = try await CryptomatorVault.shared.decryptByteRange(
-            driveFile: driveFile,
-            requestedRange: reqRange
-        )
         let extra = [
             "Accept-Ranges": "bytes",
-            "Content-Range": "bytes \(actualRange.lowerBound)-\(actualRange.upperBound)/\(resolvedTotal)",
+            "Content-Range": "bytes \(reqRange.lowerBound)-\(reqRange.upperBound)/\(totalPlain)",
         ]
-        sendHTTP(
+        if method == "HEAD" {
+            let len = Int(min(Int64(Int.max), reqRange.upperBound - reqRange.lowerBound + 1))
+            sendHTTP(conn: conn, status: "206 Partial Content", contentType: mime, body: Data(), contentLengthOverride: len, extraHeaders: extra)
+            return
+        }
+        try await streamDecryptedRange(
             conn: conn,
+            driveFile: driveFile,
+            mime: mime,
             status: "206 Partial Content",
-            contentType: mime,
-            body: method == "HEAD" ? Data() : chunk,
-            contentLengthOverride: chunk.count,
+            range: reqRange,
+            totalPlain: totalPlain,
             extraHeaders: extra
         )
+    }
+
+    private func streamDecryptedRange(
+        conn: NWConnection,
+        driveFile: DriveAuthManager.DriveFile,
+        mime: String,
+        status: String,
+        range: ClosedRange<Int64>,
+        totalPlain: Int64,
+        extraHeaders: [String: String]
+    ) async throws {
+        let totalLen = range.upperBound - range.lowerBound + 1
+        let sliceSize: Int64 = 1024 * 1024
+
+        // Fast path for single-slice ranges (<= 1 MiB): decrypt before sending headers so errors still return 503.
+        if totalLen <= sliceSize {
+            let (chunk, _, _) = try await CryptomatorVault.shared.decryptByteRange(
+                driveFile: driveFile,
+                requestedRange: range
+            )
+            sendHTTP(conn: conn, status: status, contentType: mime, body: chunk, contentLengthOverride: chunk.count, extraHeaders: extraHeaders)
+            return
+        }
+
+        // Multi-slice streaming path: prefetch first slice before sending headers, then stream remaining 1 MiB chunks.
+        let firstEnd = min(range.upperBound, range.lowerBound + sliceSize - 1)
+        let (firstChunk, _, _) = try await CryptomatorVault.shared.decryptByteRange(
+            driveFile: driveFile,
+            requestedRange: range.lowerBound...firstEnd
+        )
+        var headerLines = [
+            "HTTP/1.1 \(status)",
+            "Content-Type: \(mime)",
+            "Content-Length: \(totalLen)",
+            "Connection: close",
+        ]
+        for (k, v) in extraHeaders { headerLines.append("\(k): \(v)") }
+        let headData = Data((headerLines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
+        guard await sendRaw(headData, on: conn, isFinal: false) else {
+            conn.cancel()
+            return
+        }
+        let firstIsFinal = firstEnd >= range.upperBound
+        guard await sendRaw(firstChunk, on: conn, isFinal: firstIsFinal) else {
+            conn.cancel()
+            return
+        }
+        var cursor = firstEnd + 1
+        while cursor <= range.upperBound {
+            if Task.isCancelled {
+                conn.cancel()
+                return
+            }
+            let sliceEnd = min(range.upperBound, cursor + sliceSize - 1)
+            let (sliceData, _, _) = try await CryptomatorVault.shared.decryptByteRange(
+                driveFile: driveFile,
+                requestedRange: cursor...sliceEnd
+            )
+            let isFinal = sliceEnd >= range.upperBound
+            guard await sendRaw(sliceData, on: conn, isFinal: isFinal) else {
+                conn.cancel()
+                return
+            }
+            cursor = sliceEnd + 1
+        }
+        scheduleGracefulClose(conn)
+    }
+
+    private func sendRaw(_ data: Data, on conn: NWConnection, isFinal: Bool) async -> Bool {
+        await withCheckedContinuation { cont in
+            conn.send(
+                content: data,
+                contentContext: isFinal ? .finalMessage : .defaultMessage,
+                isComplete: isFinal,
+                completion: .contentProcessed { error in
+                    cont.resume(returning: error == nil)
+                }
+            )
+        }
+    }
+
+    private func scheduleGracefulClose(_ conn: NWConnection) {
+        connQueue.asyncAfter(deadline: .now() + 10.0) {
+            if conn.state != .cancelled {
+                conn.cancel()
+            }
+        }
     }
 
     private static func injectReadOnlyPhoneMeta(_ htmlData: Data) -> Data {
@@ -339,15 +523,24 @@ final class LocalVaultProxy: ObservableObject {
         ]
         for (k, v) in extraHeaders { headerLines.append("\(k): \(v)") }
         let headData = Data((headerLines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
-        var packet = headData
-        packet.append(body)
-        conn.send(content: packet, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { error in
+        if body.isEmpty {
+            conn.send(content: headData, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] error in
+                if error != nil {
+                    conn.cancel()
+                } else {
+                    self?.scheduleGracefulClose(conn)
+                }
+            })
+            return
+        }
+        conn.send(content: headData, contentContext: .defaultMessage, isComplete: false, completion: .contentProcessed { error in
+            if error != nil { conn.cancel() }
+        })
+        conn.send(content: body, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] error in
             if error != nil {
                 conn.cancel()
             } else {
-                self.queue.asyncAfter(deadline: .now() + 0.25) {
-                    conn.cancel()
-                }
+                self?.scheduleGracefulClose(conn)
             }
         })
     }

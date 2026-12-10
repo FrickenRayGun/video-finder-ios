@@ -35,7 +35,18 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
     private let tokenLock = NSLock()
     private var cachedAccessToken: String?
     private var accessTokenExpiry: Date = .distantPast
+    private var inFlightRefresh: (id: UUID, task: Task<String, Error>)?
     private var activeAuthSession: ASWebAuthenticationSession?
+
+    private lazy var driveSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.httpMaximumConnectionsPerHost = 12
+        cfg.urlCache = nil
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.timeoutIntervalForRequest = 20
+        cfg.timeoutIntervalForResource = 120
+        return URLSession(configuration: cfg)
+    }()
 
     override init() {
         super.init()
@@ -107,7 +118,10 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
         tokenLock.lock()
         cachedAccessToken = nil
         accessTokenExpiry = .distantPast
+        let pending = inFlightRefresh?.task
+        inFlightRefresh = nil
         tokenLock.unlock()
+        pending?.cancel()
         UserDefaults.standard.removeObject(forKey: "vfDriveUserEmail")
         DispatchQueue.main.async {
             self.isSignedIn = false
@@ -123,42 +137,55 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
     }
 
     func validAccessToken(forceRefresh: Bool = false) async throws -> String {
-        if !forceRefresh {
-            tokenLock.lock()
-            let tok = cachedAccessToken
-            let exp = accessTokenExpiry
+        tokenLock.lock()
+        if !forceRefresh, let token = cachedAccessToken, Date() < accessTokenExpiry.addingTimeInterval(-60) {
             tokenLock.unlock()
-            if let token = tok, Date() < exp.addingTimeInterval(-60) {
-                return token
-            }
+            return token
         }
-        guard let refresh = readKeychain(account: refreshAccount), !refresh.isEmpty else {
-            throw NSError(domain: "DriveAuth", code: 401, userInfo: [NSLocalizedDescriptionKey: "Google Drive is not signed in."])
+        if let existing = inFlightRefresh {
+            tokenLock.unlock()
+            return try await existing.task.value
         }
         let cid = clientID
-        var req = URLRequest(url: URL(string: "https://oauth2.googleapis.com/token")!)
-        req.httpMethod = "POST"
-        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        let body = [
-            "client_id=\(Self.urlEncode(cid))",
-            "grant_type=refresh_token",
-            "refresh_token=\(Self.urlEncode(refresh))",
-        ].joined(separator: "&")
-        req.httpBody = body.data(using: .utf8)
+        let reqID = UUID()
+        let task = Task<String, Error> { [weak self] in
+            guard let self = self else { throw URLError(.cancelled) }
+            guard let refresh = self.readKeychain(account: self.refreshAccount), !refresh.isEmpty else {
+                throw NSError(domain: "DriveAuth", code: 401, userInfo: [NSLocalizedDescriptionKey: "Google Drive is not signed in."])
+            }
+            var req = URLRequest(url: URL(string: "https://oauth2.googleapis.com/token")!)
+            req.httpMethod = "POST"
+            req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            let body = [
+                "client_id=\(Self.urlEncode(cid))",
+                "grant_type=refresh_token",
+                "refresh_token=\(Self.urlEncode(refresh))",
+            ].joined(separator: "&")
+            req.httpBody = body.data(using: .utf8)
 
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
-              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let token = json["access_token"] as? String else {
-            let detail = String(data: data, encoding: .utf8) ?? ""
-            throw NSError(domain: "DriveAuth", code: 401, userInfo: [NSLocalizedDescriptionKey: "Failed to refresh Google Drive token. \(detail)"])
+            let (data, resp) = try await self.driveSession.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let token = json["access_token"] as? String else {
+                let detail = String(data: data, encoding: .utf8) ?? ""
+                throw NSError(domain: "DriveAuth", code: 401, userInfo: [NSLocalizedDescriptionKey: "Failed to refresh Google Drive token. \(detail)"])
+            }
+            let expiresIn = (json["expires_in"] as? NSNumber)?.doubleValue ?? 3500
+            self.tokenLock.lock()
+            self.cachedAccessToken = token
+            self.accessTokenExpiry = Date().addingTimeInterval(expiresIn)
+            self.tokenLock.unlock()
+            return token
         }
-        let expiresIn = (json["expires_in"] as? NSNumber)?.doubleValue ?? 3500
-        tokenLock.lock()
-        self.cachedAccessToken = token
-        self.accessTokenExpiry = Date().addingTimeInterval(expiresIn)
+        inFlightRefresh = (reqID, task)
         tokenLock.unlock()
-        return token
+
+        defer {
+            tokenLock.lock()
+            if inFlightRefresh?.id == reqID { inFlightRefresh = nil }
+            tokenLock.unlock()
+        }
+        return try await task.value
     }
 
     private func exchangeCode(_ code: String, verifier: String, clientID: String) async throws {
@@ -195,7 +222,7 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
         }
     }
 
-    struct DriveFile: Decodable {
+    struct DriveFile: Codable {
         let id: String
         let name: String
         let mimeType: String
@@ -209,11 +236,11 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
 
     private func authorizedData(for requestBuilder: (String) -> URLRequest) async throws -> (Data, HTTPURLResponse) {
         let token = try await validAccessToken()
-        let (data, resp) = try await URLSession.shared.data(for: requestBuilder(token))
+        let (data, resp) = try await driveSession.data(for: requestBuilder(token))
         if let http = resp as? HTTPURLResponse, http.statusCode == 401 {
             invalidateCachedAccessToken()
             let fresh = try await validAccessToken(forceRefresh: true)
-            let (retryData, retryResp) = try await URLSession.shared.data(for: requestBuilder(fresh))
+            let (retryData, retryResp) = try await driveSession.data(for: requestBuilder(fresh))
             guard let retryHttp = retryResp as? HTTPURLResponse else {
                 throw URLError(.badServerResponse)
             }

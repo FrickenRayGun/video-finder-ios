@@ -11,35 +11,121 @@ final class CryptomatorVault: ObservableObject {
         didSet {
             UserDefaults.standard.set(vaultDriveFolderPath, forKey: "vfVaultDriveFolderPath")
             if oldValue != vaultDriveFolderPath {
-                cacheLock.lock()
-                vaultRootID = nil
-                dFolderID = nil
-                dirCache.removeAll()
-                fileCache.removeAll()
-                headerCache.removeAll()
-                cacheLock.unlock()
+                clearAllCaches(includeRoots: true)
             }
         }
+    }
+
+    private struct ChunkCacheKey: Hashable {
+        let fileID: String
+        let chunkIndex: Int64
+    }
+
+    private struct PersistedResolutionCache: Codable {
+        let vaultPath: String
+        let vaultRootID: String?
+        let dFolderID: String?
+        let prefixFolderCache: [String: String]
+        let dirCache: [String: String]
+        let logicalDirIDCache: [String: String]
+        let fileCache: [String: DriveAuthManager.DriveFile]
     }
 
     private var encKey: Data?
     private var macKey: Data?
     private var vaultRootID: String?
     private var dFolderID: String?
+    private var prefixFolderCache: [String: String] = [:]
     private var dirCache: [String: String] = [:]
+    private var logicalDirIDCache: [String: String] = [:]
     private var fileCache: [String: DriveAuthManager.DriveFile] = [:]
     private var headerCache: [String: (nonce: Data, key: SymmetricKey)] = [:]
+    private var inFlightResolutions: [String: (id: UUID, task: Task<DriveAuthManager.DriveFile, Error>)] = [:]
+    private var chunkCache: [ChunkCacheKey: Data] = [:]
+    private var chunkCacheOrder: [ChunkCacheKey] = []
+    private var inFlightPrefetches: Set<ChunkCacheKey> = []
+    private let maxCachedChunks = 512 // ~16 MiB decrypted 32 KiB chunks
     private let cacheLock = NSLock()
+    private let persistQueue = DispatchQueue(label: "com.frickenraygun.videofinder.vault.persist", qos: .utility)
+    private var pendingPersistWork: DispatchWorkItem?
+    private let resolutionCacheURL: URL
 
     private let keychainService = "com.frickenraygun.videofinder.vault"
     private let masterAccount = "cryptomator_masterkey_64b"
 
     init() {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        let dir = caches.appendingPathComponent("vf_vault_cache", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        self.resolutionCacheURL = dir.appendingPathComponent("resolution_cache.json")
         self.vaultDriveFolderPath = UserDefaults.standard.string(forKey: "vfVaultDriveFolderPath") ?? "VF Archive"
         if let saved = readMasterKey(), saved.count == 64 {
             self.encKey = saved.prefix(32)
             self.macKey = saved.suffix(32)
             self.isUnlocked = true
+        }
+        loadPersistedResolutionCache()
+    }
+
+    private func loadPersistedResolutionCache() {
+        guard let data = try? Data(contentsOf: resolutionCacheURL),
+              let saved = try? JSONDecoder().decode(PersistedResolutionCache.self, from: data),
+              saved.vaultPath == vaultDriveFolderPath else { return }
+        cacheLock.lock()
+        vaultRootID = saved.vaultRootID
+        dFolderID = saved.dFolderID
+        prefixFolderCache = saved.prefixFolderCache
+        dirCache = saved.dirCache
+        logicalDirIDCache = saved.logicalDirIDCache
+        fileCache = saved.fileCache
+        cacheLock.unlock()
+    }
+
+    private func schedulePersistResolutionCache() {
+        persistQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.pendingPersistWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self = self else { return }
+                self.cacheLock.lock()
+                let snap = PersistedResolutionCache(
+                    vaultPath: self.vaultDriveFolderPath,
+                    vaultRootID: self.vaultRootID,
+                    dFolderID: self.dFolderID,
+                    prefixFolderCache: self.prefixFolderCache,
+                    dirCache: self.dirCache,
+                    logicalDirIDCache: self.logicalDirIDCache,
+                    fileCache: self.fileCache
+                )
+                self.cacheLock.unlock()
+                if let encoded = try? JSONEncoder().encode(snap) {
+                    try? encoded.write(to: self.resolutionCacheURL, options: .atomic)
+                }
+            }
+            self.pendingPersistWork = work
+            self.persistQueue.asyncAfter(deadline: .now() + 0.4, execute: work)
+        }
+    }
+
+    private func clearAllCaches(includeRoots: Bool) {
+        cacheLock.lock()
+        if includeRoots {
+            vaultRootID = nil
+            dFolderID = nil
+        }
+        prefixFolderCache.removeAll()
+        dirCache.removeAll()
+        logicalDirIDCache.removeAll()
+        fileCache.removeAll()
+        headerCache.removeAll()
+        chunkCache.removeAll()
+        chunkCacheOrder.removeAll()
+        inFlightPrefetches.removeAll()
+        cacheLock.unlock()
+        persistQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.pendingPersistWork?.cancel()
+            try? FileManager.default.removeItem(at: self.resolutionCacheURL)
         }
     }
 
@@ -59,15 +145,13 @@ final class CryptomatorVault: ObservableObject {
         combined.append(mac)
         saveMasterKey(combined)
 
+        clearAllCaches(includeRoots: true)
         cacheLock.lock()
         self.encKey = enc
         self.macKey = mac
         self.vaultRootID = vaultFolder.id
-        self.dFolderID = nil
-        self.dirCache.removeAll()
-        self.fileCache.removeAll()
-        self.headerCache.removeAll()
         cacheLock.unlock()
+        schedulePersistResolutionCache()
 
         await MainActor.run { self.isUnlocked = true }
     }
@@ -77,21 +161,30 @@ final class CryptomatorVault: ObservableObject {
         cacheLock.lock()
         encKey = nil
         macKey = nil
-        vaultRootID = nil
-        dFolderID = nil
-        dirCache.removeAll()
-        fileCache.removeAll()
-        headerCache.removeAll()
         cacheLock.unlock()
+        clearAllCaches(includeRoots: true)
         DispatchQueue.main.async { self.isUnlocked = false }
     }
 
     func clearResolutionCache() {
+        clearAllCaches(includeRoots: false)
+    }
+
+    func invalidateFileCachePrefix(_ prefix: String) {
+        let cleanPrefix = prefix
+            .replacingOccurrences(of: "\\", with: "/")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         cacheLock.lock()
-        dirCache.removeAll()
-        fileCache.removeAll()
-        headerCache.removeAll()
+        let matching = fileCache.keys.filter { $0 == cleanPrefix || $0.hasPrefix(cleanPrefix + "/") }
+        for k in matching {
+            if let df = fileCache.removeValue(forKey: k) {
+                headerCache.removeValue(forKey: df.id)
+                chunkCache = chunkCache.filter { $0.key.fileID != df.id }
+                chunkCacheOrder.removeAll { $0.fileID == df.id }
+            }
+        }
         cacheLock.unlock()
+        schedulePersistResolutionCache()
     }
 
     func resolveEncryptedFile(logicalRelPath: String, drive: DriveAuthManager = .shared) async throws -> DriveAuthManager.DriveFile {
@@ -103,6 +196,42 @@ final class CryptomatorVault: ObservableObject {
             cacheLock.unlock()
             return hit
         }
+        if let existing = inFlightResolutions[clean] {
+            cacheLock.unlock()
+            return try await existing.task.value
+        }
+        let taskID = UUID()
+        let task = Task<DriveAuthManager.DriveFile, Error> { [weak self] in
+            guard let self = self else { throw URLError(.cancelled) }
+            do {
+                return try await self.resolveEncryptedFileUncached(clean: clean, drive: drive)
+            } catch let err as NSError where err.code == 404 {
+                // Retry once after clearing potentially stale persisted directory IDs.
+                self.cacheLock.lock()
+                let hadCachedDirs = !self.logicalDirIDCache.isEmpty || !self.dirCache.isEmpty
+                self.cacheLock.unlock()
+                if hadCachedDirs {
+                    self.clearAllCaches(includeRoots: true)
+                    return try await self.resolveEncryptedFileUncached(clean: clean, drive: drive)
+                }
+                throw err
+            }
+        }
+        inFlightResolutions[clean] = (taskID, task)
+        cacheLock.unlock()
+
+        defer {
+            cacheLock.lock()
+            if inFlightResolutions[clean]?.id == taskID {
+                inFlightResolutions.removeValue(forKey: clean)
+            }
+            cacheLock.unlock()
+        }
+        return try await task.value
+    }
+
+    private func resolveEncryptedFileUncached(clean: String, drive: DriveAuthManager) async throws -> DriveAuthManager.DriveFile {
+        cacheLock.lock()
         let rootID = vaultRootID
         cacheLock.unlock()
 
@@ -122,31 +251,73 @@ final class CryptomatorVault: ObservableObject {
 
         let segments = clean.split(separator: "/").map(String.init)
         guard let fileName = segments.last else { throw URLError(.badURL) }
+        let dirSegments = Array(segments.dropLast())
 
         var currentDirID = ""
-        for dirName in segments.dropLast() {
-            let encDirName = shortenIfNeeded(try encryptName(dirName, dirID: currentDirID) + ".c9r")
-            let dirFolder = try await findVaultEntry(encryptedName: encDirName, dirID: currentDirID, vaultRootID: vRoot, drive: drive)
-            guard let dirFile = try await drive.findChild(named: "dir.c9r", inParent: dirFolder.id) else {
-                throw NSError(domain: "CryptomatorVault", code: 404, userInfo: [NSLocalizedDescriptionKey: "Missing dir.c9r for \(dirName)"])
+        var startIdx = 0
+        if !dirSegments.isEmpty {
+            cacheLock.lock()
+            for depth in stride(from: dirSegments.count, through: 1, by: -1) {
+                let candidatePath = dirSegments.prefix(depth).joined(separator: "/")
+                if let cachedID = logicalDirIDCache[candidatePath] {
+                    currentDirID = cachedID
+                    startIdx = depth
+                    break
+                }
             }
-            let dirBytes = try await drive.downloadBytes(fileID: dirFile.id)
-            guard let nextID = String(data: dirBytes, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), !nextID.isEmpty else {
-                throw NSError(domain: "CryptomatorVault", code: 500, userInfo: [NSLocalizedDescriptionKey: "Invalid dir.c9r payload"])
+            cacheLock.unlock()
+        }
+
+        if startIdx < dirSegments.count {
+            var runningPath = startIdx > 0 ? dirSegments.prefix(startIdx).joined(separator: "/") : ""
+            for i in startIdx..<dirSegments.count {
+                let dirName = dirSegments[i]
+                let encDirName = shortenIfNeeded(try encryptName(dirName, dirID: currentDirID) + ".c9r")
+                let dirFolder = try await findVaultEntry(
+                    encryptedName: encDirName,
+                    dirID: currentDirID,
+                    vaultRootID: vRoot,
+                    drive: drive,
+                    expectDirectory: true
+                )
+                guard let dirFile = try await drive.findChild(named: "dir.c9r", inParent: dirFolder.id) else {
+                    throw NSError(domain: "CryptomatorVault", code: 404, userInfo: [NSLocalizedDescriptionKey: "Missing dir.c9r for \(dirName)"])
+                }
+                let dirBytes = try await drive.downloadBytes(fileID: dirFile.id)
+                guard let nextID = String(data: dirBytes, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), !nextID.isEmpty else {
+                    throw NSError(domain: "CryptomatorVault", code: 500, userInfo: [NSLocalizedDescriptionKey: "Invalid dir.c9r payload"])
+                }
+                currentDirID = nextID
+                runningPath = runningPath.isEmpty ? dirName : "\(runningPath)/\(dirName)"
+                cacheLock.lock()
+                logicalDirIDCache[runningPath] = nextID
+                cacheLock.unlock()
             }
-            currentDirID = nextID
         }
 
         let encFileName = shortenIfNeeded(try encryptName(fileName, dirID: currentDirID) + ".c9r")
-        let resolved = try await findVaultEntry(encryptedName: encFileName, dirID: currentDirID, vaultRootID: vRoot, drive: drive)
+        let resolved = try await findVaultEntry(
+            encryptedName: encFileName,
+            dirID: currentDirID,
+            vaultRootID: vRoot,
+            drive: drive,
+            expectDirectory: false
+        )
 
         cacheLock.lock()
         fileCache[clean] = resolved
         cacheLock.unlock()
+        schedulePersistResolutionCache()
         return resolved
     }
 
-    private func findVaultEntry(encryptedName: String, dirID: String, vaultRootID: String, drive: DriveAuthManager) async throws -> DriveAuthManager.DriveFile {
+    private func findVaultEntry(
+        encryptedName: String,
+        dirID: String,
+        vaultRootID: String,
+        drive: DriveAuthManager,
+        expectDirectory: Bool = false
+    ) async throws -> DriveAuthManager.DriveFile {
         cacheLock.lock()
         let enc = self.encKey
         let mac = self.macKey
@@ -171,22 +342,36 @@ final class CryptomatorVault: ObservableObject {
             targetFolderID = cachedFolder
         } else {
             cacheLock.lock()
+            let cachedPrefixID = prefixFolderCache[prefix]
             let cachedD = dFolderID
             cacheLock.unlock()
-            let dID: String
-            if let cachedD = cachedD {
-                dID = cachedD
+
+            let prefixID: String
+            if let cachedPrefixID = cachedPrefixID {
+                prefixID = cachedPrefixID
             } else {
-                guard let dFolder = try await drive.findChild(named: "d", inParent: vaultRootID, foldersOnly: true) else {
-                    throw NSError(domain: "CryptomatorVault", code: 404, userInfo: [NSLocalizedDescriptionKey: "Vault 'd' directory not found."])
+                let dID: String
+                if let cachedD = cachedD {
+                    dID = cachedD
+                } else {
+                    guard let dFolder = try await drive.findChild(named: "d", inParent: vaultRootID, foldersOnly: true) else {
+                        throw NSError(domain: "CryptomatorVault", code: 404, userInfo: [NSLocalizedDescriptionKey: "Vault 'd' directory not found."])
+                    }
+                    dID = dFolder.id
+                    cacheLock.lock()
+                    dFolderID = dID
+                    cacheLock.unlock()
                 }
-                dID = dFolder.id
+                guard let pFolder = try await drive.findChild(named: prefix, inParent: dID, foldersOnly: true) else {
+                    throw NSError(domain: "CryptomatorVault", code: 404, userInfo: [NSLocalizedDescriptionKey: "Encrypted directory \(dirCacheKey) not found."])
+                }
+                prefixID = pFolder.id
                 cacheLock.lock()
-                dFolderID = dID
+                prefixFolderCache[prefix] = prefixID
                 cacheLock.unlock()
             }
-            guard let pFolder = try await drive.findChild(named: prefix, inParent: dID, foldersOnly: true),
-                  let sFolder = try await drive.findChild(named: suffix, inParent: pFolder.id, foldersOnly: true) else {
+
+            guard let sFolder = try await drive.findChild(named: suffix, inParent: prefixID, foldersOnly: true) else {
                 throw NSError(domain: "CryptomatorVault", code: 404, userInfo: [NSLocalizedDescriptionKey: "Encrypted directory \(dirCacheKey) not found."])
             }
             targetFolderID = sFolder.id
@@ -195,8 +380,8 @@ final class CryptomatorVault: ObservableObject {
             cacheLock.unlock()
         }
 
-        if let direct = try await drive.findChild(named: encryptedName, inParent: targetFolderID) {
-            if direct.mimeType == "application/vnd.google-apps.folder",
+        if let direct = try await drive.findChild(named: encryptedName, inParent: targetFolderID, foldersOnly: expectDirectory) {
+            if !expectDirectory && direct.mimeType == "application/vnd.google-apps.folder",
                let contents = try await drive.findChild(named: "contents.c9r", inParent: direct.id) {
                 return contents
             }
@@ -225,6 +410,82 @@ final class CryptomatorVault: ObservableObject {
         return fullChunks * Self.plaintextChunkSize + max(0, remainderCipher - 28)
     }
 
+    private func storeCachedChunks(fileID: String, startChunk: Int64, chunks: [Data]) {
+        guard !chunks.isEmpty else { return }
+        cacheLock.lock()
+        for (i, chunk) in chunks.enumerated() {
+            let key = ChunkCacheKey(fileID: fileID, chunkIndex: startChunk + Int64(i))
+            if chunkCache[key] == nil {
+                chunkCacheOrder.append(key)
+            }
+            chunkCache[key] = chunk
+        }
+        while chunkCacheOrder.count > maxCachedChunks {
+            let evicted = chunkCacheOrder.removeFirst()
+            chunkCache.removeValue(forKey: evicted)
+        }
+        cacheLock.unlock()
+    }
+
+    private func readCachedChunks(fileID: String, range: ClosedRange<Int64>) -> [Data]? {
+        var out: [Data] = []
+        out.reserveCapacity(Int(range.upperBound - range.lowerBound + 1))
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        for idx in range {
+            guard let data = chunkCache[ChunkCacheKey(fileID: fileID, chunkIndex: idx)] else {
+                return nil
+            }
+            out.append(data)
+        }
+        return out
+    }
+
+    func prewarmHeaderAndHead(driveFile: DriveAuthManager.DriveFile, drive: DriveAuthManager = .shared) async {
+        guard let totalPlain = try? plaintextSize(for: driveFile), totalPlain > 0 else { return }
+        let headEnd = min(totalPlain - 1, Int64(8) * Self.plaintextChunkSize - 1)
+        _ = try? await decryptByteRange(driveFile: driveFile, requestedRange: 0...headEnd, drive: drive)
+    }
+
+    private func triggerReadAhead(
+        driveFile: DriveAuthManager.DriveFile,
+        nextChunk: Int64,
+        totalChunks: Int64,
+        headerNonce: Data,
+        contentKey: SymmetricKey,
+        drive: DriveAuthManager
+    ) {
+        guard nextChunk < totalChunks else { return }
+        let prefetchEnd = min(totalChunks - 1, nextChunk + 31) // up to 1 MiB ahead
+        let anchorKey = ChunkCacheKey(fileID: driveFile.id, chunkIndex: nextChunk)
+        cacheLock.lock()
+        let alreadyHave = chunkCache[anchorKey] != nil || inFlightPrefetches.contains(anchorKey)
+        if !alreadyHave { inFlightPrefetches.insert(anchorKey) }
+        cacheLock.unlock()
+        guard !alreadyHave else { return }
+
+        let totalCipherSize = driveFile.byteSize
+        Task.detached(priority: .utility) { [weak self] in
+            guard let self = self else { return }
+            defer {
+                self.cacheLock.lock()
+                self.inFlightPrefetches.remove(anchorKey)
+                self.cacheLock.unlock()
+            }
+            let cStart = Self.headerSize + nextChunk * Self.ciphertextChunkSize
+            let cEnd = min(totalCipherSize - 1, Self.headerSize + (prefetchEnd + 1) * Self.ciphertextChunkSize - 1)
+            guard cStart <= cEnd else { return }
+            guard let cipherSlice = try? await drive.downloadBytes(fileID: driveFile.id, byteRange: cStart...cEnd),
+                  let decoded = try? self.decryptChunkList(
+                    cipherBody: cipherSlice,
+                    headerNonce: headerNonce,
+                    contentKey: contentKey,
+                    startChunkIndex: UInt64(nextChunk)
+                  ) else { return }
+            self.storeCachedChunks(fileID: driveFile.id, startChunk: nextChunk, chunks: decoded)
+        }
+    }
+
     func decryptByteRange(
         driveFile: DriveAuthManager.DriveFile,
         requestedRange: ClosedRange<Int64>,
@@ -238,21 +499,60 @@ final class CryptomatorVault: ObservableObject {
 
         let clampedStart = max(0, min(requestedRange.lowerBound, totalPlainSize - 1))
         let clampedEnd = max(clampedStart, min(requestedRange.upperBound, totalPlainSize - 1))
-
+        let totalChunks = (totalPlainSize + Self.plaintextChunkSize - 1) / Self.plaintextChunkSize
         let firstChunk = clampedStart / Self.plaintextChunkSize
         let lastChunk = clampedEnd / Self.plaintextChunkSize
+        let sliceOffset = Int(clampedStart - firstChunk * Self.plaintextChunkSize)
+        let sliceLen = Int(clampedEnd - clampedStart + 1)
 
         cacheLock.lock()
         let cachedHeader = headerCache[driveFile.id]
         cacheLock.unlock()
 
+        if let hitChunks = readCachedChunks(fileID: driveFile.id, range: firstChunk...lastChunk) {
+            var plain = Data()
+            plain.reserveCapacity(hitChunks.reduce(0) { $0 + $1.count })
+            for c in hitChunks { plain.append(c) }
+            if let hdr = cachedHeader, sliceLen >= 65536 {
+                triggerReadAhead(
+                    driveFile: driveFile,
+                    nextChunk: lastChunk + 1,
+                    totalChunks: totalChunks,
+                    headerNonce: hdr.nonce,
+                    contentKey: hdr.key,
+                    drive: drive
+                )
+            }
+            let out = plain.subdata(in: sliceOffset..<min(plain.count, sliceOffset + sliceLen))
+            return (out, totalPlainSize, clampedStart...clampedEnd)
+        }
+
         let headerNonce: Data
         let contentKey: SymmetricKey
+        let fetchedChunks: [Data]
+        let fetchedStartChunk = firstChunk
+
         if let cachedHeader = cachedHeader {
             headerNonce = cachedHeader.nonce
             contentKey = cachedHeader.key
-        } else {
-            let headerData = try await drive.downloadBytes(fileID: driveFile.id, byteRange: 0...(Self.headerSize - 1))
+            // Widen tiny probes (e.g. bytes=0-1) to 8 chunks (256 KiB) so subsequent startup reads hit RAM.
+            let minSpan: Int64 = (lastChunk - firstChunk < 7) ? 7 : 0
+            let fetchLastChunk = min(totalChunks - 1, max(lastChunk, firstChunk + minSpan))
+            let cipherOffsetStart = Self.headerSize + firstChunk * Self.ciphertextChunkSize
+            let cipherOffsetEnd = min(totalCipherSize - 1, Self.headerSize + (fetchLastChunk + 1) * Self.ciphertextChunkSize - 1)
+            let cipherSlice = try await drive.downloadBytes(fileID: driveFile.id, byteRange: cipherOffsetStart...cipherOffsetEnd)
+            fetchedChunks = try decryptChunkList(
+                cipherBody: cipherSlice,
+                headerNonce: headerNonce,
+                contentKey: contentKey,
+                startChunkIndex: UInt64(firstChunk)
+            )
+        } else if firstChunk == 0 {
+            // Single-RTT cold start: fetch 68-byte header + initial 256 KiB (8 chunks) in one Range GET.
+            let fetchLastChunk = min(totalChunks - 1, max(lastChunk, 7))
+            let cipherOffsetEnd = min(totalCipherSize - 1, Self.headerSize + (fetchLastChunk + 1) * Self.ciphertextChunkSize - 1)
+            let combined = try await drive.downloadBytes(fileID: driveFile.id, byteRange: 0...cipherOffsetEnd)
+            let headerData = Data(combined.prefix(Int(Self.headerSize)))
             let key = try decryptHeaderContentKey(headerData: headerData)
             let nonce = Data(headerData.prefix(12))
             headerNonce = nonce
@@ -260,22 +560,55 @@ final class CryptomatorVault: ObservableObject {
             cacheLock.lock()
             headerCache[driveFile.id] = (nonce, key)
             cacheLock.unlock()
+            fetchedChunks = try decryptChunkList(
+                cipherBody: combined.dropFirst(Int(Self.headerSize)),
+                headerNonce: headerNonce,
+                contentKey: contentKey,
+                startChunkIndex: 0
+            )
+        } else {
+            // Parallel cold seek (e.g. moov atom at tail): fetch header and requested range concurrently.
+            let cipherOffsetStart = Self.headerSize + firstChunk * Self.ciphertextChunkSize
+            let cipherOffsetEnd = min(totalCipherSize - 1, Self.headerSize + (lastChunk + 1) * Self.ciphertextChunkSize - 1)
+            async let headerTask = drive.downloadBytes(fileID: driveFile.id, byteRange: 0...(Self.headerSize - 1))
+            async let sliceTask = drive.downloadBytes(fileID: driveFile.id, byteRange: cipherOffsetStart...cipherOffsetEnd)
+            let (headerData, cipherSlice) = try await (headerTask, sliceTask)
+            let key = try decryptHeaderContentKey(headerData: headerData)
+            let nonce = Data(headerData.prefix(12))
+            headerNonce = nonce
+            contentKey = key
+            cacheLock.lock()
+            headerCache[driveFile.id] = (nonce, key)
+            cacheLock.unlock()
+            fetchedChunks = try decryptChunkList(
+                cipherBody: cipherSlice,
+                headerNonce: headerNonce,
+                contentKey: contentKey,
+                startChunkIndex: UInt64(firstChunk)
+            )
         }
 
-        let cipherOffsetStart = Self.headerSize + firstChunk * Self.ciphertextChunkSize
-        let cipherOffsetEnd = min(totalCipherSize - 1, Self.headerSize + (lastChunk + 1) * Self.ciphertextChunkSize - 1)
-        let cipherSlice = try await drive.downloadBytes(fileID: driveFile.id, byteRange: cipherOffsetStart...cipherOffsetEnd)
+        storeCachedChunks(fileID: driveFile.id, startChunk: fetchedStartChunk, chunks: fetchedChunks)
 
-        let plainChunks = try decryptChunks(
-            cipherBody: cipherSlice,
-            headerNonce: headerNonce,
-            contentKey: contentKey,
-            startChunkIndex: UInt64(firstChunk)
-        )
+        let neededCount = Int(lastChunk - firstChunk + 1)
+        var plain = Data()
+        plain.reserveCapacity(neededCount * Int(Self.plaintextChunkSize))
+        for i in 0..<min(neededCount, fetchedChunks.count) {
+            plain.append(fetchedChunks[i])
+        }
 
-        let sliceOffset = Int(clampedStart - firstChunk * Self.plaintextChunkSize)
-        let sliceLen = Int(clampedEnd - clampedStart + 1)
-        let out = plainChunks.subdata(in: sliceOffset..<min(plainChunks.count, sliceOffset + sliceLen))
+        if sliceLen >= 65536 {
+            triggerReadAhead(
+                driveFile: driveFile,
+                nextChunk: lastChunk + 1,
+                totalChunks: totalChunks,
+                headerNonce: headerNonce,
+                contentKey: contentKey,
+                drive: drive
+            )
+        }
+
+        let out = plain.subdata(in: sliceOffset..<min(plain.count, sliceOffset + sliceLen))
         return (out, totalPlainSize, clampedStart...clampedEnd)
     }
 
@@ -305,8 +638,9 @@ final class CryptomatorVault: ObservableObject {
         )
     }
 
-    private func decryptChunks(cipherBody: Data, headerNonce: Data, contentKey: SymmetricKey, startChunkIndex: UInt64) throws -> Data {
-        var out = Data()
+    private func decryptChunkList(cipherBody: Data, headerNonce: Data, contentKey: SymmetricKey, startChunkIndex: UInt64) throws -> [Data] {
+        var chunks: [Data] = []
+        chunks.reserveCapacity((cipherBody.count / Int(Self.ciphertextChunkSize)) + 1)
         var offset = cipherBody.startIndex
         var chunkIdx = startChunkIndex
         while offset < cipherBody.endIndex {
@@ -326,11 +660,24 @@ final class CryptomatorVault: ObservableObject {
             let nonce = try AES.GCM.Nonce(data: nonceBytes)
             let box = try AES.GCM.SealedBox(nonce: nonce, ciphertext: payloadBytes, tag: tagBytes)
             let plain = try AES.GCM.open(box, using: contentKey, authenticating: aad)
-            out.append(plain)
+            chunks.append(plain)
 
             offset = cipherBody.index(offset, offsetBy: take)
             chunkIdx += 1
         }
+        return chunks
+    }
+
+    private func decryptChunks(cipherBody: Data, headerNonce: Data, contentKey: SymmetricKey, startChunkIndex: UInt64) throws -> Data {
+        let chunks = try decryptChunkList(
+            cipherBody: cipherBody,
+            headerNonce: headerNonce,
+            contentKey: contentKey,
+            startChunkIndex: startChunkIndex
+        )
+        var out = Data()
+        out.reserveCapacity(chunks.reduce(0) { $0 + $1.count })
+        for chunk in chunks { out.append(chunk) }
         return out
     }
 
