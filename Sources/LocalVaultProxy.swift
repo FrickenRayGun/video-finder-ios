@@ -283,13 +283,13 @@ final class LocalVaultProxy: ObservableObject {
             } else {
                 let start = max(0, Int64(firstPart) ?? 0)
                 if !secondPart.isEmpty, let end = Int64(secondPart), end >= start {
-                    reqRange = start...min(end, start + 4 * 1024 * 1024 - 1)
+                    reqRange = start...min(end, start + 1024 * 1024 - 1)
                 } else {
-                    reqRange = start...(start + 2 * 1024 * 1024 - 1)
+                    reqRange = start...(start + 1024 * 1024 - 1)
                 }
             }
         } else {
-            reqRange = 0...(2 * 1024 * 1024 - 1)
+            reqRange = 0...(1024 * 1024 - 1)
         }
 
         let (chunk, resolvedTotal, actualRange) = try await CryptomatorVault.shared.decryptByteRange(

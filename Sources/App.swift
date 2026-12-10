@@ -4319,6 +4319,31 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                     self.errorMessage = nil
                     self.updateNowPlayingInfo()
                 case .failed:
+                    if !self.fallbackAttemptedForCurrentRequest, let req = self.activeRequest, !req.isLocalOfflineFile, (req.url.host == "127.0.0.1" || req.url.host == "localhost") {
+                        self.fallbackAttemptedForCurrentRequest = true
+                        let retryURL = (item.asset as? AVURLAsset)?.url ?? req.url
+                        let opts: [String: Any]? = !req.headers.isEmpty ? ["AVURLAssetHTTPHeaderFieldsKey": req.headers] : nil
+                        let resumeSec = self.currentTime > 0.5 ? self.currentTime : (self.activeRequest?.startTime ?? 0)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                            guard let self = self, self.activeRequest?.id == req.id else { return }
+                            let retryAsset = AVURLAsset(url: retryURL, options: opts)
+                            let retryItem = AVPlayerItem(asset: retryAsset)
+                            retryItem.preferredForwardBufferDuration = 3.0
+                            self.clearItemObservers()
+                            self.observeItem(retryItem)
+                            self.player.replaceCurrentItem(with: retryItem)
+                            self.player.isMuted = self.isMuted
+                            self.player.volume = self.isMuted ? 0.0 : 1.0
+                            if resumeSec > 0.5 {
+                                self.player.seek(to: CMTime(seconds: resumeSec, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                                    self?.player.playImmediately(atRate: self?.playbackRate ?? 1.0)
+                                }
+                            } else {
+                                self.player.playImmediately(atRate: self.playbackRate)
+                            }
+                        }
+                        return
+                    }
                     if !self.fallbackAttemptedForCurrentRequest, let req = self.activeRequest, !req.isLocalOfflineFile, req.url.host != "127.0.0.1", req.url.host != "localhost" {
                         self.fallbackAttemptedForCurrentRequest = true
                         let failedURL = (item.asset as? AVURLAsset)?.url
