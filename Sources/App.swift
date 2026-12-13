@@ -2359,7 +2359,8 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             self.errorMessage = nil
             self.isLoading = true
         }
-        let request = URLRequest(url: url, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 20)
+        let isLoopback = (url.host == "127.0.0.1" || url.host == "localhost")
+        let request = URLRequest(url: url, cachePolicy: .useProtocolCachePolicy, timeoutInterval: isLoopback ? 60 : 20)
         webView.load(request)
     }
 
@@ -17787,7 +17788,7 @@ struct ContentView: View {
         let startURL: String
         if mode == "vault" {
             LocalVaultProxy.shared.start()
-            startURL = LocalVaultProxy.shared.baseURLString ?? ""
+            startURL = LocalVaultProxy.shared.hasCachedMetadata ? (LocalVaultProxy.shared.baseURLString ?? "") : ""
         } else {
             startURL = savedURL
         }
@@ -17865,7 +17866,7 @@ struct ContentView: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 24)
-                    Text(serverURL)
+                    Text(connectionMode == "vault" ? (vaultProxy.baseURLString ?? "Drive Vault (127.0.0.1)") : serverURL)
                         .font(.caption.monospaced())
                         .foregroundStyle(.tertiary)
                     HStack(spacing: 12) {
@@ -17971,7 +17972,7 @@ struct ContentView: View {
                 store.webView.evaluateJavaScript("window.__vfTryEnterFullscreenFromLandscape && window.__vfTryEnterFullscreenFromLandscape();", completionHandler: nil)
             }
             store.setNativePlayerEnabled(useNativePlayer)
-            if connectionMode == "vault", let vaultURL = vaultProxy.baseURLString, store.webView.url == nil {
+            if connectionMode == "vault", vaultProxy.hasCachedMetadata, let vaultURL = vaultProxy.baseURLString, store.webView.url == nil {
                 store.load(urlString: vaultURL)
             }
             lockManager.configureInitialState(requireBiometricLock: requireBiometricLock)
@@ -18005,6 +18006,7 @@ struct ContentView: View {
         }
         .onChange(of: vaultProxy.port) { newPort in
             if connectionMode == "vault", newPort > 0,
+               vaultProxy.hasCachedMetadata,
                let vaultURL = vaultProxy.baseURLString,
                (store.webView.url == nil || store.errorMessage != nil) {
                 store.load(urlString: vaultURL)
@@ -18105,6 +18107,11 @@ struct ContentView: View {
                 self.store.errorMessage = "Drive Vault is not configured yet. Open Settings to sign in with Google Drive and unlock your Cryptomator vault."
             }
             return
+        }
+        DispatchQueue.main.async {
+            self.store.webView.stopLoading()
+            self.store.errorMessage = nil
+            self.store.isLoading = true
         }
         LocalVaultProxy.shared.start()
         Task {
@@ -18255,20 +18262,44 @@ struct SettingsSheet: View {
                     serverURL: serverURL,
                     store: store,
                     onActivateVault: {
+                        guard DriveAuthManager.shared.isSignedIn && CryptomatorVault.shared.isUnlocked else {
+                            DispatchQueue.main.async {
+                                store.isLoading = false
+                                store.errorMessage = "Drive Vault is not configured yet. Open Settings to sign in with Google Drive and unlock your Cryptomator vault."
+                            }
+                            return
+                        }
+                        DispatchQueue.main.async {
+                            store.webView.stopLoading()
+                            store.errorMessage = nil
+                            store.isLoading = true
+                            dismiss()
+                        }
                         LocalVaultProxy.shared.start()
                         Task {
                             for _ in 0..<30 {
                                 if let base = LocalVaultProxy.shared.baseURLString {
                                     if !LocalVaultProxy.shared.hasCachedMetadata {
-                                        try? await LocalVaultProxy.shared.refreshMetadataCache()
+                                        do {
+                                            try await LocalVaultProxy.shared.refreshMetadataCache()
+                                        } catch {
+                                            await MainActor.run {
+                                                store.isLoading = false
+                                                store.errorMessage = "Drive Vault sync failed: \(error.localizedDescription)"
+                                            }
+                                            return
+                                        }
                                     }
                                     await MainActor.run {
                                         store.load(urlString: base)
-                                        dismiss()
                                     }
                                     return
                                 }
                                 try? await Task.sleep(nanoseconds: 100_000_000)
+                            }
+                            await MainActor.run {
+                                store.isLoading = false
+                                store.errorMessage = "Local Drive Vault proxy failed to start."
                             }
                         }
                     }
