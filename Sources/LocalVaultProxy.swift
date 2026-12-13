@@ -74,8 +74,8 @@ final class LocalVaultProxy: ObservableObject {
             do {
                 let params = NWParameters.tcp
                 params.allowLocalEndpointReuse = true
-                params.requiredInterfaceType = .loopback
-                let l = try NWListener(using: params, on: .any)
+                params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
+                let l = try NWListener(using: params)
                 l.stateUpdateHandler = { [weak self] state in
                     guard let self = self else { return }
                     switch state {
@@ -570,10 +570,10 @@ final class LocalVaultProxy: ObservableObject {
             })
             return
         }
-        conn.send(content: headData, contentContext: .defaultMessage, isComplete: false, completion: .contentProcessed { error in
-            if error != nil { conn.cancel() }
-        })
-        conn.send(content: body, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] error in
+        var payload = Data(capacity: headData.count + body.count)
+        payload.append(headData)
+        payload.append(body)
+        conn.send(content: payload, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] error in
             if error != nil {
                 conn.cancel()
             } else {
