@@ -88,6 +88,15 @@ final class CryptomatorVault: ObservableObject {
             let work = DispatchWorkItem { [weak self] in
                 guard let self = self else { return }
                 self.cacheLock.lock()
+                let cappedFiles: [String: DriveAuthManager.DriveFile]
+                if self.fileCache.count > 500 {
+                    let keepKeys = Array(self.fileCache.keys).suffix(500)
+                    cappedFiles = Dictionary(uniqueKeysWithValues: keepKeys.compactMap { k in
+                        self.fileCache[k].map { (k, $0) }
+                    })
+                } else {
+                    cappedFiles = self.fileCache
+                }
                 let snap = PersistedResolutionCache(
                     vaultPath: self.vaultDriveFolderPath,
                     vaultRootID: self.vaultRootID,
@@ -95,7 +104,7 @@ final class CryptomatorVault: ObservableObject {
                     prefixFolderCache: self.prefixFolderCache,
                     dirCache: self.dirCache,
                     logicalDirIDCache: self.logicalDirIDCache,
-                    fileCache: self.fileCache
+                    fileCache: cappedFiles
                 )
                 self.cacheLock.unlock()
                 if let encoded = try? JSONEncoder().encode(snap) {
@@ -167,7 +176,21 @@ final class CryptomatorVault: ObservableObject {
     }
 
     func clearResolutionCache() {
-        clearAllCaches(includeRoots: false)
+        clearAllCaches(includeRoots: true)
+    }
+
+    func invalidateFile(logicalRelPath: String) {
+        let clean = logicalRelPath
+            .replacingOccurrences(of: "\\", with: "/")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        cacheLock.lock()
+        if let df = fileCache.removeValue(forKey: clean) {
+            headerCache.removeValue(forKey: df.id)
+            chunkCache = chunkCache.filter { $0.key.fileID != df.id }
+            chunkCacheOrder.removeAll { $0.fileID == df.id }
+        }
+        cacheLock.unlock()
+        schedulePersistResolutionCache()
     }
 
     func invalidateFileCachePrefix(_ prefix: String) {
@@ -591,6 +614,10 @@ final class CryptomatorVault: ObservableObject {
         storeCachedChunks(fileID: driveFile.id, startChunk: fetchedStartChunk, chunks: fetchedChunks)
 
         let neededCount = Int(lastChunk - firstChunk + 1)
+        let isLastFileChunk = lastChunk >= totalChunks - 1
+        if fetchedChunks.count < neededCount && !isLastFileChunk {
+            throw NSError(domain: "CryptomatorVault", code: 502, userInfo: [NSLocalizedDescriptionKey: "Incomplete encrypted chunk slice (\(fetchedChunks.count)/\(neededCount))."])
+        }
         var plain = Data()
         plain.reserveCapacity(neededCount * Int(Self.plaintextChunkSize))
         for i in 0..<min(neededCount, fetchedChunks.count) {
@@ -645,7 +672,9 @@ final class CryptomatorVault: ObservableObject {
         var chunkIdx = startChunkIndex
         while offset < cipherBody.endIndex {
             let remaining = cipherBody.distance(from: offset, to: cipherBody.endIndex)
-            guard remaining > 28 else { break }
+            if remaining <= 28 {
+                throw NSError(domain: "CryptomatorVault", code: 502, userInfo: [NSLocalizedDescriptionKey: "Truncated encrypted chunk (\(remaining) bytes)."])
+            }
             let take = min(remaining, Int(Self.ciphertextChunkSize))
             let chunk = cipherBody[offset..<cipherBody.index(offset, offsetBy: take)]
             let nonceBytes = chunk.prefix(12)

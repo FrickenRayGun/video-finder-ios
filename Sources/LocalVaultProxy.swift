@@ -47,6 +47,8 @@ final class LocalVaultProxy: ObservableObject {
     }
 
     private var manifestCache: ManifestPayload?
+    private var metadataSyncTask: Task<Void, Error>?
+    private var lastMetadataSyncAt: Date = .distantPast
 
     init() {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
@@ -121,30 +123,49 @@ final class LocalVaultProxy: ObservableObject {
     }
 
     func refreshMetadataCache() async throws {
-        let vault = CryptomatorVault.shared
-        let drive = DriveAuthManager.shared
-        vault.invalidateFileCachePrefix(".vf-mobile")
+        manifestLock.lock()
+        if let existing = metadataSyncTask {
+            manifestLock.unlock()
+            try await existing.value
+            return
+        }
+        let syncTask = Task<Void, Error> {
+            let vault = CryptomatorVault.shared
+            let drive = DriveAuthManager.shared
+            vault.invalidateFileCachePrefix(".vf-mobile")
 
-        // Resolve manifest.json first to warm the .vf-mobile dirID cache, then fetch HTML + catalog concurrently.
-        let fetchAndSave: (String) async throws -> Void = { [self] name in
-            let df = try await vault.resolveEncryptedFile(logicalRelPath: ".vf-mobile/\(name)", drive: drive)
-            let plain = try await vault.decryptFullFile(driveFile: df, drive: drive)
-            let dst = self.cacheDir.appendingPathComponent(name)
-            try plain.write(to: dst, options: .atomic)
-            if name == "manifest.json" {
-                let decoded = try? JSONDecoder().decode(ManifestPayload.self, from: plain)
-                self.manifestLock.lock()
-                self.manifestCache = decoded
-                self.manifestLock.unlock()
+            let fetchAndSave: (String) async throws -> Void = { [self] name in
+                let df = try await vault.resolveEncryptedFile(logicalRelPath: ".vf-mobile/\(name)", drive: drive)
+                let plain = try await vault.decryptFullFile(driveFile: df, drive: drive)
+                let dst = self.cacheDir.appendingPathComponent(name)
+                try plain.write(to: dst, options: .atomic)
+                if name == "manifest.json" {
+                    let decoded = try? JSONDecoder().decode(ManifestPayload.self, from: plain)
+                    self.manifestLock.lock()
+                    self.manifestCache = decoded
+                    self.manifestLock.unlock()
+                }
             }
-        }
 
-        try await fetchAndSave("manifest.json")
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            group.addTask { try await fetchAndSave("Video Finder.html") }
-            group.addTask { try await fetchAndSave("catalog.json") }
-            try await group.waitForAll()
+            try await fetchAndSave("manifest.json")
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask { try await fetchAndSave("Video Finder.html") }
+                group.addTask { try await fetchAndSave("catalog.json") }
+                try await group.waitForAll()
+            }
+            self.manifestLock.lock()
+            self.lastMetadataSyncAt = Date()
+            self.manifestLock.unlock()
         }
+        metadataSyncTask = syncTask
+        manifestLock.unlock()
+
+        defer {
+            manifestLock.lock()
+            metadataSyncTask = nil
+            manifestLock.unlock()
+        }
+        try await syncTask.value
     }
 
     private func getManifestEntry(for id: String) async throws -> ManifestPayload.Entry? {
@@ -293,6 +314,14 @@ final class LocalVaultProxy: ObservableObject {
     private func loadOrFetchCached(name: String) async throws -> Data {
         let local = cacheDir.appendingPathComponent(name)
         if let existing = try? Data(contentsOf: local), !existing.isEmpty {
+            manifestLock.lock()
+            let age = Date().timeIntervalSince(lastMetadataSyncAt)
+            manifestLock.unlock()
+            if age > 300 {
+                Task.detached(priority: .utility) {
+                    try? await LocalVaultProxy.shared.refreshMetadataCache()
+                }
+            }
             return existing
         }
         try await refreshMetadataCache()
@@ -376,11 +405,10 @@ final class LocalVaultProxy: ObservableObject {
                     return
                 }
                 if !secondPart.isEmpty, let end = Int64(secondPart), end >= start {
-                    // Honor explicit end bounds (streamed in 1 MiB slices) so CoreMedia never sees truncated ranges.
                     reqRange = start...min(totalPlain - 1, end)
                 } else {
-                    // Open-ended range (bytes=start-): cap to 1 MiB window for fast turnaround.
-                    reqRange = start...min(totalPlain - 1, start + 1024 * 1024 - 1)
+                    // Open-ended range (bytes=start-): stream continuously in 1 MiB slices to EOF.
+                    reqRange = start...(totalPlain - 1)
                 }
             }
         } else {
@@ -429,7 +457,6 @@ final class LocalVaultProxy: ObservableObject {
             return
         }
 
-        // Multi-slice streaming path: prefetch first slice before sending headers, then stream remaining 1 MiB chunks.
         let firstEnd = min(range.upperBound, range.lowerBound + sliceSize - 1)
         let (firstChunk, _, _) = try await CryptomatorVault.shared.decryptByteRange(
             driveFile: driveFile,
@@ -459,10 +486,16 @@ final class LocalVaultProxy: ObservableObject {
                 return
             }
             let sliceEnd = min(range.upperBound, cursor + sliceSize - 1)
-            let (sliceData, _, _) = try await CryptomatorVault.shared.decryptByteRange(
-                driveFile: driveFile,
-                requestedRange: cursor...sliceEnd
-            )
+            let sliceData: Data
+            do {
+                (sliceData, _, _) = try await CryptomatorVault.shared.decryptByteRange(
+                    driveFile: driveFile,
+                    requestedRange: cursor...sliceEnd
+                )
+            } catch {
+                conn.cancel()
+                return
+            }
             let isFinal = sliceEnd >= range.upperBound
             guard await sendRaw(sliceData, on: conn, isFinal: isFinal) else {
                 conn.cancel()
@@ -487,7 +520,7 @@ final class LocalVaultProxy: ObservableObject {
     }
 
     private func scheduleGracefulClose(_ conn: NWConnection) {
-        connQueue.asyncAfter(deadline: .now() + 10.0) {
+        connQueue.asyncAfter(deadline: .now() + 1.5) {
             if conn.state != .cancelled {
                 conn.cancel()
             }

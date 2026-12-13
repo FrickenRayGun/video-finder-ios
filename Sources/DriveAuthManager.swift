@@ -129,10 +129,12 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
         }
     }
 
-    func invalidateCachedAccessToken() {
+    func invalidateCachedAccessToken(matching staleToken: String? = nil) {
         tokenLock.lock()
-        cachedAccessToken = nil
-        accessTokenExpiry = .distantPast
+        if staleToken == nil || cachedAccessToken == staleToken {
+            cachedAccessToken = nil
+            accessTokenExpiry = .distantPast
+        }
         tokenLock.unlock()
     }
 
@@ -235,21 +237,47 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
     }
 
     private func authorizedData(for requestBuilder: (String) -> URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let token = try await validAccessToken()
-        let (data, resp) = try await driveSession.data(for: requestBuilder(token))
-        if let http = resp as? HTTPURLResponse, http.statusCode == 401 {
-            invalidateCachedAccessToken()
-            let fresh = try await validAccessToken(forceRefresh: true)
-            let (retryData, retryResp) = try await driveSession.data(for: requestBuilder(fresh))
-            guard let retryHttp = retryResp as? HTTPURLResponse else {
+        let retryableStatuses: Set<Int> = [429, 500, 502, 503, 504]
+        let backoffDelays: [UInt64] = [350_000_000, 850_000_000, 1_700_000_000]
+        var didRefresh401 = false
+
+        for attempt in 0...backoffDelays.count {
+            try Task.checkCancellation()
+            let token = try await validAccessToken(forceRefresh: false)
+            let data: Data
+            let resp: URLResponse
+            do {
+                (data, resp) = try await driveSession.data(for: requestBuilder(token))
+            } catch let urlErr as URLError where attempt < backoffDelays.count &&
+                (urlErr.code == .timedOut || urlErr.code == .networkConnectionLost || urlErr.code == .notConnectedToInternet) {
+                try await Task.sleep(nanoseconds: backoffDelays[attempt])
+                continue
+            }
+
+            guard let http = resp as? HTTPURLResponse else {
                 throw URLError(.badServerResponse)
             }
-            return (retryData, retryHttp)
+
+            if http.statusCode == 401 && !didRefresh401 {
+                didRefresh401 = true
+                invalidateCachedAccessToken(matching: token)
+                _ = try await validAccessToken(forceRefresh: true)
+                continue
+            }
+
+            if retryableStatuses.contains(http.statusCode) && attempt < backoffDelays.count {
+                let retryAfterSec = Double(http.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 0
+                let delayNs = retryAfterSec > 0
+                    ? UInt64(min(10.0, max(0.25, retryAfterSec)) * 1_000_000_000)
+                    : backoffDelays[attempt]
+                try await Task.sleep(nanoseconds: delayNs)
+                continue
+            }
+
+            return (data, http)
         }
-        guard let http = resp as? HTTPURLResponse else {
-            throw URLError(.badServerResponse)
-        }
-        return (data, http)
+
+        throw URLError(.cannotLoadFromNetwork)
     }
 
     func findChild(named name: String, inParent parentID: String, foldersOnly: Bool = false) async throws -> DriveFile? {

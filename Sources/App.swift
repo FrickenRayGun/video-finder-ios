@@ -3420,7 +3420,25 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         }
     }
 
+    private var mediaResetObserver: NSObjectProtocol?
+
+    private func ensureMediaResetObserver() {
+        guard mediaResetObserver == nil else { return }
+        mediaResetObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self else { return }
+            self.activatePlaybackAudioSession()
+            if self.activeRequest != nil {
+                self.retryCurrent()
+            }
+        }
+    }
+
     private func activatePlaybackAudioSession() {
+        ensureMediaResetObserver()
         do {
             let session = AVAudioSession.sharedInstance()
             let opts: AVAudioSession.CategoryOptions = isMuted ? [.mixWithOthers] : []
@@ -3536,7 +3554,6 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             guard let self = self else { return }
             if url.host == "127.0.0.1" || url.host == "localhost" {
                 LocalVaultProxy.shared.prewarmVaultVideo(url: url)
-                return
             }
             self.probeNetworkSpeedIfNeeded(for: url, headers: headers)
             guard self.activeRequest == nil else { return }
