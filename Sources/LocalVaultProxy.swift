@@ -243,8 +243,12 @@ final class LocalVaultProxy: ObservableObject {
                     conn.cancel()
                     return
                 }
-                let task = Task { [weak self] in
-                    await self?.routeRequest(rawReq: rawReq, conn: conn)
+                let task: Task<Void, Never> = Task { [weak self] in
+                    guard let self else {
+                        conn.cancel()
+                        return
+                    }
+                    await self.routeRequest(rawReq: rawReq, conn: conn)
                 }
                 box.set(task)
             } else {
