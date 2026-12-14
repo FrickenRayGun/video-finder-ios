@@ -1549,6 +1549,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     var onOpenNativePlayer: ((NativeVideoRequest) -> Void)?
     var onPrewarmNativePlayer: ((URL, Double, [String: String]) -> Void)?
     var onJSRequestBackgroundUpload: ((String?, String?) -> Void)?
+    var onRemoteLoadFailed: (() -> Bool)?
 
     // Kept unattached so WKWebView's fixed topbar never shifts from UIRefreshControl contentInset mutations.
     private let refreshControl = UIRefreshControl()
@@ -1647,6 +1648,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         userContentController.add(openFirefoxProxy, name: "openExternalInFirefox")
 
         let bgColor = UIColor(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0, alpha: 1.0)
+        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/132.0 Mobile/15E148 Safari/605.1.15"
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = false
@@ -2575,6 +2577,11 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return }
         if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 { return }
         DispatchQueue.main.async {
+            let failedHost = self.webView.url?.host ?? self.normalizeURL(self.lastRequestedURL)?.host
+            let isLocal = (failedHost == "127.0.0.1" || failedHost == "localhost")
+            if !isLocal, let fallback = self.onRemoteLoadFailed, fallback() {
+                return
+            }
             self.isLoading = false
             self.refreshControl.endRefreshing()
             self.errorMessage = error.localizedDescription
@@ -2582,6 +2589,45 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     }
 
     // MARK: - WKUIDelegate
+
+    func bookmarkCurrentPage() {
+        let raw = currentURL.absoluteString
+        guard let urlStr = extractFirstHTTPURL(from: raw) else { return }
+        lastCapturedURL = urlStr
+        lastCapturedAt = Date()
+        DispatchQueue.main.async {
+            self.onCapturedCopiedURL?(urlStr)
+        }
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        DispatchQueue.main.async {
+            self.loadError = nil
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        DispatchQueue.main.async {
+            self.loadError = nil
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        handleBrowserNavigationError(error)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        handleBrowserNavigationError(error)
+    }
+
+    private func handleBrowserNavigationError(_ error: Error) {
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return }
+        if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 { return }
+        DispatchQueue.main.async {
+            self.loadError = error.localizedDescription
+        }
+    }
 
     func webView(
         _ webView: WKWebView,
@@ -2730,6 +2776,7 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
     @Published var canGoForward = false
     @Published var isLoading = true
     @Published var estimatedProgress: Double = 0
+    @Published var loadError: String? = nil
 
     let webView: WKWebView
     var onCapturedCopiedURL: ((String) -> Void)?
@@ -2793,6 +2840,7 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
         config.userContentController.add(copyProxy, name: "vfCopiedURL")
 
         let bgColor = UIColor(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0, alpha: 1.0)
+        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/132.0 Mobile/15E148 Safari/605.1.15"
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
@@ -2923,6 +2971,45 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
         }
     }
 
+    func bookmarkCurrentPage() {
+        let raw = currentURL.absoluteString
+        guard let urlStr = extractFirstHTTPURL(from: raw) else { return }
+        lastCapturedURL = urlStr
+        lastCapturedAt = Date()
+        DispatchQueue.main.async {
+            self.onCapturedCopiedURL?(urlStr)
+        }
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        DispatchQueue.main.async {
+            self.loadError = nil
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        DispatchQueue.main.async {
+            self.loadError = nil
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        handleBrowserNavigationError(error)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        handleBrowserNavigationError(error)
+    }
+
+    private func handleBrowserNavigationError(_ error: Error) {
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return }
+        if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 { return }
+        DispatchQueue.main.async {
+            self.loadError = error.localizedDescription
+        }
+    }
+
     func webView(
         _ webView: WKWebView,
         createWebViewWith configuration: WKWebViewConfiguration,
@@ -3015,6 +3102,8 @@ struct InAppBrowserSheet: View {
     @State private var isCapturing = false
     @State private var copiedToast = false
     @State private var toastText = "Copied & Auto-Bookmarked"
+    @State private var bookmarkedCurrent = false
+    @FocusState private var isURLFieldFocused: Bool
 
     init(
         initialURL: URL,
@@ -3064,30 +3153,57 @@ struct InAppBrowserSheet: View {
                 .buttonStyle(.plain)
 
                 if isEditingURL {
-                    TextField("Search or enter URL", text: $urlDraft, onCommit: {
-                        isEditingURL = false
-                        let trimmed = urlDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !trimmed.isEmpty else { return }
-                        let looksLikeURL = trimmed.contains("://") || (!trimmed.contains(" ") && trimmed.contains("."))
-                        if looksLikeURL {
-                            browser.load(urlString: trimmed)
-                        } else if let q = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-                            browser.load(urlString: "https://duckduckgo.com/?q=\(q)")
+                    HStack(spacing: 6) {
+                        TextField("Search or enter URL", text: $urlDraft, onCommit: {
+                            isEditingURL = false
+                            isURLFieldFocused = false
+                            let trimmed = urlDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !trimmed.isEmpty else { return }
+                            let looksLikeURL = trimmed.contains("://") || (!trimmed.contains(" ") && trimmed.contains("."))
+                            if looksLikeURL {
+                                browser.load(urlString: trimmed)
+                            } else if let q = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+                                browser.load(urlString: "https://duckduckgo.com/?q=\(q)")
+                            }
+                        })
+                        .focused($isURLFieldFocused)
+                        .font(.system(size: 13))
+                        .foregroundColor(.white)
+                        .keyboardType(.URL)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                        .submitLabel(.go)
+
+                        if !urlDraft.isEmpty {
+                            Button {
+                                urlDraft = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(.secondary)
+                            }
+                            .buttonStyle(.plain)
                         }
-                    })
-                    .font(.system(size: 13))
-                    .foregroundColor(.white)
-                    .keyboardType(.URL)
-                    .autocapitalization(.none)
-                    .disableAutocorrection(true)
+                    }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(Color.white.opacity(0.12))
                     .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                    Button("Cancel") {
+                        isEditingURL = false
+                        isURLFieldFocused = false
+                    }
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(.secondary)
+                    .buttonStyle(.plain)
                 } else {
                     Button {
                         urlDraft = browser.currentURL.absoluteString
                         isEditingURL = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                            isURLFieldFocused = true
+                        }
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: browser.currentURL.scheme?.lowercased() == "https" ? "lock.fill" : "globe")
@@ -3171,6 +3287,38 @@ struct InAppBrowserSheet: View {
                         browser.stopMonitoringClipboard()
                     }
 
+                if let loadErr = browser.loadError {
+                    VStack(spacing: 12) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 28))
+                            .foregroundColor(Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0))
+                        Text("Page Failed to Load")
+                            .font(.headline)
+                            .foregroundColor(.white)
+                        Text(loadErr)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 20)
+                        HStack(spacing: 10) {
+                            Button("Retry") {
+                                browser.loadError = nil
+                                browser.webView.reload()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0))
+                            Button("Open in Firefox") {
+                                openInFirefox()
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.white)
+                        }
+                    }
+                    .padding(20)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 18.0 / 255.0).opacity(0.94))
+                }
+
                 if copiedToast {
                     HStack(spacing: 6) {
                         Image(systemName: "bookmark.fill")
@@ -3226,6 +3374,19 @@ struct InAppBrowserSheet: View {
                 Spacer()
 
                 Button {
+                    onAutoBookmarkURL(browser.currentURL.absoluteString, browser.pageTitle)
+                    bookmarkedCurrent = true
+                    showToast("Bookmarked & Auto-Sorted")
+                } label: {
+                    Image(systemName: bookmarkedCurrent ? "bookmark.fill" : "bookmark")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 44, height: 36)
+                        .foregroundColor(bookmarkedCurrent ? Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0) : .white)
+                }
+
+                Spacer()
+
+                Button {
                     let currentStr = browser.currentURL.absoluteString
                     UIPasteboard.general.string = currentStr
                     browser.emitCopiedURLIfValid(currentStr)
@@ -3263,6 +3424,9 @@ struct InAppBrowserSheet: View {
         }
         .background(Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0).ignoresSafeArea())
         .preferredColorScheme(.dark)
+        .onChange(of: browser.currentURL) { _ in
+            bookmarkedCurrent = false
+        }
     }
 }
 
@@ -17789,6 +17953,9 @@ struct ContentView: View {
         if mode == "vault" {
             LocalVaultProxy.shared.start()
             startURL = LocalVaultProxy.shared.hasCachedMetadata ? (LocalVaultProxy.shared.baseURLString ?? "") : ""
+        } else if mode == "auto" && DriveAuthManager.shared.isSignedIn && CryptomatorVault.shared.isUnlocked {
+            LocalVaultProxy.shared.start()
+            startURL = ""
         } else {
             startURL = savedURL
         }
@@ -17946,6 +18113,13 @@ struct ContentView: View {
                 store.presentNativeMediaPicker(mediaType: mediaType) { files in
                     enqueuePickedFilesForBackgroundUpload(files, endpointOverride: endpoint)
                 }
+            }
+            store.onRemoteLoadFailed = {
+                if connectionMode == "auto", driveAuth.isSignedIn, vaultManager.isUnlocked {
+                    activateDriveVaultFallback()
+                    return true
+                }
+                return false
             }
             nativePlayer.onTimeSync = { seconds in
                 store.syncNativePlayerProgress(at: seconds)
@@ -18117,16 +18291,23 @@ struct ContentView: View {
         Task {
             for _ in 0..<30 {
                 if let base = LocalVaultProxy.shared.baseURLString {
-                    if !LocalVaultProxy.shared.hasCachedMetadata {
-                        do {
-                            try await LocalVaultProxy.shared.refreshMetadataCache()
-                        } catch {
-                            await MainActor.run {
-                                store.isLoading = false
-                                store.errorMessage = "Drive Vault sync failed: \(error.localizedDescription)"
-                            }
-                            return
+                    if LocalVaultProxy.shared.hasCachedMetadata {
+                        await MainActor.run {
+                            store.load(urlString: base)
                         }
+                        Task.detached(priority: .utility) {
+                            try? await LocalVaultProxy.shared.refreshMetadataCache()
+                        }
+                        return
+                    }
+                    do {
+                        try await LocalVaultProxy.shared.refreshMetadataCache()
+                    } catch {
+                        await MainActor.run {
+                            store.isLoading = false
+                            store.errorMessage = "Drive Vault sync failed: \(error.localizedDescription)"
+                        }
+                        return
                     }
                     await MainActor.run {
                         store.load(urlString: base)
@@ -18152,21 +18333,30 @@ struct ContentView: View {
             offlineManager.maybeRunScheduledAutoOfflineSync(serverURL: serverURL, token: effectiveFinderToken)
             return
         }
-        // Auto mode: probe Tailscale PC with 2.5s timeout; auto-fallback to Drive Vault if unreachable
+        // Auto mode: fast-fail Tailscale PC probe (1.5s, waitsForConnectivity=false); auto-fallback to Drive Vault if unreachable
         guard let url = store.normalizeURL(serverURL) else {
             if vaultManager.isUnlocked && driveAuth.isSignedIn {
                 activateDriveVaultFallback()
             }
             return
         }
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 2.5)
-        req.httpMethod = "HEAD"
+        let healthURL = url.appendingPathComponent("health")
+        var req = URLRequest(url: healthURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 1.5)
+        req.httpMethod = "GET"
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 1.5
+        cfg.timeoutIntervalForResource = 2.0
+        cfg.waitsForConnectivity = false
+        let probeSession = URLSession(configuration: cfg)
         Task {
+            defer { probeSession.finishTasksAndInvalidate() }
             do {
-                let (_, resp) = try await URLSession.shared.data(for: req)
+                let (_, resp) = try await probeSession.data(for: req)
                 if let http = resp as? HTTPURLResponse, (200...499).contains(http.statusCode) {
                     await MainActor.run {
-                        if forceProbe { store.load(urlString: serverURL) }
+                        if forceProbe || store.webView.url == nil || store.webView.url?.host == "127.0.0.1" {
+                            store.load(urlString: serverURL)
+                        }
                         self.offlineManager.maybeRunScheduledAutoOfflineSync(
                             serverURL: self.serverURL,
                             token: self.effectiveFinderToken
@@ -18177,6 +18367,12 @@ struct ContentView: View {
             } catch {}
             if vaultManager.isUnlocked && driveAuth.isSignedIn {
                 activateDriveVaultFallback()
+            } else {
+                await MainActor.run {
+                    if store.webView.url == nil {
+                        store.load(urlString: serverURL)
+                    }
+                }
             }
         }
     }

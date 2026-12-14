@@ -49,6 +49,8 @@ final class LocalVaultProxy: ObservableObject {
     private var manifestCache: ManifestPayload?
     private var metadataSyncTask: Task<Void, Error>?
     private var lastMetadataSyncAt: Date = .distantPast
+    private var cachedPatchedHtml: (data: Data, etag: String)?
+    private var cachedCatalog: (data: Data, etag: String)?
 
     init() {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
@@ -155,6 +157,8 @@ final class LocalVaultProxy: ObservableObject {
             }
             self.manifestLock.lock()
             self.lastMetadataSyncAt = Date()
+            self.cachedPatchedHtml = nil
+            self.cachedCatalog = nil
             self.manifestLock.unlock()
         }
         metadataSyncTask = syncTask
@@ -279,15 +283,59 @@ final class LocalVaultProxy: ObservableObject {
         }
 
         do {
+            if pathOnly == "/health" {
+                let body = Data("video-finder-vault".utf8)
+                sendHTTP(conn: conn, status: "200 OK", contentType: "text/plain; charset=utf-8", body: method == "HEAD" ? Data() : body, contentLengthOverride: body.count)
+                return
+            }
             if pathOnly == "/" || pathOnly == "/index.html" {
-                let html = try await loadOrFetchCached(name: "Video Finder.html")
-                let patched = Self.injectReadOnlyPhoneMeta(html)
-                sendHTTP(conn: conn, status: "200 OK", contentType: "text/html; charset=utf-8", body: method == "HEAD" ? Data() : patched, contentLengthOverride: patched.count)
+                let (patched, etag) = try await loadPatchedHtmlWithETag()
+                if matchesIfNoneMatch(headers["if-none-match"], etag: etag) {
+                    sendHTTP(conn: conn, status: "304 Not Modified", contentType: "text/html; charset=utf-8", body: Data(), contentLengthOverride: 0, extraHeaders: ["ETag": "\"\(etag)\"", "Cache-Control": "private, no-cache"])
+                    return
+                }
+                sendHTTP(conn: conn, status: "200 OK", contentType: "text/html; charset=utf-8", body: method == "HEAD" ? Data() : patched, contentLengthOverride: patched.count, extraHeaders: ["ETag": "\"\(etag)\"", "Cache-Control": "private, no-cache"])
                 return
             }
             if pathOnly == "/api/state" || pathOnly == "/catalog" {
-                let cat = try await loadOrFetchCached(name: "catalog.json")
-                sendHTTP(conn: conn, status: "200 OK", contentType: "application/json; charset=utf-8", body: method == "HEAD" ? Data() : cat, contentLengthOverride: cat.count)
+                let (cat, etag) = try await loadCatalogWithETag()
+                if let qRev = queryParam("revision", in: queryOnly), !qRev.isEmpty, qRev == etag {
+                    sendHTTP(conn: conn, status: "204 No Content", contentType: "application/json; charset=utf-8", body: Data(), contentLengthOverride: 0, extraHeaders: ["ETag": "\"\(etag)\"", "Cache-Control": "private, no-cache"])
+                    return
+                }
+                if matchesIfNoneMatch(headers["if-none-match"], etag: etag) {
+                    sendHTTP(conn: conn, status: "304 Not Modified", contentType: "application/json; charset=utf-8", body: Data(), contentLengthOverride: 0, extraHeaders: ["ETag": "\"\(etag)\"", "Cache-Control": "private, no-cache"])
+                    return
+                }
+                sendHTTP(conn: conn, status: "200 OK", contentType: "application/json; charset=utf-8", body: method == "HEAD" ? Data() : cat, contentLengthOverride: cat.count, extraHeaders: ["ETag": "\"\(etag)\"", "Cache-Control": "private, no-cache"])
+                return
+            }
+            if pathOnly == "/api/posts" {
+                let localPosts = cacheDir.appendingPathComponent("posts.json")
+                let body = (try? Data(contentsOf: localPosts)).flatMap { $0.isEmpty ? nil : $0 } ?? Data("[]".utf8)
+                sendHTTP(conn: conn, status: "200 OK", contentType: "application/json; charset=utf-8", body: method == "HEAD" ? Data() : body, contentLengthOverride: body.count, extraHeaders: ["X-Finder-Posts-Revision": "vault-readonly", "Cache-Control": "private, no-cache"])
+                return
+            }
+            if pathOnly == "/api/bookmarks" {
+                let localBm = cacheDir.appendingPathComponent("bookmarks.json")
+                let fallback = Data("{\"revision\":\"vault-readonly\",\"entries\":[],\"folders\":[],\"readOnly\":true}".utf8)
+                let body = (try? Data(contentsOf: localBm)).flatMap { $0.isEmpty ? nil : $0 } ?? fallback
+                sendHTTP(conn: conn, status: "200 OK", contentType: "application/json; charset=utf-8", body: method == "HEAD" ? Data() : body, contentLengthOverride: body.count, extraHeaders: ["Cache-Control": "private, no-cache"])
+                return
+            }
+            if pathOnly == "/api/prefs" {
+                let body = Data("{\"readOnly\":true}".utf8)
+                sendHTTP(conn: conn, status: "200 OK", contentType: "application/json; charset=utf-8", body: method == "HEAD" ? Data() : body, contentLengthOverride: body.count)
+                return
+            }
+            if pathOnly == "/api/importer/status" || pathOnly == "/api/torrents/status" || pathOnly == "/api/archive/status" || pathOnly == "/api/ai/status" || pathOnly == "/api/duplicates/status" || pathOnly == "/api/bookmarks/link-check" || pathOnly == "/api/bookmarks/download" || pathOnly == "/api/visual/status" || pathOnly == "/api/hygiene/status" {
+                let body = Data("{\"readOnly\":true,\"active\":[],\"queued\":[],\"history\":[],\"running\":false,\"revision\":\"vault-readonly\"}".utf8)
+                sendHTTP(conn: conn, status: "200 OK", contentType: "application/json; charset=utf-8", body: method == "HEAD" ? Data() : body, contentLengthOverride: body.count)
+                return
+            }
+            if pathOnly == "/api/net-probe" {
+                let body = Data(repeating: 0, count: 16384)
+                sendHTTP(conn: conn, status: "200 OK", contentType: "application/octet-stream", body: method == "HEAD" ? Data() : body, contentLengthOverride: body.count, extraHeaders: ["Cache-Control": "no-store"])
                 return
             }
             if pathOnly.hasPrefix("/thumb/") {
@@ -298,7 +346,12 @@ final class LocalVaultProxy: ObservableObject {
                 let rawId = String(pathOnly.dropFirst("/thumb/".count)).split(separator: ".").first.map(String.init) ?? ""
                 let id = rawId.removingPercentEncoding ?? rawId
                 let thumbData = try await fetchOrDecryptThumb(id: id)
-                sendHTTP(conn: conn, status: "200 OK", contentType: "image/jpeg", body: method == "HEAD" ? Data() : thumbData, contentLengthOverride: thumbData.count, extraHeaders: ["Cache-Control": "private, max-age=86400"])
+                let thumbETag = "t-\(id)-\(thumbData.count)"
+                if matchesIfNoneMatch(headers["if-none-match"], etag: thumbETag) {
+                    sendHTTP(conn: conn, status: "304 Not Modified", contentType: "image/jpeg", body: Data(), contentLengthOverride: 0, extraHeaders: ["ETag": "\"\(thumbETag)\"", "Cache-Control": "private, max-age=86400"])
+                    return
+                }
+                sendHTTP(conn: conn, status: "200 OK", contentType: "image/jpeg", body: method == "HEAD" ? Data() : thumbData, contentLengthOverride: thumbData.count, extraHeaders: ["ETag": "\"\(thumbETag)\"", "Cache-Control": "private, max-age=86400"])
                 return
             }
             if pathOnly.hasPrefix("/video/") || pathOnly.hasPrefix("/video-low/") || pathOnly.hasPrefix("/stream/") {
@@ -312,6 +365,80 @@ final class LocalVaultProxy: ObservableObject {
         } catch {
             let errObj = (try? JSONSerialization.data(withJSONObject: ["error": error.localizedDescription])) ?? Data("{\"error\":\"Drive Vault error\"}".utf8)
             sendHTTP(conn: conn, status: "503 Service Unavailable", contentType: "application/json", body: errObj)
+        }
+    }
+
+    private func queryParam(_ name: String, in query: String) -> String? {
+        guard !query.isEmpty else { return nil }
+        for part in query.split(separator: "&") {
+            let kv = part.split(separator: "=", maxSplits: 1)
+            if kv.first == Substring(name) {
+                let raw = kv.count > 1 ? String(kv[1]) : ""
+                return raw.removingPercentEncoding ?? raw
+            }
+        }
+        return nil
+    }
+
+    private func matchesIfNoneMatch(_ header: String?, etag: String) -> Bool {
+        guard let header = header, !header.isEmpty, !etag.isEmpty else { return false }
+        for part in header.split(separator: ",") {
+            var token = part.trimmingCharacters(in: .whitespaces)
+            if token == "*" { return true }
+            if token.hasPrefix("W/") { token = String(token.dropFirst(2)) }
+            token = token.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+            if token == etag { return true }
+        }
+        return false
+    }
+
+    private func quickETag(prefix: String, data: Data) -> String {
+        let head = data.prefix(64).reduce(UInt64(1469598103934665603)) { ($0 ^ UInt64($1)) &* 1099511628211 }
+        let tail = data.suffix(64).reduce(head) { ($0 ^ UInt64($1)) &* 1099511628211 }
+        return "\(prefix)-\(data.count)-\(String(tail, radix: 16))"
+    }
+
+    private func loadPatchedHtmlWithETag() async throws -> (Data, String) {
+        manifestLock.lock()
+        let hit = cachedPatchedHtml
+        manifestLock.unlock()
+        if let hit = hit {
+            triggerBackgroundRefreshIfStale()
+            return (hit.data, hit.etag)
+        }
+        let html = try await loadOrFetchCached(name: "Video Finder.html")
+        let patched = Self.injectReadOnlyPhoneMeta(html)
+        let etag = quickETag(prefix: "html", data: patched)
+        manifestLock.lock()
+        cachedPatchedHtml = (patched, etag)
+        manifestLock.unlock()
+        return (patched, etag)
+    }
+
+    private func loadCatalogWithETag() async throws -> (Data, String) {
+        manifestLock.lock()
+        let hit = cachedCatalog
+        manifestLock.unlock()
+        if let hit = hit {
+            triggerBackgroundRefreshIfStale()
+            return (hit.data, hit.etag)
+        }
+        let cat = try await loadOrFetchCached(name: "catalog.json")
+        let etag = quickETag(prefix: "cat", data: cat)
+        manifestLock.lock()
+        cachedCatalog = (cat, etag)
+        manifestLock.unlock()
+        return (cat, etag)
+    }
+
+    private func triggerBackgroundRefreshIfStale() {
+        manifestLock.lock()
+        let age = Date().timeIntervalSince(lastMetadataSyncAt)
+        manifestLock.unlock()
+        if age > 300 {
+            Task.detached(priority: .utility) {
+                try? await LocalVaultProxy.shared.refreshMetadataCache()
+            }
         }
     }
 
@@ -449,10 +576,12 @@ final class LocalVaultProxy: ObservableObject {
         extraHeaders: [String: String]
     ) async throws {
         let totalLen = range.upperBound - range.lowerBound + 1
-        let sliceSize: Int64 = 1024 * 1024
+        // Use a fast 512 KiB initial slice for rapid first-frame TTFB, then 2 MiB steady-state slices for fewer Drive RTTs.
+        let firstSliceSize: Int64 = 512 * 1024
+        let steadySliceSize: Int64 = 2 * 1024 * 1024
 
         // Fast path for single-slice ranges (<= 1 MiB): decrypt before sending headers so errors still return 503.
-        if totalLen <= sliceSize {
+        if totalLen <= 1024 * 1024 {
             let (chunk, _, _) = try await CryptomatorVault.shared.decryptByteRange(
                 driveFile: driveFile,
                 requestedRange: range
@@ -461,7 +590,7 @@ final class LocalVaultProxy: ObservableObject {
             return
         }
 
-        let firstEnd = min(range.upperBound, range.lowerBound + sliceSize - 1)
+        let firstEnd = min(range.upperBound, range.lowerBound + firstSliceSize - 1)
         let (firstChunk, _, _) = try await CryptomatorVault.shared.decryptByteRange(
             driveFile: driveFile,
             requestedRange: range.lowerBound...firstEnd
@@ -489,7 +618,7 @@ final class LocalVaultProxy: ObservableObject {
                 conn.cancel()
                 return
             }
-            let sliceEnd = min(range.upperBound, cursor + sliceSize - 1)
+            let sliceEnd = min(range.upperBound, cursor + steadySliceSize - 1)
             let sliceData: Data
             do {
                 (sliceData, _, _) = try await CryptomatorVault.shared.decryptByteRange(

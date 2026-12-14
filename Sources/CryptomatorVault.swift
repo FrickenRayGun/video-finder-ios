@@ -44,7 +44,7 @@ final class CryptomatorVault: ObservableObject {
     private var chunkCache: [ChunkCacheKey: Data] = [:]
     private var chunkCacheOrder: [ChunkCacheKey] = []
     private var inFlightPrefetches: Set<ChunkCacheKey> = []
-    private let maxCachedChunks = 512 // ~16 MiB decrypted 32 KiB chunks
+    private let maxCachedChunks = 1024 // ~32 MiB decrypted 32 KiB chunks
     private let cacheLock = NSLock()
     private let persistQueue = DispatchQueue(label: "com.frickenraygun.videofinder.vault.persist", qos: .utility)
     private var pendingPersistWork: DispatchWorkItem?
@@ -468,6 +468,11 @@ final class CryptomatorVault: ObservableObject {
         guard let totalPlain = try? plaintextSize(for: driveFile), totalPlain > 0 else { return }
         let headEnd = min(totalPlain - 1, Int64(8) * Self.plaintextChunkSize - 1)
         _ = try? await decryptByteRange(driveFile: driveFile, requestedRange: 0...headEnd, drive: drive)
+        // Also prewarm the last 64 KiB tail for MP4 files with moov atoms at EOF.
+        let tailStart = max(0, totalPlain - Int64(2) * Self.plaintextChunkSize)
+        if tailStart > headEnd {
+            _ = try? await decryptByteRange(driveFile: driveFile, requestedRange: tailStart...(totalPlain - 1), drive: drive)
+        }
     }
 
     private func triggerReadAhead(
@@ -479,7 +484,7 @@ final class CryptomatorVault: ObservableObject {
         drive: DriveAuthManager
     ) {
         guard nextChunk < totalChunks else { return }
-        let prefetchEnd = min(totalChunks - 1, nextChunk + 31) // up to 1 MiB ahead
+        let prefetchEnd = min(totalChunks - 1, nextChunk + 63) // up to 2 MiB ahead
         let anchorKey = ChunkCacheKey(fileID: driveFile.id, chunkIndex: nextChunk)
         cacheLock.lock()
         let alreadyHave = chunkCache[anchorKey] != nil || inFlightPrefetches.contains(anchorKey)
@@ -536,7 +541,7 @@ final class CryptomatorVault: ObservableObject {
             var plain = Data()
             plain.reserveCapacity(hitChunks.reduce(0) { $0 + $1.count })
             for c in hitChunks { plain.append(c) }
-            if let hdr = cachedHeader, sliceLen >= 65536 {
+            if let hdr = cachedHeader, sliceLen >= 32768 {
                 triggerReadAhead(
                     driveFile: driveFile,
                     nextChunk: lastChunk + 1,
@@ -624,7 +629,7 @@ final class CryptomatorVault: ObservableObject {
             plain.append(fetchedChunks[i])
         }
 
-        if sliceLen >= 65536 {
+        if sliceLen >= 32768 {
             triggerReadAhead(
                 driveFile: driveFile,
                 nextChunk: lastChunk + 1,
