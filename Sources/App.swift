@@ -3445,7 +3445,10 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     @Published var currentTime: Double = 0
     @Published var duration: Double = 0
     @Published var bufferedDuration: Double = 0
-    @Published var playbackRate: Float = 1.0
+    @Published var playbackRate: Float = {
+        let saved = UserDefaults.standard.float(forKey: "vfPlaybackSpeed")
+        return (saved >= 0.5 && saved <= 2.5) ? saved : 1.0
+    }()
     @Published var showControls = true
     @Published var isPiPActive = false
     @Published var isPiPPossible = false
@@ -3951,6 +3954,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
 
     func setPlaybackRate(_ rate: Float) {
         playbackRate = rate
+        UserDefaults.standard.set(rate, forKey: "vfPlaybackSpeed")
         if isPlaying && !isTempFastSpeed {
             player.rate = rate
         }
@@ -5627,6 +5631,21 @@ struct NativePlayerOverlayView: View {
                         )
                 }
                 .accessibilityLabel(controller.hasActiveABLoop ? "Disable 5 second loop" : "Loop 5 seconds around current time")
+
+                if let req = controller.activeRequest,
+                   !req.isLocalOfflineFile,
+                   req.url.host != "127.0.0.1",
+                   req.url.host != "localhost" {
+                    Button {
+                        grabFrameToPosts(request: req, at: controller.currentTime)
+                    } label: {
+                        Image(systemName: "camera")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                    }
+                    .accessibilityLabel("Save frame to Posts")
+                }
             }
 
             ScrubProgressBar(
@@ -5641,6 +5660,44 @@ struct NativePlayerOverlayView: View {
                 onScrubEnd: { controller.endScrubbing(at: $0) }
             )
             .frame(height: 28)
+        }
+    }
+
+    private func grabFrameToPosts(request: NativeVideoRequest, at seconds: Double) {
+        let path = request.url.path
+        var vid = ""
+        for prefix in ["/video-hls/", "/video-low/", "/stream/", "/video/"] {
+            if path.hasPrefix(prefix) {
+                let raw = String(path.dropFirst(prefix.count))
+                vid = (raw.removingPercentEncoding ?? raw).split(separator: "/").first.map(String.init) ?? ""
+                break
+            }
+        }
+        guard !vid.isEmpty,
+              let scheme = request.url.scheme,
+              let host = request.url.host else { return }
+        let origin = request.url.port != nil ? "\(scheme)://\(host):\(request.url.port!)" : "\(scheme)://\(host)"
+        guard let endpoint = URL(string: "\(origin)/api/video/frame-grab") else { return }
+        var req = URLRequest(url: endpoint)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 20
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(origin, forHTTPHeaderField: "Origin")
+        if let tok = request.headers["X-Finder-Token"] ?? request.headers["x-finder-token"], !tok.isEmpty {
+            req.setValue(tok, forHTTPHeaderField: "X-Finder-Token")
+        }
+        if let cookie = request.headers["Cookie"], !cookie.isEmpty {
+            req.setValue(cookie, forHTTPHeaderField: "Cookie")
+        }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["id": vid, "time": max(0, seconds)])
+        Task.detached {
+            if let (_, resp) = try? await URLSession.shared.data(for: req),
+               let http = resp as? HTTPURLResponse,
+               (200...299).contains(http.statusCode) {
+                await MainActor.run {
+                    controller.statusBannerText = "Saved frame to Posts"
+                }
+            }
         }
     }
 
@@ -16632,11 +16689,11 @@ private struct PantsPullLoadingView: View {
             }
             let favs = parseFavorites(defaults.string(forKey: favsKey) ?? "")
             if !favs.isEmpty && (pref == -2 || pref == -1) {
-                if let firstFav = Self.allCases.first(where: { favs.contains($0.rawValue) }) {
+                if let firstFav = mainFullBleedVariants.first(where: { favs.contains($0.rawValue) }) {
                     return firstFav
                 }
             }
-            return Self.allCases.first ?? .panties
+            return mainFullBleedVariants.first ?? .lockerHallway
         }
 
         static func nextRandom() -> LoadingVariant {
@@ -16645,7 +16702,7 @@ private struct PantsPullLoadingView: View {
             if pref >= 0, let chosen = LoadingVariant(rawValue: pref) {
                 return chosen
             }
-            var pool = Array(Self.allCases)
+            var pool = mainFullBleedVariants
             let favs = parseFavorites(defaults.string(forKey: favsKey) ?? "")
             if !favs.isEmpty && (pref == -2 || pref == -1) {
                 let favPool = pool.filter { favs.contains($0.rawValue) }
@@ -16654,7 +16711,7 @@ private struct PantsPullLoadingView: View {
             let key = "vf_boot_variant"
             let last = defaults.object(forKey: key) as? Int ?? -1
             let choices = pool.count > 1 ? pool.filter { $0.rawValue != last } : pool
-            let picked = choices.randomElement() ?? pool.first ?? .panties
+            let picked = choices.randomElement() ?? pool.first ?? .lockerHallway
             defaults.set(picked.rawValue, forKey: key)
             return picked
         }
