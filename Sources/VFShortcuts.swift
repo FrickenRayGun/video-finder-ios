@@ -119,6 +119,71 @@ struct QueueLinkToVideoFinderIntent: AppIntent {
     }
 }
 
+struct BookmarkURLToVideoFinderIntent: AppIntent {
+    static var title: LocalizedStringResource { "Bookmark Link in Video Finder" }
+    static var description: IntentDescription {
+        IntentDescription("Save a URL (or your current clipboard link) to Video Finder Bookmarks and auto-sort it.")
+    }
+    static var openAppWhenRun: Bool { false }
+
+    @Parameter(title: "URL", description: "Leave empty to use the link currently on your clipboard.")
+    var url: String?
+
+    @Parameter(title: "Title", description: "Optional title for auto-sorting.")
+    var title: String?
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let candidate: String
+        if let provided = url?.trimmingCharacters(in: .whitespacesAndNewlines), !provided.isEmpty {
+            candidate = provided
+        } else {
+            candidate = await MainActor.run {
+                UIPasteboard.general.url?.absoluteString ?? UIPasteboard.general.string ?? ""
+            }
+        }
+
+        guard let targetLink = VFIntentHelpers.extractFirstHTTPURL(from: candidate) else {
+            return .result(dialog: "No valid http(s) link found in the parameter or clipboard.")
+        }
+        guard let origin = VFIntentHelpers.configuredServerOrigin(),
+              let endpoint = URL(string: "\(origin)/api/bookmarks") else {
+            return .result(dialog: "Set your Video Finder server URL in VF Client Settings first.")
+        }
+
+        let cleanTitle = (title ?? "")
+            .replacingOccurrences(of: "[\r\n\t]+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let importText = (!cleanTitle.isEmpty && !cleanTitle.lowercased().hasPrefix("http"))
+            ? "\(String(cleanTitle.prefix(200))) \(targetLink)"
+            : targetLink
+
+        var req = URLRequest(url: endpoint)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 20
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(origin, forHTTPHeaderField: "Origin")
+        let token = VFIntentHelpers.effectiveToken()
+        if !token.isEmpty {
+            req.setValue(token, forHTTPHeaderField: "X-Finder-Token")
+        }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "action": "import",
+            "text": importText,
+        ])
+
+        do {
+            let (_, resp) = try await URLSession.shared.data(for: req)
+            if let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+                return .result(dialog: "Bookmarked & auto-sorted in Video Finder.")
+            }
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            return .result(dialog: "Video Finder rejected the bookmark (HTTP \(code)).")
+        } catch {
+            return .result(dialog: "Could not reach Video Finder server. Check Tailscale.")
+        }
+    }
+}
+
 struct SyncAutoOfflinePackIntent: AppIntent {
     static var title: LocalizedStringResource { "Sync Auto-Offline Pack" }
     static var description: IntentDescription {
@@ -169,6 +234,15 @@ struct VFAppShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Sync Auto-Offline Pack",
             systemImageName: "arrow.triangle.2.circlepath"
+        )
+        AppShortcut(
+            intent: BookmarkURLToVideoFinderIntent(),
+            phrases: [
+                "Bookmark clipboard link in \(.applicationName)",
+                "Save bookmark in \(.applicationName)",
+            ],
+            shortTitle: "Bookmark Link",
+            systemImageName: "bookmark.fill"
         )
     }
 }

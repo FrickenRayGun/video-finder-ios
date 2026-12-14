@@ -561,6 +561,44 @@ final class OfflineVideoManager: NSObject, ObservableObject, URLSessionDownloadD
         }
     }
 
+    func bookmarkSharedURLFromExtension(rawURL: String, title: String, serverURL: String, token: String) {
+        var cleaned = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleaned.contains("://") { cleaned = "http://" + cleaned }
+        guard let base = URL(string: cleaned), let scheme = base.scheme, let host = base.host else {
+            showBanner("Set Server URL before saving bookmarks")
+            return
+        }
+        let origin = base.port != nil ? "\(scheme)://\(host):\(base.port!)" : "\(scheme)://\(host)"
+        guard let endpoint = URL(string: "\(origin)/api/bookmarks") else { return }
+
+        let cleanTitle = title.replacingOccurrences(of: "[\r\n\t]+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let importText = (!cleanTitle.isEmpty && !cleanTitle.lowercased().hasPrefix("http"))
+            ? "\(String(cleanTitle.prefix(200))) \(rawURL)"
+            : rawURL
+
+        var req = URLRequest(url: endpoint)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 20
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(origin, forHTTPHeaderField: "Origin")
+        if !token.isEmpty { req.setValue(token, forHTTPHeaderField: "X-Finder-Token") }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["action": "import", "text": importText])
+        showBanner("Saving bookmark...")
+
+        Task.detached { [weak self] in
+            var msg = "Failed to save bookmark"
+            if let (_, resp) = try? await URLSession.shared.data(for: req),
+               let http = resp as? HTTPURLResponse,
+               (200...299).contains(http.statusCode) {
+                msg = "Bookmarked & auto-sorted"
+            }
+            await MainActor.run {
+                self?.showBanner(msg)
+            }
+        }
+    }
+
     func localURL(for item: OfflineVideoItem) -> URL {
         directoryURL.appendingPathComponent(item.filename)
     }
@@ -17900,6 +17938,8 @@ struct ContentView: View {
     @ObservedObject private var uploadManager = BackgroundUploadManager.shared
 
     @State private var showOfflineSheetFromError = false
+    @State private var pcOnlineWhileInVault = false
+    @State private var pcReconnectDismissed = false
 
     init() {
         let defaults = UserDefaults.standard
@@ -18033,6 +18073,48 @@ struct ContentView: View {
                 .background(Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 20.0 / 255.0))
             }
 
+            // Auto-reconnect pill when PC comes back online while browsing Drive Vault
+            if pcOnlineWhileInVault && store.webView.url?.host == "127.0.0.1" && nativePlayer.activeRequest == nil {
+                VStack {
+                    HStack(spacing: 8) {
+                        Button {
+                            pcOnlineWhileInVault = false
+                            pcReconnectDismissed = false
+                            store.load(urlString: serverURL)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(Color.green)
+                                    .frame(width: 8, height: 8)
+                                Text("PC Online · Switch")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(.white)
+                            }
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            pcOnlineWhileInVault = false
+                            pcReconnectDismissed = true
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0).opacity(0.45), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+                    .padding(.top, 18)
+                    Spacer()
+                }
+                .zIndex(15)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
             // Keep a single persistent NativePlayerOverlayView/AVPlayerLayer alive across PiP so AVPictureInPictureController is never torn down.
             if nativePlayer.activeRequest != nil {
                 NativePlayerOverlayView(
@@ -18130,6 +18212,10 @@ struct ContentView: View {
                 if (connectionMode == "vault" || store.webView.url?.host == "127.0.0.1") && !LocalVaultProxy.shared.isRunning {
                     activateDriveVaultFallback()
                 }
+                if store.webView.url?.host == "127.0.0.1" && connectionMode == "auto" {
+                    pcReconnectDismissed = false
+                    probePCWhileInVault()
+                }
                 if connectionMode != "vault" {
                     offlineManager.maybeRunScheduledAutoOfflineSync(serverURL: serverURL, token: effectiveFinderToken)
                 }
@@ -18148,21 +18234,34 @@ struct ContentView: View {
         }
         .onOpenURL { incoming in
             guard incoming.scheme?.lowercased() == "videofinder",
-                  incoming.host?.lowercased() == "enqueue",
+                  let host = incoming.host?.lowercased(),
                   let comps = URLComponents(url: incoming, resolvingAgainstBaseURL: false),
                   let rawURL = comps.queryItems?.first(where: { $0.name == "url" })?.value,
                   !rawURL.isEmpty else {
                 return
             }
-            let priority = comps.queryItems?.first(where: { $0.name == "priority" })?.value == "later" ? "later" : "now"
             let manual = manualFinderToken.trimmingCharacters(in: .whitespacesAndNewlines)
             let tok = manual.isEmpty ? store.capturedFinderToken : manual
-            offlineManager.enqueueSharedURLFromExtension(
-                rawURL: rawURL,
-                priority: priority,
-                serverURL: serverURL,
-                token: tok
-            )
+            if host == "enqueue" {
+                let priority = comps.queryItems?.first(where: { $0.name == "priority" })?.value == "later" ? "later" : "now"
+                offlineManager.enqueueSharedURLFromExtension(
+                    rawURL: rawURL,
+                    priority: priority,
+                    serverURL: serverURL,
+                    token: tok
+                )
+            } else if host == "bookmark" {
+                let title = comps.queryItems?.first(where: { $0.name == "title" })?.value ?? ""
+                offlineManager.bookmarkSharedURLFromExtension(
+                    rawURL: rawURL,
+                    title: title,
+                    serverURL: serverURL,
+                    token: tok
+                )
+                if store.webView.url != nil && store.webView.url?.host != "127.0.0.1" {
+                    store.webView.evaluateJavaScript("window.refreshDesktopBookmarks && window.refreshDesktopBookmarks();", completionHandler: nil)
+                }
+            }
         }
         .sheet(isPresented: $store.showSettings) {
             SettingsSheet(
@@ -18279,6 +18378,37 @@ struct ContentView: View {
             await MainActor.run {
                 store.isLoading = false
                 store.errorMessage = "Local Drive Vault proxy failed to start."
+            }
+        }
+    }
+
+    private func probePCWhileInVault() {
+        guard connectionMode == "auto",
+              !pcReconnectDismissed,
+              store.webView.url?.host == "127.0.0.1",
+              let url = store.normalizeURL(serverURL) else {
+            return
+        }
+        let healthURL = url.appendingPathComponent("health")
+        var req = URLRequest(url: healthURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 1.5)
+        req.httpMethod = "GET"
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 1.5
+        cfg.timeoutIntervalForResource = 2.0
+        cfg.waitsForConnectivity = false
+        let session = URLSession(configuration: cfg)
+        Task {
+            defer { session.finishTasksAndInvalidate() }
+            if let (_, resp) = try? await session.data(for: req),
+               let http = resp as? HTTPURLResponse,
+               (200...499).contains(http.statusCode) {
+                await MainActor.run {
+                    self.pcOnlineWhileInVault = true
+                }
+            } else {
+                await MainActor.run {
+                    self.pcOnlineWhileInVault = false
+                }
             }
         }
     }

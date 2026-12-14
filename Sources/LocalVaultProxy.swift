@@ -153,6 +153,8 @@ final class LocalVaultProxy: ObservableObject {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 group.addTask { try await fetchAndSave("Video Finder.html") }
                 group.addTask { try await fetchAndSave("catalog.json") }
+                group.addTask { try? await fetchAndSave("bookmarks.json") }
+                group.addTask { try? await fetchAndSave("posts.json") }
                 try await group.waitForAll()
             }
             self.manifestLock.lock()
