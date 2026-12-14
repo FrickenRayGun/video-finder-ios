@@ -1635,9 +1635,6 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
 
         self.webView = WKWebView(frame: .zero, configuration: config)
         super.init()
-        if startsPendingLoad {
-            self.isLoading = true
-        }
 
         let weakProxy = WeakScriptMessageHandler(delegate: self)
         userContentController.add(weakProxy, name: Self.openPlayerHandler)
@@ -1795,6 +1792,20 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
 
     private func handleUIStateMessage(_ body: Any) {
         guard let dict = body as? [String: Any] else { return }
+        if let hapticRaw = dict["haptic"] as? String {
+            let style: UIImpactFeedbackGenerator.FeedbackStyle
+            switch hapticRaw.lowercased() {
+            case "light": style = .light
+            case "heavy": style = .heavy
+            default: style = .medium
+            }
+            DispatchQueue.main.async {
+                let gen = UIImpactFeedbackGenerator(style: style)
+                gen.prepare()
+                gen.impactOccurred(intensity: 0.92)
+            }
+            if dict.count == 1 { return }
+        }
         if let startMutedPref = (dict["startMutedPref"] as? Bool) ?? (dict["startMutedPref"] as? NSNumber)?.boolValue {
             UserDefaults.standard.set(startMutedPref, forKey: "vfStartMuted")
             if dict.count == 1 { return }
@@ -2832,9 +2843,6 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
 
         self.webView = WKWebView(frame: .zero, configuration: config)
         super.init()
-        if startsPendingLoad {
-            self.isLoading = true
-        }
 
         let copyProxy = ClosureScriptMessageHandler { [weak self] message in
             if let raw = message.body as? String {
@@ -3985,7 +3993,9 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         showControls = false
         isTempFastSpeed = true
         player.rate = 2.0
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        let haptic = UIImpactFeedbackGenerator(style: .medium)
+        haptic.prepare()
+        haptic.impactOccurred(intensity: 0.92)
     }
 
     func endTemporaryFastSpeed() {
@@ -18249,6 +18259,13 @@ struct ContentView: View {
                 store.markWebAudioSessionInactive()
                 store.syncNativePiPState(active: false, videoURL: nil)
                 store.syncNativePlayerClosed(at: seconds, resumeInWeb: resumeInWeb)
+                if let activeURL = nativePlayer.activeRequest?.url.absoluteString,
+                   nativePlayer.activeRequest?.isLocalOfflineFile == false,
+                   let jsonData = try? JSONSerialization.data(withJSONObject: [activeURL]),
+                   let jsonStr = String(data: jsonData, encoding: .utf8) {
+                    let js = "window.__vfRecordNativeWatch && window.__vfRecordNativeWatch((\(jsonStr))[0], false);"
+                    store.webView.evaluateJavaScript(js, completionHandler: nil)
+                }
             }
             nativePlayer.onPiPStateChanged = { active, videoURL in
                 store.syncNativePiPState(active: active, videoURL: videoURL)
