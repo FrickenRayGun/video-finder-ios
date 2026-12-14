@@ -1608,7 +1608,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     private static let backgroundUploadHandler = "openBackgroundUpload"
     private static let uiStateHandler = "uiState"
 
-    init(initialURL: String, matchFirefoxUA: Bool, useNativePlayer: Bool) {
+    init(initialURL: String, matchFirefoxUA: Bool, useNativePlayer: Bool, startsPendingLoad: Bool = false) {
         self.nativePlayerEnabled = useNativePlayer
         self.matchFirefoxUA = matchFirefoxUA
 
@@ -1635,6 +1635,9 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
 
         self.webView = WKWebView(frame: .zero, configuration: config)
         super.init()
+        if startsPendingLoad {
+            self.isLoading = true
+        }
 
         let weakProxy = WeakScriptMessageHandler(delegate: self)
         userContentController.add(weakProxy, name: Self.openPlayerHandler)
@@ -2829,6 +2832,9 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
 
         self.webView = WKWebView(frame: .zero, configuration: config)
         super.init()
+        if startsPendingLoad {
+            self.isLoading = true
+        }
 
         let copyProxy = ClosureScriptMessageHandler { [weak self] message in
             if let raw = message.body as? String {
@@ -4363,6 +4369,17 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         setAspectFill(!isAspectFill, showBadge: true)
     }
 
+    func showBriefBanner(_ text: String, duration: TimeInterval = 1.6) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        aspectFeedbackText = text
+        aspectFeedbackWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.aspectFeedbackText = nil
+        }
+        aspectFeedbackWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: item)
+    }
+
     func togglePictureInPicture() {
         do {
             let session = AVAudioSession.sharedInstance()
@@ -5695,7 +5712,11 @@ struct NativePlayerOverlayView: View {
                let http = resp as? HTTPURLResponse,
                (200...299).contains(http.statusCode) {
                 await MainActor.run {
-                    controller.statusBannerText = "Saved frame to Posts"
+                    controller.showBriefBanner("Saved frame to Posts")
+                }
+            } else {
+                await MainActor.run {
+                    controller.showBriefBanner("Frame grab failed")
                 }
             }
         }
@@ -17972,7 +17993,7 @@ private struct PantsPullLoadingView: View {
 // MARK: - Root Content View & Settings Sheet
 
 struct ContentView: View {
-    private static let defaultURL = "http://100.66.41.6:8766"
+    private static let defaultURL = "https://epsteinfiles.tail8726f0.ts.net"
 
     @Environment(\.scenePhase) private var scenePhase
 
@@ -18019,7 +18040,8 @@ struct ContentView: View {
         _store = StateObject(wrappedValue: WebViewStore(
             initialURL: startURL,
             matchFirefoxUA: firefoxUA,
-            useNativePlayer: nativeEnabled
+            useNativePlayer: nativeEnabled,
+            startsPendingLoad: startURL.isEmpty
         ))
     }
 
@@ -18447,11 +18469,11 @@ struct ContentView: View {
             return
         }
         let healthURL = url.appendingPathComponent("health")
-        var req = URLRequest(url: healthURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 1.5)
+        var req = URLRequest(url: healthURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 3.5)
         req.httpMethod = "GET"
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 1.5
-        cfg.timeoutIntervalForResource = 2.0
+        cfg.timeoutIntervalForRequest = 3.5
+        cfg.timeoutIntervalForResource = 4.5
         cfg.waitsForConnectivity = false
         let session = URLSession(configuration: cfg)
         Task {
@@ -18488,11 +18510,11 @@ struct ContentView: View {
             return
         }
         let healthURL = url.appendingPathComponent("health")
-        var req = URLRequest(url: healthURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 1.5)
+        var req = URLRequest(url: healthURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 3.5)
         req.httpMethod = "GET"
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 1.5
-        cfg.timeoutIntervalForResource = 2.0
+        cfg.timeoutIntervalForRequest = 3.5
+        cfg.timeoutIntervalForResource = 4.5
         cfg.waitsForConnectivity = false
         let probeSession = URLSession(configuration: cfg)
         Task {
