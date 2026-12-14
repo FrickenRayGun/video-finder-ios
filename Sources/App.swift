@@ -1648,7 +1648,6 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         userContentController.add(openFirefoxProxy, name: "openExternalInFirefox")
 
         let bgColor = UIColor(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0, alpha: 1.0)
-        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/132.0 Mobile/15E148 Safari/605.1.15"
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = false
@@ -2589,45 +2588,6 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     }
 
     // MARK: - WKUIDelegate
-
-    func bookmarkCurrentPage() {
-        let raw = currentURL.absoluteString
-        guard let urlStr = extractFirstHTTPURL(from: raw) else { return }
-        lastCapturedURL = urlStr
-        lastCapturedAt = Date()
-        DispatchQueue.main.async {
-            self.onCapturedCopiedURL?(urlStr)
-        }
-    }
-
-    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        DispatchQueue.main.async {
-            self.loadError = nil
-        }
-    }
-
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        DispatchQueue.main.async {
-            self.loadError = nil
-        }
-    }
-
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        handleBrowserNavigationError(error)
-    }
-
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        handleBrowserNavigationError(error)
-    }
-
-    private func handleBrowserNavigationError(_ error: Error) {
-        let nsError = error as NSError
-        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return }
-        if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 { return }
-        DispatchQueue.main.async {
-            self.loadError = error.localizedDescription
-        }
-    }
 
     func webView(
         _ webView: WKWebView,

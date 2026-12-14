@@ -50,7 +50,7 @@ final class LocalVaultProxy: ObservableObject {
     private var metadataSyncTask: Task<Void, Error>?
     private var lastMetadataSyncAt: Date = .distantPast
     private var cachedPatchedHtml: (data: Data, etag: String)?
-    private var cachedCatalog: (data: Data, etag: String)?
+    private var cachedCatalog: (data: Data, etag: String, revision: String)?
 
     init() {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
@@ -298,8 +298,8 @@ final class LocalVaultProxy: ObservableObject {
                 return
             }
             if pathOnly == "/api/state" || pathOnly == "/catalog" {
-                let (cat, etag) = try await loadCatalogWithETag()
-                if let qRev = queryParam("revision", in: queryOnly), !qRev.isEmpty, qRev == etag {
+                let (cat, etag, catRev) = try await loadCatalogWithETag()
+                if let qRev = queryParam("revision", in: queryOnly), !qRev.isEmpty, (qRev == etag || (!catRev.isEmpty && qRev == catRev)) {
                     sendHTTP(conn: conn, status: "204 No Content", contentType: "application/json; charset=utf-8", body: Data(), contentLengthOverride: 0, extraHeaders: ["ETag": "\"\(etag)\"", "Cache-Control": "private, no-cache"])
                     return
                 }
@@ -415,20 +415,21 @@ final class LocalVaultProxy: ObservableObject {
         return (patched, etag)
     }
 
-    private func loadCatalogWithETag() async throws -> (Data, String) {
+    private func loadCatalogWithETag() async throws -> (Data, String, String) {
         manifestLock.lock()
         let hit = cachedCatalog
         manifestLock.unlock()
         if let hit = hit {
             triggerBackgroundRefreshIfStale()
-            return (hit.data, hit.etag)
+            return (hit.data, hit.etag, hit.revision)
         }
         let cat = try await loadOrFetchCached(name: "catalog.json")
         let etag = quickETag(prefix: "cat", data: cat)
+        let rev = ((try? JSONSerialization.jsonObject(with: cat) as? [String: Any])?["revision"] as? String) ?? ""
         manifestLock.lock()
-        cachedCatalog = (cat, etag)
+        cachedCatalog = (cat, etag, rev)
         manifestLock.unlock()
-        return (cat, etag)
+        return (cat, etag, rev)
     }
 
     private func triggerBackgroundRefreshIfStale() {
@@ -681,15 +682,18 @@ final class LocalVaultProxy: ObservableObject {
         contentLengthOverride: Int? = nil,
         extraHeaders: [String: String] = [:]
     ) {
-        var headerLines = [
-            "HTTP/1.1 \(status)",
-            "Content-Type: \(contentType)",
-            "Content-Length: \(contentLengthOverride ?? body.count)",
-            "Connection: close",
-        ]
+        let noBodyStatus = status.hasPrefix("204") || status.hasPrefix("304")
+        var headerLines = noBodyStatus
+            ? ["HTTP/1.1 \(status)", "Connection: close"]
+            : [
+                "HTTP/1.1 \(status)",
+                "Content-Type: \(contentType)",
+                "Content-Length: \(contentLengthOverride ?? body.count)",
+                "Connection: close",
+            ]
         for (k, v) in extraHeaders { headerLines.append("\(k): \(v)") }
         let headData = Data((headerLines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
-        if body.isEmpty {
+        if body.isEmpty || noBodyStatus {
             conn.send(content: headData, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] error in
                 if error != nil {
                     conn.cancel()
