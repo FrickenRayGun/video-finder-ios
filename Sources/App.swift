@@ -12375,6 +12375,8 @@ private struct AnklePoolStandoutSceneView: View {
                     classroomAnkleSquatsScene(t: t)
                 case .minaUltimateSnag:
                     minaUltimateSnagScene(t: t)
+                case .adaRappelInvert:
+                    adaRappelInvertScene(t: t)
                 default:
                     ZStack {
                         fullBleedMarketBackdrop(t: t)
@@ -17149,6 +17151,613 @@ private struct AnklePoolStandoutSceneView: View {
         }
     }
 
+    private func adaRappelInvertScene(t: Double) -> some View {
+        let p = (t / 6.8).truncatingRemainder(dividingBy: 1.0)
+        func smooth(_ x: Double) -> Double {
+            let c = max(0.0, min(1.0, x))
+            return c * c * (3.0 - 2.0 * c)
+        }
+        func lerp(_ a: Double, _ b: Double, _ u: Double) -> Double {
+            a + (b - a) * u
+        }
+
+        let vfPink = Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0)
+        let warnAmber = Color(red: 1.0, green: 155.0 / 255.0, blue: 61.0 / 255.0)
+        let dressCrimson = Color(red: 142.0 / 255.0, green: 20.0 / 255.0, blue: 46.0 / 255.0)
+        let brocadeTint = Color(red: 1.0, green: 190.0 / 255.0, blue: 155.0 / 255.0)
+        let lineWhite = Color.white.opacity(0.78)
+        let lineSoft = Color(red: 200.0 / 255.0, green: 200.0 / 255.0, blue: 210.0 / 255.0).opacity(0.78)
+        let linePelvis = Color(red: 236.0 / 255.0, green: 236.0 / 255.0, blue: 242.0 / 255.0).opacity(0.78)
+        let darkFill = Color(red: 16.0 / 255.0, green: 16.0 / 255.0, blue: 21.0 / 255.0)
+        let hairDark = Color(red: 17.0 / 255.0, green: 16.0 / 255.0, blue: 24.0 / 255.0)
+        let wallDark = Color(red: 19.0 / 255.0, green: 18.0 / 255.0, blue: 26.0 / 255.0)
+        let girderCol = Color(red: 30.0 / 255.0, green: 28.0 / 255.0, blue: 40.0 / 255.0)
+
+        let loopFade = p < 0.04 ? lerp(0.15, 1.0, p / 0.04) : (p > 0.94 ? lerp(1.0, 0.12, (p - 0.94) / 0.06) : 1.0)
+        let beaconPulse = 0.28 + 0.67 * (0.5 + 0.5 * sin(t * 2.85))
+        let rainU = (t / 0.95).truncatingRemainder(dividingBy: 1.0)
+
+        // 1. Entry & Flip (0.0s..1.4s -> p: 0.00..0.206)
+        // 2. Dress Inversion (1.4s..2.6s -> p: 0.206..0.382)
+        // 3. Tactical Inverted Loop (2.6s..5.6s -> p: 0.382..0.824)
+        // 4. Ascent & Reset (5.6s..6.8s -> p: 0.824..1.00)
+        let rigY: Double
+        if p < 0.11 {
+            rigY = lerp(-235.0, -24.0, smooth(p / 0.11))
+        } else if p < 0.206 {
+            rigY = lerp(-24.0, 0.0, smooth((p - 0.11) / 0.096))
+        } else if p < 0.28 {
+            let u = (p - 0.206) / 0.074
+            rigY = sin(u * Double.pi) * 5.0 + u * 1.0
+        } else if p < 0.824 {
+            rigY = lerp(1.0, 22.0, smooth((p - 0.28) / 0.544))
+        } else if p < 0.86 {
+            rigY = lerp(22.0, 18.0, (p - 0.824) / 0.036)
+        } else {
+            let u = (p - 0.86) / 0.12
+            let e = min(1.0, u) * min(1.0, u)
+            rigY = lerp(18.0, -245.0, e)
+        }
+
+        let shaftScrollY: Double
+        if p < 0.206 {
+            shaftScrollY = lerp(-90.0, -18.0, smooth(p / 0.206))
+        } else if p < 0.382 {
+            shaftScrollY = lerp(-18.0, 14.0, smooth((p - 0.206) / 0.176))
+        } else if p < 0.824 {
+            shaftScrollY = lerp(14.0, 44.0, (p - 0.382) / 0.442)
+        } else {
+            shaftScrollY = lerp(44.0, -90.0, smooth((p - 0.824) / 0.176))
+        }
+
+        let flipDeg: Double
+        if p < 0.09 {
+            flipDeg = 0.0
+        } else if p < 0.206 {
+            flipDeg = lerp(0.0, 180.0, smooth((p - 0.09) / 0.116))
+        } else if p < 0.27 {
+            let u = (p - 0.206) / 0.064
+            flipDeg = 180.0 + sin(u * Double.pi) * 5.0
+        } else {
+            flipDeg = 180.0
+        }
+
+        let swayDeg: Double
+        if p < 0.20 || p > 0.85 {
+            swayDeg = 0.0
+        } else {
+            let u = (p - 0.20) / 0.65
+            let env = sin(min(1.0, u * 5.0) * Double.pi * 0.5) * sin(min(1.0, (1.0 - u) * 5.0) * Double.pi * 0.5)
+            swayDeg = -sin(u * Double.pi * 4.0) * 2.3 * env
+        }
+
+        // Subtle elastic bust jiggle right on inverted settle (0.20..0.30) and dress clearance (0.35..0.46)
+        let jiggle1 = (p >= 0.20 && p <= 0.30) ? sin(((p - 0.20) / 0.10) * Double.pi * 2.5) * exp(-((p - 0.20) / 0.10) * 2.4) : 0.0
+        let jiggle2 = (p >= 0.35 && p <= 0.46) ? sin(((p - 0.35) / 0.11) * Double.pi * 2.5) * exp(-((p - 0.35) / 0.11) * 2.4) : 0.0
+        let bustJiggleY = -2.3 * (jiggle1 + 0.85 * jiggle2)
+        let bustScaleY = 1.0 + 0.085 * (jiggle1 + 0.85 * jiggle2)
+
+        // Hair transitions from upright bob to gravity-draped inverted bob swaying smoothly
+        let hairInvBlend = p < 0.15 ? 0.0 : (p < 0.21 ? smooth((p - 0.15) / 0.06) : (p > 0.94 ? (1.0 - smooth((p - 0.94) / 0.04)) : 1.0))
+        let hairInvSwayDeg = sin(max(0.0, p - 0.21) * 24.0) * 3.4 * hairInvBlend
+
+        // Dress gravity inversion (1.4s..2.6s -> p: 0.206..0.382)
+        let peelU = smooth((p - 0.21) / 0.16)
+        let normDressScaleY = 1.0 - 0.92 * peelU
+        let normDressLiftY = -11.0 * peelU
+        let normDressAlpha = p < 0.365 ? 1.0 : (p < 0.385 ? (1.0 - (p - 0.365) / 0.02) : (p > 0.96 ? smooth((p - 0.96) / 0.03) : 0.0))
+
+        let invDrapeIn = smooth((p - 0.335) / 0.047)
+        let invDrapeOut = p > 0.94 ? (1.0 - smooth((p - 0.94) / 0.04)) : 1.0
+        let invDressAlpha = p >= 0.335 ? (invDrapeIn * invDrapeOut) : 0.0
+        let invDressScaleY = lerp(0.22, 1.0, invDrapeIn) + (p >= 0.38 && p <= 0.46 ? sin(((p - 0.38) / 0.08) * Double.pi * 2.0) * 0.06 : 0.0) + (p >= 0.82 && p <= 0.94 ? 0.08 * smooth((p - 0.82) / 0.05) : 0.0)
+        let invDressSwayDeg = p >= 0.38 ? (sin((p - 0.38) * 26.0) * 3.2 * invDrapeOut) : 0.0
+
+        // Tactical pistol scan (left <-> right) + laser beam visibility during inverted loop
+        let pistolDeg: Double
+        if p < 0.20 {
+            pistolDeg = 24.0
+        } else if p < 0.36 {
+            pistolDeg = lerp(24.0, -18.0, smooth((p - 0.20) / 0.16))
+        } else if p < 0.82 {
+            let u = (p - 0.36) / 0.46
+            pistolDeg = -cos(u * Double.pi * 3.0) * 21.0
+        } else {
+            pistolDeg = lerp(21.0, 0.0, smooth((p - 0.82) / 0.08))
+        }
+        let laserAlpha = (p >= 0.38 && p <= 0.83) ? (smooth((p - 0.38) / 0.035) * (1.0 - smooth((p - 0.80) / 0.03)) * 0.68) : 0.0
+        let ropeArmDeg = p < 0.20 ? -12.0 : (p < 0.82 ? (8.0 + sin((p - 0.20) * 14.0) * 5.0) : lerp(8.0, -10.0, smooth((p - 0.82) / 0.10)))
+
+        // Tactically crossed & pointed-heel legs while inverted (connected hip -> thigh -> knee -> shin)
+        let legInvU = p < 0.10 ? 0.0 : (p < 0.38 ? smooth((p - 0.10) / 0.28) : (p > 0.86 ? (1.0 - smooth((p - 0.86) / 0.08)) : 1.0))
+        let legDrift = sin(max(0.0, p - 0.20) * 10.0) * 1.5 * legInvU
+        let thighDegL = lerp(4.0, -10.0, legInvU) - legDrift
+        let thighDegR = lerp(-4.0, 11.0, legInvU) + legDrift
+        let shinDegL = lerp(-6.0, 15.0, legInvU) + legDrift
+        let shinDegR = lerp(6.0, -17.0, legInvU) - legDrift
+
+        let sparkAlpha = (p >= 0.815 && p <= 0.895) ? sin(((p - 0.815) / 0.08) * Double.pi) : 0.0
+        let sparkScale = 0.4 + 1.3 * max(0.0, min(1.0, (p - 0.815) / 0.08))
+
+        return Canvas { ctx, _ in
+            let stroke20 = StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round)
+            let stroke18 = StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)
+
+            // Gothic/industrial night shaft backdrop
+            ctx.fill(Path(CGRect(x: 0, y: 0, width: 320, height: 320)), with: .radialGradient(
+                Gradient(colors: [
+                    Color(red: 30.0 / 255.0, green: 27.0 / 255.0, blue: 40.0 / 255.0),
+                    Color(red: 16.0 / 255.0, green: 14.0 / 255.0, blue: 22.0 / 255.0),
+                    Color(red: 9.0 / 255.0, green: 8.0 / 255.0, blue: 13.0 / 255.0)
+                ]),
+                center: CGPoint(x: 160, y: 148),
+                startRadius: 0,
+                endRadius: 210
+            ))
+
+            // Scrolling concrete shaft walls, steel I-beam girders, guide cables & warning beacons
+            var sh = ctx
+            sh.translateBy(x: 0, y: CGFloat(shaftScrollY))
+            sh.fill(Path(CGRect(x: -60, y: -260, width: 104, height: 840)), with: .color(wallDark))
+            sh.fill(Path(CGRect(x: 276, y: -260, width: 104, height: 840)), with: .color(wallDark))
+
+            let crossBeams = Path { path in
+                for yPos in [-140.0, 20.0, 180.0, 340.0] {
+                    path.move(to: CGPoint(x: 44, y: yPos)); path.addLine(to: CGPoint(x: 276, y: yPos))
+                }
+            }
+            sh.stroke(crossBeams, with: .color(Color.white.opacity(0.05)), lineWidth: 6.0)
+
+            let girders = Path { path in
+                path.move(to: CGPoint(x: 44, y: -260)); path.addLine(to: CGPoint(x: 44, y: 580))
+                path.move(to: CGPoint(x: 276, y: -260)); path.addLine(to: CGPoint(x: 276, y: 580))
+            }
+            sh.stroke(girders, with: .color(girderCol), lineWidth: 10.0)
+            sh.stroke(girders, with: .color(vfPink.opacity(0.34)), lineWidth: 1.5)
+
+            let cables = Path { path in
+                for xPos in [74.0, 84.0, 236.0, 246.0] {
+                    path.move(to: CGPoint(x: xPos, y: -260)); path.addLine(to: CGPoint(x: xPos, y: 580))
+                }
+            }
+            sh.stroke(cables, with: .color(Color(red: 200.0 / 255.0, green: 210.0 / 255.0, blue: 230.0 / 255.0).opacity(0.12)), lineWidth: 1.2)
+
+            // Pulsing warning beacons
+            sh.fill(Path(ellipseIn: CGRect(x: 34, y: 46, width: 36, height: 36)), with: .color(vfPink.opacity(0.16 * beaconPulse)))
+            sh.fill(Path(ellipseIn: CGRect(x: 49.2, y: 61.2, width: 5.6, height: 5.6)), with: .color(vfPink.opacity(beaconPulse)))
+            sh.fill(Path(ellipseIn: CGRect(x: 250, y: 194, width: 36, height: 36)), with: .color(warnAmber.opacity(0.14 * beaconPulse)))
+            sh.fill(Path(ellipseIn: CGRect(x: 265.4, y: 209.4, width: 5.2, height: 5.2)), with: .color(warnAmber.opacity(beaconPulse)))
+
+            // Diagonal nighttime rain streaks
+            var rn = ctx
+            rn.translateBy(x: CGFloat(-14.0 * rainU), y: CGFloat(-38.0 + 76.0 * rainU))
+            let rainPath = Path { path in
+                for pt in [CGPoint(x: 26, y: 40), CGPoint(x: 96, y: 14), CGPoint(x: 132, y: 180), CGPoint(x: 192, y: 64), CGPoint(x: 224, y: 220), CGPoint(x: 294, y: 86), CGPoint(x: 66, y: 250), CGPoint(x: 258, y: 140)] {
+                    path.move(to: pt); path.addLine(to: CGPoint(x: pt.x - 10, y: pt.y + 36))
+                }
+            }
+            rn.stroke(rainPath, with: .color(Color(red: 210.0 / 255.0, green: 224.0 / 255.0, blue: 242.0 / 255.0).opacity(0.16)), style: StrokeStyle(lineWidth: 1.05, lineCap: .round))
+
+            // Rope pendulum sway from high shaft anchor (160, -220)
+            var sw = ctx
+            sw.translateBy(x: 160, y: -220)
+            sw.rotate(by: .degrees(swayDeg))
+            sw.translateBy(x: -160, y: 220)
+
+            // Vertical grapple descent / zip ascent
+            var drp = sw
+            drp.translateBy(x: 0, y: CGFloat(rigY))
+
+            // Taut vertical rappel line down to harness rig at (160, 154)
+            let ropePath = Path { path in
+                path.move(to: CGPoint(x: 160, y: -520)); path.addLine(to: CGPoint(x: 160, y: 154))
+            }
+            drp.stroke(ropePath, with: .color(Color(red: 212.0 / 255.0, green: 216.0 / 255.0, blue: 228.0 / 255.0).opacity(0.82)), lineWidth: 1.8)
+            drp.stroke(ropePath, with: .color(vfPink.opacity(0.55)), lineWidth: 0.7)
+
+            // Grapple motor spark right before zipping back up
+            if sparkAlpha > 0.02 {
+                var sp = drp
+                sp.translateBy(x: 160, y: 154)
+                sp.scaleBy(x: CGFloat(sparkScale), y: CGFloat(sparkScale))
+                sp.translateBy(x: -160, y: -154)
+                let sparkLines = Path { path in
+                    path.move(to: CGPoint(x: 160, y: 142)); path.addLine(to: CGPoint(x: 160, y: 132))
+                    path.move(to: CGPoint(x: 170, y: 148)); path.addLine(to: CGPoint(x: 178, y: 142))
+                    path.move(to: CGPoint(x: 150, y: 148)); path.addLine(to: CGPoint(x: 142, y: 142))
+                    path.move(to: CGPoint(x: 170, y: 160)); path.addLine(to: CGPoint(x: 178, y: 166))
+                    path.move(to: CGPoint(x: 150, y: 160)); path.addLine(to: CGPoint(x: 142, y: 166))
+                }
+                sp.stroke(sparkLines, with: .color(vfPink.opacity(sparkAlpha)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+            }
+
+            // Controlled 180-degree inverted tactical flip around harness center (160, 154)
+            var flp = drp
+            flp.translateBy(x: 160, y: 154)
+            flp.rotate(by: .degrees(flipDeg))
+            flp.translateBy(x: -160, y: -154)
+
+            // Ada Wong local 120x164 rig
+            var ch = flp
+            ch.translateBy(x: 160, y: 154)
+            ch.scaleBy(x: 1.04, y: 1.04)
+            ch.translateBy(x: -60, y: -82)
+
+            // Sleek chin-length bob (upright -> gravity-draped inverted bob)
+            if hairInvBlend < 0.98 {
+                let upHair = Path { path in
+                    path.move(to: CGPoint(x: 60, y: 10.2))
+                    path.addCurve(to: CGPoint(x: 46.6, y: 25.0), control1: CGPoint(x: 49.5, y: 10.2), control2: CGPoint(x: 46.8, y: 17.0))
+                    path.addCurve(to: CGPoint(x: 52.0, y: 34.4), control1: CGPoint(x: 46.4, y: 30.0), control2: CGPoint(x: 48.2, y: 33.4))
+                    path.addLine(to: CGPoint(x: 68.0, y: 34.4))
+                    path.addCurve(to: CGPoint(x: 73.4, y: 25.0), control1: CGPoint(x: 71.8, y: 33.4), control2: CGPoint(x: 73.6, y: 30.0))
+                    path.addCurve(to: CGPoint(x: 60, y: 10.2), control1: CGPoint(x: 73.2, y: 17.0), control2: CGPoint(x: 70.5, y: 10.2))
+                    path.closeSubpath()
+                }
+                ch.fill(upHair, with: .color(hairDark.opacity(1.0 - hairInvBlend)))
+                ch.stroke(upHair, with: .color(Color.white.opacity(0.68 * (1.0 - hairInvBlend))), lineWidth: 1.35)
+            }
+            if hairInvBlend > 0.02 {
+                var hi = ch
+                hi.translateBy(x: 60, y: 24)
+                hi.rotate(by: .degrees(hairInvSwayDeg))
+                hi.translateBy(x: -60, y: -24)
+                let invHair = Path { path in
+                    path.move(to: CGPoint(x: 47.4, y: 24.4))
+                    path.addCurve(to: CGPoint(x: 51.8, y: 4.4), control1: CGPoint(x: 46.2, y: 17.2), control2: CGPoint(x: 47.4, y: 9.0))
+                    path.addCurve(to: CGPoint(x: 57.6, y: 5.2), control1: CGPoint(x: 54.2, y: 8.2), control2: CGPoint(x: 55.6, y: 9.8))
+                    path.addCurve(to: CGPoint(x: 63.8, y: 4.6), control1: CGPoint(x: 59.8, y: 9.2), control2: CGPoint(x: 61.8, y: 8.8))
+                    path.addCurve(to: CGPoint(x: 69.8, y: 5.4), control1: CGPoint(x: 66.0, y: 9.6), control2: CGPoint(x: 67.6, y: 8.2))
+                    path.addCurve(to: CGPoint(x: 72.6, y: 24.4), control1: CGPoint(x: 73.0, y: 10.6), control2: CGPoint(x: 73.6, y: 17.8))
+                    path.addCurve(to: CGPoint(x: 60.0, y: 33.2), control1: CGPoint(x: 71.6, y: 30.0), control2: CGPoint(x: 67.4, y: 33.2))
+                    path.addCurve(to: CGPoint(x: 47.4, y: 24.4), control1: CGPoint(x: 52.6, y: 33.2), control2: CGPoint(x: 48.4, y: 30.0))
+                    path.closeSubpath()
+                }
+                hi.fill(invHair, with: .color(hairDark.opacity(hairInvBlend)))
+                hi.stroke(invHair, with: .color(Color.white.opacity(0.68 * hairInvBlend)), lineWidth: 1.35)
+            }
+
+            // Left arm steadying grapple/harness control
+            var armL = ch
+            armL.translateBy(x: 47, y: 36)
+            armL.rotate(by: .degrees(ropeArmDeg))
+            armL.translateBy(x: -47, y: -36)
+            let armLPath = Path { path in
+                path.move(to: CGPoint(x: 56.6, y: 31.8))
+                path.addCurve(to: CGPoint(x: 45.6, y: 36.2), control1: CGPoint(x: 53.8, y: 34.4), control2: CGPoint(x: 50.0, y: 35.6))
+                path.addCurve(to: CGPoint(x: 45.2, y: 65.4), control1: CGPoint(x: 40.8, y: 44.0), control2: CGPoint(x: 40.6, y: 55.2))
+                path.addCurve(to: CGPoint(x: 57.4, y: 78.2), control1: CGPoint(x: 48.2, y: 71.2), control2: CGPoint(x: 52.8, y: 75.4))
+                path.addCurve(to: CGPoint(x: 58.6, y: 74.2), control1: CGPoint(x: 59.8, y: 79.0), control2: CGPoint(x: 61.0, y: 75.8))
+                path.addCurve(to: CGPoint(x: 48.6, y: 62.6), control1: CGPoint(x: 54.2, y: 71.2), control2: CGPoint(x: 50.6, y: 67.4))
+                path.addCurve(to: CGPoint(x: 47.4, y: 41.8), control1: CGPoint(x: 45.8, y: 54.8), control2: CGPoint(x: 46.2, y: 46.6))
+            }
+            armL.fill(armLPath, with: .color(darkFill))
+            armL.stroke(armLPath, with: .color(lineWhite), style: stroke20)
+
+            // Right arm aiming tactical pistol downward + scanning laser sightline
+            var armR = ch
+            armR.translateBy(x: 73, y: 36)
+            armR.rotate(by: .degrees(pistolDeg))
+            armR.translateBy(x: -73, y: -36)
+            let armRPath = Path { path in
+                path.move(to: CGPoint(x: 63.4, y: 31.8))
+                path.addCurve(to: CGPoint(x: 74.2, y: 34.8), control1: CGPoint(x: 66.2, y: 34.4), control2: CGPoint(x: 70.2, y: 35.4))
+                path.addCurve(to: CGPoint(x: 79.4, y: 2.4), control1: CGPoint(x: 78.6, y: 26.2), control2: CGPoint(x: 80.2, y: 14.4))
+                path.addCurve(to: CGPoint(x: 75.2, y: 2.4), control1: CGPoint(x: 79.0, y: -0.8), control2: CGPoint(x: 75.6, y: -0.8))
+                path.addCurve(to: CGPoint(x: 71.4, y: 39.2), control1: CGPoint(x: 74.8, y: 13.4), control2: CGPoint(x: 73.6, y: 23.8))
+            }
+            armR.fill(armRPath, with: .color(darkFill))
+            armR.stroke(armRPath, with: .color(lineWhite), style: stroke20)
+            let pistol = Path { path in
+                path.move(to: CGPoint(x: 74.4, y: 3.2)); path.addLine(to: CGPoint(x: 74.4, y: -13.6))
+                path.addLine(to: CGPoint(x: 78.6, y: -13.6)); path.addLine(to: CGPoint(x: 78.8, y: -2.8))
+                path.addLine(to: CGPoint(x: 83.4, y: -1.4)); path.addLine(to: CGPoint(x: 82.8, y: 2.8)); path.closeSubpath()
+            }
+            armR.fill(pistol, with: .color(Color(red: 21.0 / 255.0, green: 21.0 / 255.0, blue: 32.0 / 255.0)))
+            armR.stroke(pistol, with: .color(vfPink), style: StrokeStyle(lineWidth: 1.25, lineJoin: .round))
+            if laserAlpha > 0.02 {
+                let laserPath = Path { path in
+                    path.move(to: CGPoint(x: 76.5, y: -14.0)); path.addLine(to: CGPoint(x: 76.5, y: -132.0))
+                }
+                armR.stroke(laserPath, with: .linearGradient(
+                    Gradient(colors: [vfPink.opacity(laserAlpha), vfPink.opacity(0.0)]),
+                    startPoint: CGPoint(x: 76.5, y: -14.0),
+                    endPoint: CGPoint(x: 76.5, y: -132.0)
+                ), lineWidth: 1.35)
+            }
+
+            // Torso base fill
+            let torsoBaseFill = Path { path in
+                path.move(to: CGPoint(x: 46.4, y: 42.2))
+                path.addLine(to: CGPoint(x: 48.2, y: 57.8))
+                path.addCurve(to: CGPoint(x: 50.2, y: 68.2), control1: CGPoint(x: 49.4, y: 61.5), control2: CGPoint(x: 50.4, y: 65.2))
+                path.addCurve(to: CGPoint(x: 37.8, y: 87.2), control1: CGPoint(x: 45.0, y: 74.0), control2: CGPoint(x: 37.8, y: 79.6))
+                path.addLine(to: CGPoint(x: 42.0, y: 96.0)); path.addLine(to: CGPoint(x: 60.0, y: 93.0)); path.addLine(to: CGPoint(x: 78.0, y: 96.0)); path.addLine(to: CGPoint(x: 82.2, y: 87.2))
+                path.addCurve(to: CGPoint(x: 69.8, y: 68.2), control1: CGPoint(x: 82.2, y: 79.6), control2: CGPoint(x: 75.0, y: 74.0))
+                path.addCurve(to: CGPoint(x: 71.8, y: 57.8), control1: CGPoint(x: 69.6, y: 65.2), control2: CGPoint(x: 70.6, y: 61.5))
+                path.addLine(to: CGPoint(x: 73.6, y: 42.2))
+                path.closeSubpath()
+            }
+            ch.fill(torsoBaseFill, with: .color(darkFill))
+
+            // Left Leg (connected hip -> thigh with thigh holster/strap -> knee -> shin + stiletto heel)
+            var legL = ch
+            legL.translateBy(x: 49, y: 88)
+            legL.rotate(by: .degrees(thighDegL))
+            legL.translateBy(x: -49, y: -88)
+            let thighLFill = Path { path in
+                path.move(to: CGPoint(x: 38.2, y: 87.0))
+                path.addCurve(to: CGPoint(x: 44.6, y: 114.5), control1: CGPoint(x: 38.0, y: 96.8), control2: CGPoint(x: 41.2, y: 106.2))
+                path.addLine(to: CGPoint(x: 55.4, y: 114.5))
+                path.addCurve(to: CGPoint(x: 58.2, y: 91.0), control1: CGPoint(x: 55.6, y: 107.6), control2: CGPoint(x: 56.4, y: 99.6))
+                path.addQuadCurve(to: CGPoint(x: 38.2, y: 87.0), control: CGPoint(x: 48.0, y: 82.0))
+                path.closeSubpath()
+            }
+            legL.fill(thighLFill, with: .color(darkFill))
+            let thighLOut = Path { path in
+                path.move(to: CGPoint(x: 38.2, y: 87.0))
+                path.addCurve(to: CGPoint(x: 44.6, y: 114.2), control1: CGPoint(x: 38.0, y: 96.8), control2: CGPoint(x: 41.2, y: 106.2))
+            }
+            let thighLIn = Path { path in
+                path.move(to: CGPoint(x: 58.2, y: 91.0))
+                path.addCurve(to: CGPoint(x: 55.4, y: 114.2), control1: CGPoint(x: 56.4, y: 99.6), control2: CGPoint(x: 55.6, y: 107.6))
+            }
+            legL.stroke(thighLOut, with: .color(lineWhite), style: stroke20)
+            legL.stroke(thighLIn, with: .color(lineSoft), style: stroke18)
+            let holsterStraps = Path { path in
+                path.move(to: CGPoint(x: 40.6, y: 99.2)); path.addQuadCurve(to: CGPoint(x: 56.6, y: 99.4), control: CGPoint(x: 48.8, y: 101.4))
+                path.move(to: CGPoint(x: 41.8, y: 103.6)); path.addQuadCurve(to: CGPoint(x: 56.0, y: 103.8), control: CGPoint(x: 49.2, y: 105.6))
+            }
+            legL.stroke(holsterStraps, with: .color(Color(red: 24.0 / 255.0, green: 22.0 / 255.0, blue: 34.0 / 255.0)), style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
+            legL.stroke(holsterStraps, with: .color(vfPink), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
+            let holsterBox = Path(roundedRect: CGRect(x: 37.4, y: 98.4, width: 4.4, height: 9.4), cornerRadius: 1.2)
+            legL.fill(holsterBox, with: .color(Color(red: 22.0 / 255.0, green: 20.0 / 255.0, blue: 32.0 / 255.0)))
+            legL.stroke(holsterBox, with: .color(vfPink), lineWidth: 1.05)
+            legL.fill(Path(ellipseIn: CGRect(x: 44.7, y: 108.7, width: 10.6, height: 10.6)), with: .color(darkFill))
+
+            var shinL = legL
+            shinL.translateBy(x: 50, y: 114)
+            shinL.rotate(by: .degrees(shinDegL))
+            shinL.translateBy(x: -50, y: -114)
+            let shinLFill = Path { path in
+                path.move(to: CGPoint(x: 44.6, y: 113.5))
+                path.addCurve(to: CGPoint(x: 48.2, y: 152.2), control1: CGPoint(x: 44.6, y: 126.5), control2: CGPoint(x: 46.2, y: 139.5))
+                path.addLine(to: CGPoint(x: 53.6, y: 152.2))
+                path.addCurve(to: CGPoint(x: 55.4, y: 113.5), control1: CGPoint(x: 55.0, y: 139.5), control2: CGPoint(x: 56.0, y: 126.5))
+                path.closeSubpath()
+            }
+            shinL.fill(shinLFill, with: .color(darkFill))
+            let shinLOut = Path { path in
+                path.move(to: CGPoint(x: 44.6, y: 113.5))
+                path.addCurve(to: CGPoint(x: 48.2, y: 152.2), control1: CGPoint(x: 44.6, y: 126.5), control2: CGPoint(x: 46.2, y: 139.5))
+            }
+            let shinLIn = Path { path in
+                path.move(to: CGPoint(x: 55.4, y: 113.5))
+                path.addCurve(to: CGPoint(x: 53.6, y: 152.2), control1: CGPoint(x: 56.0, y: 126.5), control2: CGPoint(x: 55.0, y: 139.5))
+            }
+            shinL.stroke(shinLOut, with: .color(lineWhite), style: stroke20)
+            shinL.stroke(shinLIn, with: .color(lineSoft), style: stroke18)
+            let heelL = Path { path in
+                path.move(to: CGPoint(x: 47.4, y: 152.2)); path.addLine(to: CGPoint(x: 54.2, y: 152.2))
+                path.addLine(to: CGPoint(x: 52.6, y: 161.4))
+                path.addCurve(to: CGPoint(x: 48.6, y: 161.2), control1: CGPoint(x: 51.4, y: 162.8), control2: CGPoint(x: 49.4, y: 162.6))
+                path.closeSubpath()
+            }
+            shinL.fill(heelL, with: .color(darkFill))
+            shinL.stroke(heelL, with: .color(lineWhite), style: StrokeStyle(lineWidth: 1.45, lineJoin: .round))
+            let spikeL = Path { path in
+                path.move(to: CGPoint(x: 52.8, y: 152.6)); path.addLine(to: CGPoint(x: 55.4, y: 157.8))
+            }
+            shinL.stroke(spikeL, with: .color(vfPink), style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
+
+            // Right Leg (connected hip -> thigh -> knee -> shin + stiletto heel)
+            var legR = ch
+            legR.translateBy(x: 71, y: 88)
+            legR.rotate(by: .degrees(thighDegR))
+            legR.translateBy(x: -71, y: -88)
+            let thighRFill = Path { path in
+                path.move(to: CGPoint(x: 81.8, y: 87.0))
+                path.addCurve(to: CGPoint(x: 75.4, y: 114.5), control1: CGPoint(x: 82.0, y: 96.8), control2: CGPoint(x: 78.8, y: 106.2))
+                path.addLine(to: CGPoint(x: 64.6, y: 114.5))
+                path.addCurve(to: CGPoint(x: 61.8, y: 91.0), control1: CGPoint(x: 64.4, y: 107.6), control2: CGPoint(x: 63.6, y: 99.6))
+                path.addQuadCurve(to: CGPoint(x: 81.8, y: 87.0), control: CGPoint(x: 72.0, y: 82.0))
+                path.closeSubpath()
+            }
+            legR.fill(thighRFill, with: .color(darkFill))
+            let thighROut = Path { path in
+                path.move(to: CGPoint(x: 81.8, y: 87.0))
+                path.addCurve(to: CGPoint(x: 75.4, y: 114.2), control1: CGPoint(x: 82.0, y: 96.8), control2: CGPoint(x: 78.8, y: 106.2))
+            }
+            let thighRIn = Path { path in
+                path.move(to: CGPoint(x: 61.8, y: 91.0))
+                path.addCurve(to: CGPoint(x: 64.6, y: 114.2), control1: CGPoint(x: 63.6, y: 99.6), control2: CGPoint(x: 64.4, y: 107.6))
+            }
+            legR.stroke(thighROut, with: .color(lineWhite), style: stroke20)
+            legR.stroke(thighRIn, with: .color(lineSoft), style: stroke18)
+            legR.fill(Path(ellipseIn: CGRect(x: 64.7, y: 108.7, width: 10.6, height: 10.6)), with: .color(darkFill))
+
+            var shinR = legR
+            shinR.translateBy(x: 70, y: 114)
+            shinR.rotate(by: .degrees(shinDegR))
+            shinR.translateBy(x: -70, y: -114)
+            let shinRFill = Path { path in
+                path.move(to: CGPoint(x: 75.4, y: 113.5))
+                path.addCurve(to: CGPoint(x: 71.8, y: 152.2), control1: CGPoint(x: 75.4, y: 126.5), control2: CGPoint(x: 73.8, y: 139.5))
+                path.addLine(to: CGPoint(x: 66.4, y: 152.2))
+                path.addCurve(to: CGPoint(x: 64.6, y: 113.5), control1: CGPoint(x: 65.0, y: 139.5), control2: CGPoint(x: 64.0, y: 126.5))
+                path.closeSubpath()
+            }
+            shinR.fill(shinRFill, with: .color(darkFill))
+            let shinROut = Path { path in
+                path.move(to: CGPoint(x: 75.4, y: 113.5))
+                path.addCurve(to: CGPoint(x: 71.8, y: 152.2), control1: CGPoint(x: 75.4, y: 126.5), control2: CGPoint(x: 73.8, y: 139.5))
+            }
+            let shinRIn = Path { path in
+                path.move(to: CGPoint(x: 64.6, y: 113.5))
+                path.addCurve(to: CGPoint(x: 66.4, y: 152.2), control1: CGPoint(x: 64.0, y: 126.5), control2: CGPoint(x: 65.0, y: 139.5))
+            }
+            shinR.stroke(shinROut, with: .color(lineWhite), style: stroke20)
+            shinR.stroke(shinRIn, with: .color(lineSoft), style: stroke18)
+            let heelR = Path { path in
+                path.move(to: CGPoint(x: 65.8, y: 152.2)); path.addLine(to: CGPoint(x: 72.6, y: 152.2))
+                path.addLine(to: CGPoint(x: 71.4, y: 161.2))
+                path.addCurve(to: CGPoint(x: 67.4, y: 161.4), control1: CGPoint(x: 70.6, y: 162.6), control2: CGPoint(x: 68.6, y: 162.8))
+                path.closeSubpath()
+            }
+            shinR.fill(heelR, with: .color(darkFill))
+            shinR.stroke(heelR, with: .color(lineWhite), style: StrokeStyle(lineWidth: 1.45, lineJoin: .round))
+            let spikeR = Path { path in
+                path.move(to: CGPoint(x: 67.2, y: 152.6)); path.addLine(to: CGPoint(x: 64.6, y: 157.8))
+            }
+            shinR.stroke(spikeR, with: .color(vfPink), style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
+
+            // Curvy waist, hips, bust (with subtle stop jiggle), pelvic contour & rappel waist harness
+            let torsoCurves = Path { path in
+                path.move(to: CGPoint(x: 48.2, y: 57.8))
+                path.addCurve(to: CGPoint(x: 50.2, y: 68.2), control1: CGPoint(x: 49.4, y: 61.5), control2: CGPoint(x: 50.4, y: 65.2))
+                path.addCurve(to: CGPoint(x: 38.2, y: 87.2), control1: CGPoint(x: 45.0, y: 74.0), control2: CGPoint(x: 37.8, y: 79.6))
+                path.move(to: CGPoint(x: 71.8, y: 57.8))
+                path.addCurve(to: CGPoint(x: 69.8, y: 68.2), control1: CGPoint(x: 70.6, y: 61.5), control2: CGPoint(x: 69.6, y: 65.2))
+                path.addCurve(to: CGPoint(x: 81.8, y: 87.2), control1: CGPoint(x: 75.0, y: 74.0), control2: CGPoint(x: 82.2, y: 79.6))
+            }
+            ch.stroke(torsoCurves, with: .color(lineWhite), style: stroke20)
+
+            var bst = ch
+            bst.translateBy(x: 60, y: 52 + CGFloat(bustJiggleY))
+            bst.scaleBy(x: 1.0, y: CGFloat(bustScaleY))
+            bst.translateBy(x: -60, y: -52)
+            let bustPath = Path { path in
+                path.move(to: CGPoint(x: 45.8, y: 42.2))
+                path.addCurve(to: CGPoint(x: 59.0, y: 52.6), control1: CGPoint(x: 38.2, y: 54.8), control2: CGPoint(x: 50.6, y: 63.8))
+                path.move(to: CGPoint(x: 74.2, y: 42.2))
+                path.addCurve(to: CGPoint(x: 61.0, y: 52.6), control1: CGPoint(x: 81.8, y: 54.8), control2: CGPoint(x: 69.4, y: 63.8))
+            }
+            bst.fill(bustPath, with: .color(darkFill.opacity(0.92)))
+            bst.stroke(bustPath, with: .color(lineWhite), style: stroke20)
+            bst.fill(Path(ellipseIn: CGRect(x: 46.8, y: 52.0, width: 4.0, height: 4.0)), with: .color(vfPink))
+            bst.fill(Path(ellipseIn: CGRect(x: 69.2, y: 52.0, width: 4.0, height: 4.0)), with: .color(vfPink))
+
+            ch.fill(Path(ellipseIn: CGRect(x: 58.85, y: 69.65, width: 2.3, height: 2.3)), with: .color(lineWhite))
+            let hipCrease = Path { path in
+                path.move(to: CGPoint(x: 50.4, y: 78.8))
+                path.addCurve(to: CGPoint(x: 58.2, y: 91.0), control1: CGPoint(x: 53.2, y: 83.0), control2: CGPoint(x: 55.6, y: 87.0))
+                path.move(to: CGPoint(x: 69.6, y: 78.8))
+                path.addCurve(to: CGPoint(x: 61.8, y: 91.0), control1: CGPoint(x: 66.8, y: 83.0), control2: CGPoint(x: 64.4, y: 87.0))
+            }
+            ch.stroke(hipCrease, with: .color(linePelvis), style: stroke18)
+            let groinSlit = Path { path in
+                path.move(to: CGPoint(x: 60.0, y: 86.6)); path.addLine(to: CGPoint(x: 60.0, y: 91.4))
+            }
+            ch.stroke(groinSlit, with: .color(vfPink), style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
+            let groinBottom = Path { path in
+                path.move(to: CGPoint(x: 58.2, y: 91.0)); path.addQuadCurve(to: CGPoint(x: 61.8, y: 91.0), control: CGPoint(x: 60.0, y: 92.8))
+            }
+            ch.stroke(groinBottom, with: .color(lineSoft), style: stroke18)
+
+            // Tactical waist rappel harness + metallic anchor buckle at (60, 82)
+            let harnessPath = Path { path in
+                path.move(to: CGPoint(x: 47.6, y: 72.4)); path.addQuadCurve(to: CGPoint(x: 72.4, y: 72.4), control: CGPoint(x: 60.0, y: 75.8))
+                path.move(to: CGPoint(x: 54.8, y: 74.2)); path.addLine(to: CGPoint(x: 60.0, y: 82.0)); path.addLine(to: CGPoint(x: 65.2, y: 74.2))
+            }
+            ch.stroke(harnessPath, with: .color(Color(red: 28.0 / 255.0, green: 26.0 / 255.0, blue: 38.0 / 255.0)), style: StrokeStyle(lineWidth: 3.2, lineCap: .round, lineJoin: .round))
+            ch.stroke(harnessPath, with: .color(vfPink), style: StrokeStyle(lineWidth: 1.1, lineCap: .round, lineJoin: .round))
+            ch.fill(Path(ellipseIn: CGRect(x: 57.3, y: 79.3, width: 5.4, height: 5.4)), with: .color(Color(red: 24.0 / 255.0, green: 22.0 / 255.0, blue: 34.0 / 255.0)))
+            ch.stroke(Path(ellipseIn: CGRect(x: 57.3, y: 79.3, width: 5.4, height: 5.4)), with: .color(vfPink), lineWidth: 1.3)
+
+            // Opaque crimson sleeveless high-slit dress (peels smoothly upward off body under gravity at 1.4s..2.6s)
+            if normDressAlpha > 0.02 {
+                var nd = ch
+                nd.translateBy(x: 60, y: 36 + CGFloat(normDressLiftY))
+                nd.scaleBy(x: 1.0, y: CGFloat(max(0.06, normDressScaleY)))
+                nd.translateBy(x: -60, y: -36)
+                let straps = Path { path in
+                    path.move(to: CGPoint(x: 50.0, y: 34.4)); path.addLine(to: CGPoint(x: 47.4, y: 42.0))
+                    path.move(to: CGPoint(x: 70.0, y: 34.4)); path.addLine(to: CGPoint(x: 72.6, y: 42.0))
+                }
+                nd.stroke(straps, with: .color(vfPink.opacity(normDressAlpha)), style: StrokeStyle(lineWidth: 1.65, lineCap: .round))
+                let normDress = Path { path in
+                    path.move(to: CGPoint(x: 45.2, y: 41.8))
+                    path.addQuadCurve(to: CGPoint(x: 60.0, y: 44.2), control: CGPoint(x: 52.5, y: 46.8))
+                    path.addQuadCurve(to: CGPoint(x: 74.8, y: 41.8), control: CGPoint(x: 67.5, y: 46.8))
+                    path.addCurve(to: CGPoint(x: 72.8, y: 59.6), control1: CGPoint(x: 78.6, y: 48.2), control2: CGPoint(x: 78.0, y: 55.6))
+                    path.addCurve(to: CGPoint(x: 70.6, y: 68.4), control1: CGPoint(x: 71.2, y: 62.6), control2: CGPoint(x: 70.4, y: 65.8))
+                    path.addCurve(to: CGPoint(x: 83.4, y: 89.2), control1: CGPoint(x: 76.6, y: 74.8), control2: CGPoint(x: 83.2, y: 81.2))
+                    path.addCurve(to: CGPoint(x: 85.4, y: 114.2), control1: CGPoint(x: 83.6, y: 97.4), control2: CGPoint(x: 84.8, y: 106.2))
+                    path.addQuadCurve(to: CGPoint(x: 60.0, y: 115.2), control: CGPoint(x: 73.0, y: 117.2))
+                    path.addLine(to: CGPoint(x: 47.2, y: 115.6))
+                    path.addLine(to: CGPoint(x: 44.4, y: 91.4))
+                    path.addLine(to: CGPoint(x: 41.2, y: 113.4))
+                    path.addLine(to: CGPoint(x: 34.8, y: 112.0))
+                    path.addCurve(to: CGPoint(x: 36.6, y: 88.8), control1: CGPoint(x: 35.6, y: 104.0), control2: CGPoint(x: 36.4, y: 96.4))
+                    path.addCurve(to: CGPoint(x: 49.4, y: 68.4), control1: CGPoint(x: 36.8, y: 80.6), control2: CGPoint(x: 43.4, y: 74.6))
+                    path.addCurve(to: CGPoint(x: 47.2, y: 59.6), control1: CGPoint(x: 49.6, y: 65.8), control2: CGPoint(x: 48.8, y: 62.6))
+                    path.addCurve(to: CGPoint(x: 45.2, y: 41.8), control1: CGPoint(x: 42.0, y: 55.6), control2: CGPoint(x: 41.4, y: 48.2))
+                    path.closeSubpath()
+                }
+                nd.fill(normDress, with: .color(dressCrimson.opacity(normDressAlpha)))
+                nd.stroke(normDress, with: .color(vfPink.opacity(normDressAlpha)), style: stroke18)
+                let brocadeLines = Path { path in
+                    path.move(to: CGPoint(x: 49.6, y: 68.4)); path.addQuadCurve(to: CGPoint(x: 70.4, y: 68.4), control: CGPoint(x: 60.0, y: 71.2))
+                    path.move(to: CGPoint(x: 47.2, y: 82.0)); path.addQuadCurve(to: CGPoint(x: 75.6, y: 81.8), control: CGPoint(x: 61.5, y: 85.4))
+                    path.move(to: CGPoint(x: 48.8, y: 97.6)); path.addQuadCurve(to: CGPoint(x: 81.0, y: 97.0), control: CGPoint(x: 64.0, y: 101.0))
+                }
+                nd.stroke(brocadeLines, with: .color(brocadeTint.opacity(0.42 * normDressAlpha)), lineWidth: 1.05)
+            }
+
+            // Opaque flipped red dress draping downward past her shoulders/head while inverted
+            if invDressAlpha > 0.02 {
+                var id = ch
+                id.translateBy(x: 60, y: 35)
+                id.rotate(by: .degrees(invDressSwayDeg))
+                id.scaleBy(x: 1.0, y: CGFloat(invDressScaleY))
+                id.translateBy(x: -60, y: -35)
+                let invDress = Path { path in
+                    path.move(to: CGPoint(x: 43.8, y: 37.8))
+                    path.addQuadCurve(to: CGPoint(x: 76.2, y: 37.8), control: CGPoint(x: 60.0, y: 40.6))
+                    path.addCurve(to: CGPoint(x: 88.2, y: -16.8), control1: CGPoint(x: 81.6, y: 24.4), control2: CGPoint(x: 86.2, y: 6.8))
+                    path.addQuadCurve(to: CGPoint(x: 64.4, y: -18.2), control: CGPoint(x: 74.8, y: -11.4))
+                    path.addQuadCurve(to: CGPoint(x: 45.2, y: -17.6), control: CGPoint(x: 55.8, y: -10.8))
+                    path.addQuadCurve(to: CGPoint(x: 31.8, y: -16.8), control: CGPoint(x: 38.4, y: -13.0))
+                    path.addCurve(to: CGPoint(x: 43.8, y: 37.8), control1: CGPoint(x: 33.8, y: 6.8), control2: CGPoint(x: 38.4, y: 24.4))
+                    path.closeSubpath()
+                }
+                id.fill(invDress, with: .color(dressCrimson.opacity(invDressAlpha)))
+                id.stroke(invDress, with: .color(vfPink.opacity(invDressAlpha)), style: stroke18)
+                let invFolds = Path { path in
+                    path.move(to: CGPoint(x: 45.0, y: 32.0)); path.addQuadCurve(to: CGPoint(x: 75.0, y: 32.0), control: CGPoint(x: 60.0, y: 34.4))
+                    path.move(to: CGPoint(x: 41.2, y: 16.4)); path.addQuadCurve(to: CGPoint(x: 78.8, y: 16.4), control: CGPoint(x: 60.0, y: 19.8))
+                    path.move(to: CGPoint(x: 36.8, y: -1.4)); path.addQuadCurve(to: CGPoint(x: 83.2, y: -1.4), control: CGPoint(x: 60.0, y: 3.0))
+                }
+                id.stroke(invFolds, with: .color(brocadeTint.opacity(0.44 * invDressAlpha)), lineWidth: 1.05)
+            }
+
+            // Faceless sleek rim-lit Ada head & side-parted bob bangs
+            let headSil = Path { path in
+                path.move(to: CGPoint(x: 52.4, y: 21.8))
+                path.addCurve(to: CGPoint(x: 67.6, y: 21.8), control1: CGPoint(x: 52.4, y: 15.8), control2: CGPoint(x: 67.6, y: 15.8))
+                path.addCurve(to: CGPoint(x: 60.0, y: 32.4), control1: CGPoint(x: 67.6, y: 27.2), control2: CGPoint(x: 63.8, y: 32.0))
+                path.addCurve(to: CGPoint(x: 52.4, y: 21.8), control1: CGPoint(x: 56.2, y: 32.0), control2: CGPoint(x: 52.4, y: 27.2))
+                path.closeSubpath()
+            }
+            ch.fill(headSil, with: .color(darkFill))
+            ch.stroke(headSil, with: .color(Color.white.opacity(0.62)), lineWidth: 1.2)
+            let sideBangs = Path { path in
+                path.move(to: CGPoint(x: 51.2, y: 21.6))
+                path.addCurve(to: CGPoint(x: 68.8, y: 21.6), control1: CGPoint(x: 52.2, y: 13.8), control2: CGPoint(x: 67.8, y: 13.8))
+                path.addCurve(to: CGPoint(x: 59.0, y: 22.8), control1: CGPoint(x: 66.2, y: 19.6), control2: CGPoint(x: 62.4, y: 19.0))
+                path.addCurve(to: CGPoint(x: 51.2, y: 21.6), control1: CGPoint(x: 55.6, y: 20.6), control2: CGPoint(x: 53.2, y: 20.8))
+                path.closeSubpath()
+            }
+            ch.fill(sideBangs, with: .color(hairDark))
+            let collarBand = Path { path in
+                path.move(to: CGPoint(x: 54.2, y: 31.6)); path.addQuadCurve(to: CGPoint(x: 65.8, y: 31.6), control: CGPoint(x: 60.0, y: 33.4))
+            }
+            ch.stroke(collarBand, with: .color(vfPink), style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
+        }
+        .opacity(loopFade)
+        .frame(width: 320, height: 320)
+        .clipped()
+    }
     private func minaUltimateSnagScene(t: Double) -> some View {
         let p = (t / 7.2).truncatingRemainder(dividingBy: 1.0)
         func smooth(_ x: Double) -> Double {
@@ -18705,6 +19314,7 @@ private struct PantsPullLoadingView: View {
         case blindfoldWaddle = 69
         case classroomAnkleSquats = 70
         case minaUltimateSnag = 71
+        case adaRappelInvert = 72
 
         var isAirplaneVariant: Bool {
             switch self {
@@ -18716,7 +19326,7 @@ private struct PantsPullLoadingView: View {
         }
         var isAnklePoolStandout: Bool {
             switch self {
-            case .elevatorReveal, .treadmillShuffle, .waitressTray, .cartPush, .afroHoldup, .afroTwerk, .streetDressTie, .blindfoldWaddle, .classroomAnkleSquats, .minaUltimateSnag:
+            case .elevatorReveal, .treadmillShuffle, .waitressTray, .cartPush, .afroHoldup, .afroTwerk, .streetDressTie, .blindfoldWaddle, .classroomAnkleSquats, .minaUltimateSnag, .adaRappelInvert:
                 return true
             default:
                 return false
@@ -18725,7 +19335,7 @@ private struct PantsPullLoadingView: View {
         var isMainAnimation: Bool {
             switch self {
             case .airplane, .airplaneCropTop, .airplaneSweater, .airplaneTShirt, .airplaneBra,
-                 .lockerHallway, .treadmillShuffle, .waitressTray, .afroHoldup, .afroTwerk, .streetDressTie, .blindfoldWaddle, .classroomAnkleSquats, .minaUltimateSnag:
+                 .lockerHallway, .treadmillShuffle, .waitressTray, .afroHoldup, .afroTwerk, .streetDressTie, .blindfoldWaddle, .classroomAnkleSquats, .minaUltimateSnag, .adaRappelInvert:
                 return true
             default:
                 return false
@@ -18756,7 +19366,7 @@ private struct PantsPullLoadingView: View {
         static let mainFullBleedVariants: [LoadingVariant] = [
             .airplane, .airplaneCropTop, .airplaneSweater, .airplaneTShirt, .airplaneBra,
             .lockerHallway, .treadmillShuffle, .waitressTray,
-            .afroHoldup, .afroTwerk, .streetDressTie, .blindfoldWaddle, .classroomAnkleSquats, .minaUltimateSnag
+            .afroHoldup, .afroTwerk, .streetDressTie, .blindfoldWaddle, .classroomAnkleSquats, .minaUltimateSnag, .adaRappelInvert
         ]
         static func nextMainForVideoBuffer() -> LoadingVariant {
             let defaults = UserDefaults.standard
@@ -18781,7 +19391,7 @@ private struct PantsPullLoadingView: View {
             case .panties, .bra, .dress, .towel, .dressHead, .bikini, .stageDangle, .airplane,
                  .airplaneCropTop, .airplaneSweater, .airplaneTShirt, .airplaneBra,
                  .lockerHallway, .elevatorReveal, .treadmillShuffle, .waitressTray, .cartPush,
-                 .afroHoldup, .afroTwerk, .streetDressTie, .blindfoldWaddle, .classroomAnkleSquats, .minaUltimateSnag:
+                 .afroHoldup, .afroTwerk, .streetDressTie, .blindfoldWaddle, .classroomAnkleSquats, .minaUltimateSnag, .adaRappelInvert:
                 return "Original"
             case .halterTop, .tubeTop, .hoodieUnzip, .curtainYank, .overallsUnclip,
                  .pantiesSidePull, .corsetBurst, .shirtRip, .pastiesPeel, .garterPeel,
@@ -18831,6 +19441,7 @@ private struct PantsPullLoadingView: View {
             case .blindfoldWaddle: return "Blindfold Shiesty Waddle"
             case .classroomAnkleSquats: return "Classroom Ankle Squats"
             case .minaUltimateSnag: return "Mina Ha Ultimate Tree Snag"
+            case .adaRappelInvert: return "Ada Wong — Inverted Rappel"
             case .airplaneCropTop: return "Airplane Challenge — Crop Top"
             case .airplaneSweater: return "Airplane Challenge — Sweater"
             case .airplaneTShirt: return "Airplane Challenge — T-Shirt"
@@ -20125,7 +20736,7 @@ private struct PantsPullLoadingView: View {
             AirplaneChallengeSceneView(variant: v, pink: pink)
         } else if v == .lockerHallway {
             LockerHallwaySceneView(pulled: pulled, pink: pink)
-        } else if v == .treadmillShuffle || v == .waitressTray || v == .afroHoldup || v == .afroTwerk || v == .streetDressTie || v == .blindfoldWaddle || v == .classroomAnkleSquats || v == .minaUltimateSnag {
+        } else if v == .treadmillShuffle || v == .waitressTray || v == .afroHoldup || v == .afroTwerk || v == .streetDressTie || v == .blindfoldWaddle || v == .classroomAnkleSquats || v == .minaUltimateSnag || v == .adaRappelInvert {
             AnklePoolStandoutSceneView(variant: v, pink: pink)
         } else {
             EmptyView()
