@@ -17260,18 +17260,13 @@ private struct AnklePoolStandoutSceneView: View {
         let yankFxAlpha = (p >= 0.385 && p <= 0.465) ? sin(((p - 0.385) / 0.08) * Double.pi) : 0.0
         let yankFxY = lerp(14.0, -32.0, max(0.0, min(1.0, (p - 0.385) / 0.08)))
 
-        // Bunched dress pinned at collarbone/neck (43%..94%)
+        // Bunched dress & trapped T-shape arms stay active from snag all the way through the dangle (42%..94%)
         let bunchedIn = smooth((p - 0.428) / 0.018)
         let bunchedOut = p > 0.94 ? (1.0 - smooth((p - 0.94) / 0.025)) : 1.0
         let bunchedAlpha = p >= 0.428 ? (bunchedIn * bunchedOut) : 0.0
-
-        // Arm states: Ult (0..42%) -> T-Shape Yank Jolt (42%..51.5%) -> Desperate Covering (51%..94%)
-        let ultArmsAlpha = p < 0.418 ? 1.0 : (p < 0.435 ? (1.0 - (p - 0.418) / 0.017) : (p > 0.955 ? smooth((p - 0.955) / 0.025) : 0.0))
-        let tPoseIn = smooth((p - 0.418) / 0.02)
-        let tPoseOut = 1.0 - smooth((p - 0.495) / 0.027)
-        let tPoseAlpha = (p >= 0.418 && p <= 0.525) ? (tPoseIn * tPoseOut) : 0.0
-        let coverIn = smooth((p - 0.505) / 0.024)
-        let coverAlpha = p >= 0.505 ? (coverIn * bunchedOut) : 0.0
+        let trappedIn = smooth((p - 0.418) / 0.018)
+        let trappedArmsAlpha = p >= 0.418 ? (trappedIn * bunchedOut) : 0.0
+        let ultArmsAlpha = 1.0 - trappedArmsAlpha
         let armUltRDeg = p < 0.28 ? -8.0 : lerp(-8.0, -58.0, smooth((p - 0.28) / 0.14))
 
         // Exact dynamic local-Y of the branch hook (166, 64)
@@ -17305,20 +17300,29 @@ private struct AnklePoolStandoutSceneView: View {
             umbAlpha = p > 0.96 ? smooth((p - 0.96) / 0.03) : 0.0
         }
 
-        // Frantic squirming + desperate covering tremble
-        let squirmTime = max(0.0, p - 0.51)
-        let squirmWave = sin(squirmTime * 52.0)
-        let squirmDeg = coverAlpha * squirmWave * 4.4
-        let squirmX = coverAlpha * squirmWave * 1.7
-        let coverShakeX = coverAlpha * sin(squirmTime * 68.0) * 1.6
-        let coverShakeY = coverAlpha * cos(squirmTime * 68.0) * 1.3
-        let coverShakeDeg = coverAlpha * sin(squirmTime * 68.0) * 2.2
+        // Frantic squirming + desperately straining trapped T-arms inward/downward trying to cover
+        let squirmTime = max(0.0, p - 0.50)
+        let squirmActive = p >= 0.50 ? (smooth((p - 0.50) / 0.035) * bunchedOut) : 0.0
+        let squirmWave = sin(squirmTime * 54.0)
+        let squirmDeg = squirmActive * squirmWave * 4.6
+        let squirmX = squirmActive * squirmWave * 1.8
+
+        // Repeated desperate tug downward/inward against the bunched dress cuffs (snapping back up into the T)
+        let strainPulse = squirmActive * pow(0.5 + 0.5 * sin(squirmTime * 64.0), 1.6)
+        let tArmStrainDeg: Double
+        if p < 0.50 {
+            tArmStrainDeg = -8.0 * smooth((p - 0.42) / 0.04) * (1.0 - smooth((p - 0.47) / 0.03))
+        } else {
+            tArmStrainDeg = -1.5 + 15.5 * strainPulse
+        }
+        let bunchedTugY = -2.0 * (1.0 - squirmActive) * bunchedAlpha + (-0.6 + 1.9 * strainPulse) * squirmActive
+        let bunchedScaleX = 1.0 - 0.035 * strainPulse
 
         // Embarrassment cues + ground shadow
         let shyBlend = p < 0.445 ? 0.0 : (p > 0.94 ? (1.0 - smooth((p - 0.94) / 0.025)) : smooth((p - 0.445) / 0.035))
         let blushPulse = shyBlend * (0.86 + 0.14 * sin(postCatch * 22.0))
         let headShyDeg = p < 0.42 ? 0.0 : (p < 0.50 ? lerp(0.0, -5.0, smooth((p - 0.42) / 0.05)) : (shyBlend * (9.2 + sin(squirmTime * 38.0) * 2.8)))
-        let headShyY = p < 0.50 ? (-1.4 * tPoseAlpha) : (1.7 * shyBlend)
+        let headShyY = p < 0.50 ? (-1.4 * trappedArmsAlpha) : (1.7 * shyBlend)
         let sweatCycle = postCatch > 0.01 ? ((postCatch * 4.4).truncatingRemainder(dividingBy: 1.0)) : 0.0
         let sweatAlpha = shyBlend * (sweatCycle < 0.15 ? (sweatCycle / 0.15) : (sweatCycle > 0.80 ? ((1.0 - sweatCycle) / 0.20) : 1.0))
         let sweatDropY = -2.0 + sweatCycle * 6.5
@@ -17326,7 +17330,7 @@ private struct AnklePoolStandoutSceneView: View {
         let shadowAlpha = p < 0.38 ? 0.0 : (p < 0.47 ? smooth((p - 0.38) / 0.09) * 0.46 : (p > 0.94 ? (1.0 - smooth((p - 0.94) / 0.03)) * 0.46 : 0.46))
         let shadowOffX = -swayDeg * 1.85
 
-        // Shyly clamped & kicking legs
+        // Shyly clamped & kicking legs trying to hide herself
         let legKickL: Double
         let legKickR: Double
         if p < 0.28 {
@@ -17337,11 +17341,11 @@ private struct AnklePoolStandoutSceneView: View {
             legKickR = -sin(fu * 13.0) * 18.0
         } else if p < 0.53 {
             let u = smooth((p - 0.475) / 0.055)
-            legKickL = lerp(14.0, -18.0, u)
-            legKickR = lerp(-14.0, 18.0, u)
+            legKickL = lerp(14.0, -19.0, u)
+            legKickR = lerp(-14.0, 19.0, u)
         } else {
-            legKickL = -14.5 - sin(squirmTime * 54.0) * 6.5
-            legKickR = 14.5 + sin(squirmTime * 54.0) * 6.5
+            legKickL = -15.5 - sin(squirmTime * 54.0) * 6.5
+            legKickR = 15.5 + sin(squirmTime * 54.0) * 6.5
         }
 
         // Crowd laughing bounce & staggered camera flash bursts
@@ -17541,7 +17545,7 @@ private struct AnklePoolStandoutSceneView: View {
             sq.rotate(by: .degrees(squirmDeg))
             sq.translateBy(x: -60, y: -62)
 
-            // Arm state 1: Mary Poppins overhead left arm + right pistol arm
+            // Arm state 1: Mary Poppins overhead left arm + right pistol arm (Ult & Fall)
             if ultArmsAlpha > 0.02 {
                 let armLUp = Path { path in
                     path.move(to: CGPoint(x: 56.8, y: 31.6))
@@ -17575,28 +17579,37 @@ private struct AnklePoolStandoutSceneView: View {
                 armR.stroke(pistol, with: .color(vfPink.opacity(0.85 * ultArmsAlpha)), style: StrokeStyle(lineWidth: 1.2, lineJoin: .round))
             }
 
-            // Arm state 2: T-shape jolt right as the dress gets yanked up
-            if tPoseAlpha > 0.02 {
-                var tp = sq
-                tp.translateBy(x: 0, y: CGFloat(-2.2 * tPoseAlpha))
+            // Arm state 2: Arms STAY TRAPPED in the T-shape while desperately straining downward/inward to cover
+            if trappedArmsAlpha > 0.02 {
+                var tl = sq
+                tl.translateBy(x: 46, y: 35)
+                tl.rotate(by: .degrees(-tArmStrainDeg))
+                tl.translateBy(x: -46, y: -35)
                 let tArmL = Path { path in
                     path.move(to: CGPoint(x: 56.6, y: 31.8))
                     path.addCurve(to: CGPoint(x: 44.2, y: 34.0), control1: CGPoint(x: 52.8, y: 34.0), control2: CGPoint(x: 48.6, y: 34.4))
-                    path.addCurve(to: CGPoint(x: 14.8, y: 26.8), control1: CGPoint(x: 34.4, y: 32.4), control2: CGPoint(x: 23.8, y: 29.8))
-                    path.addCurve(to: CGPoint(x: 14.4, y: 31.2), control1: CGPoint(x: 12.0, y: 26.2), control2: CGPoint(x: 11.4, y: 30.2))
-                    path.addCurve(to: CGPoint(x: 45.6, y: 39.8), control1: CGPoint(x: 24.2, y: 34.4), control2: CGPoint(x: 35.0, y: 37.4))
+                    path.addCurve(to: CGPoint(x: 17.6, y: 30.8), control1: CGPoint(x: 35.2, y: 32.8), control2: CGPoint(x: 25.6, y: 31.4))
+                    path.addCurve(to: CGPoint(x: 18.8, y: 39.2), control1: CGPoint(x: 15.2, y: 32.6), control2: CGPoint(x: 15.6, y: 37.8))
+                    path.addCurve(to: CGPoint(x: 20.8, y: 35.8), control1: CGPoint(x: 21.2, y: 39.8), control2: CGPoint(x: 22.8, y: 37.6))
+                    path.addCurve(to: CGPoint(x: 45.6, y: 39.8), control1: CGPoint(x: 27.8, y: 36.6), control2: CGPoint(x: 36.6, y: 38.2))
                 }
+                tl.fill(tArmL, with: .color(darkFill.opacity(0.95 * trappedArmsAlpha)))
+                tl.stroke(tArmL, with: .color(lineWhite.opacity(trappedArmsAlpha)), style: stroke20)
+
+                var tr = sq
+                tr.translateBy(x: 74, y: 35)
+                tr.rotate(by: .degrees(tArmStrainDeg))
+                tr.translateBy(x: -74, y: -35)
                 let tArmR = Path { path in
                     path.move(to: CGPoint(x: 63.4, y: 31.8))
                     path.addCurve(to: CGPoint(x: 75.8, y: 34.0), control1: CGPoint(x: 67.2, y: 34.0), control2: CGPoint(x: 71.4, y: 34.4))
-                    path.addCurve(to: CGPoint(x: 105.2, y: 26.8), control1: CGPoint(x: 85.6, y: 32.4), control2: CGPoint(x: 96.2, y: 29.8))
-                    path.addCurve(to: CGPoint(x: 105.6, y: 31.2), control1: CGPoint(x: 108.0, y: 26.2), control2: CGPoint(x: 108.6, y: 30.2))
-                    path.addCurve(to: CGPoint(x: 74.4, y: 39.8), control1: CGPoint(x: 95.8, y: 34.4), control2: CGPoint(x: 85.0, y: 37.4))
+                    path.addCurve(to: CGPoint(x: 102.4, y: 30.8), control1: CGPoint(x: 84.8, y: 32.8), control2: CGPoint(x: 94.4, y: 31.4))
+                    path.addCurve(to: CGPoint(x: 101.2, y: 39.2), control1: CGPoint(x: 104.8, y: 32.6), control2: CGPoint(x: 104.4, y: 37.8))
+                    path.addCurve(to: CGPoint(x: 99.2, y: 35.8), control1: CGPoint(x: 98.8, y: 39.8), control2: CGPoint(x: 97.2, y: 37.6))
+                    path.addCurve(to: CGPoint(x: 74.4, y: 39.8), control1: CGPoint(x: 92.2, y: 36.6), control2: CGPoint(x: 83.4, y: 38.2))
                 }
-                tp.fill(tArmL, with: .color(darkFill.opacity(0.95 * tPoseAlpha)))
-                tp.stroke(tArmL, with: .color(lineWhite.opacity(tPoseAlpha)), style: stroke20)
-                tp.fill(tArmR, with: .color(darkFill.opacity(0.95 * tPoseAlpha)))
-                tp.stroke(tArmR, with: .color(lineWhite.opacity(tPoseAlpha)), style: stroke20)
+                tr.fill(tArmR, with: .color(darkFill.opacity(0.95 * trappedArmsAlpha)))
+                tr.stroke(tArmR, with: .color(lineWhite.opacity(trappedArmsAlpha)), style: stroke20)
             }
 
             // Feminine nude linework body (bust + nipples, cinched waist, hips & groin)
@@ -17747,51 +17760,39 @@ private struct AnklePoolStandoutSceneView: View {
                 dr.stroke(wholeDress, with: .color(vfPink.opacity(wholeDressAlpha)), style: stroke18)
             }
 
-            // Opaque bunched dress yanked tightly up to her neck/shoulders
+            // Opaque bunched dress yanked up to her neck & binding her upper arms out in the T-shape
             if bunchedAlpha > 0.02 {
+                var bd = sq
+                bd.translateBy(x: 60, y: 35 + CGFloat(bunchedTugY))
+                bd.scaleBy(x: CGFloat(bunchedScaleX), y: 1.0)
+                bd.translateBy(x: -60, y: -35)
                 let trappedDress = Path { path in
-                    path.move(to: CGPoint(x: 37.0, y: 29.8))
-                    path.addQuadCurve(to: CGPoint(x: 54.6, y: 31.4), control: CGPoint(x: 48.5, y: 31.8))
+                    path.move(to: CGPoint(x: 27.5, y: 29.4))
+                    path.addQuadCurve(to: CGPoint(x: 54.6, y: 31.4), control: CGPoint(x: 44.0, y: 31.8))
                     path.addQuadCurve(to: CGPoint(x: 65.4, y: 31.4), control: CGPoint(x: 60.0, y: 33.8))
-                    path.addQuadCurve(to: CGPoint(x: 83.0, y: 29.8), control: CGPoint(x: 71.5, y: 31.8))
-                    path.addCurve(to: CGPoint(x: 80.8, y: 39.4), control1: CGPoint(x: 85.2, y: 33.2), control2: CGPoint(x: 84.4, y: 37.8))
-                    path.addQuadCurve(to: CGPoint(x: 60.0, y: 41.8), control: CGPoint(x: 71.0, y: 40.8))
-                    path.addQuadCurve(to: CGPoint(x: 39.2, y: 39.4), control: CGPoint(x: 49.0, y: 40.8))
-                    path.addCurve(to: CGPoint(x: 37.0, y: 29.8), control1: CGPoint(x: 34.8, y: 37.8), control2: CGPoint(x: 35.6, y: 33.2))
+                    path.addQuadCurve(to: CGPoint(x: 92.5, y: 29.4), control: CGPoint(x: 76.0, y: 31.8))
+                    path.addCurve(to: CGPoint(x: 89.8, y: 39.8), control1: CGPoint(x: 94.8, y: 33.0), control2: CGPoint(x: 93.8, y: 38.2))
+                    path.addQuadCurve(to: CGPoint(x: 60.0, y: 42.2), control: CGPoint(x: 75.5, y: 41.2))
+                    path.addQuadCurve(to: CGPoint(x: 30.2, y: 39.8), control: CGPoint(x: 44.5, y: 41.2))
+                    path.addCurve(to: CGPoint(x: 27.5, y: 29.4), control1: CGPoint(x: 25.2, y: 38.2), control2: CGPoint(x: 26.2, y: 33.0))
                     path.closeSubpath()
                 }
-                sq.fill(trappedDress, with: .color(dressFill.opacity(bunchedAlpha)))
-                sq.stroke(trappedDress, with: .color(vfPink.opacity(bunchedAlpha)), style: stroke18)
-            }
-
-            // Arm state 3: Desperately trying to cover tits (left arm) and groin (right arm) while trembling
-            if coverAlpha > 0.02 {
-                var cov = sq
-                cov.translateBy(x: 60 + CGFloat(coverShakeX), y: 64 + CGFloat(coverShakeY))
-                cov.rotate(by: .degrees(coverShakeDeg))
-                cov.translateBy(x: -60, y: -64)
-                let covArmL = Path { path in
-                    path.move(to: CGPoint(x: 56.6, y: 32.0))
-                    path.addCurve(to: CGPoint(x: 42.4, y: 38.4), control1: CGPoint(x: 52.4, y: 34.6), control2: CGPoint(x: 46.8, y: 35.6))
-                    path.addCurve(to: CGPoint(x: 42.6, y: 56.4), control1: CGPoint(x: 37.2, y: 44.2), control2: CGPoint(x: 37.0, y: 52.8))
-                    path.addCurve(to: CGPoint(x: 69.2, y: 55.6), control1: CGPoint(x: 50.4, y: 58.6), control2: CGPoint(x: 60.4, y: 58.2))
-                    path.addCurve(to: CGPoint(x: 68.0, y: 51.2), control1: CGPoint(x: 71.8, y: 54.4), control2: CGPoint(x: 71.2, y: 50.6))
-                    path.addCurve(to: CGPoint(x: 45.4, y: 51.4), control1: CGPoint(x: 60.2, y: 53.0), control2: CGPoint(x: 51.8, y: 53.2))
-                    path.addCurve(to: CGPoint(x: 47.4, y: 40.8), control1: CGPoint(x: 43.2, y: 49.0), control2: CGPoint(x: 44.2, y: 44.2))
+                bd.fill(trappedDress, with: .color(dressFill.opacity(bunchedAlpha)))
+                bd.stroke(trappedDress, with: .color(vfPink.opacity(bunchedAlpha)), style: stroke18)
+                let cuffs = Path { path in
+                    path.move(to: CGPoint(x: 35.5, y: 30.8)); path.addQuadCurve(to: CGPoint(x: 36.0, y: 40.0), control: CGPoint(x: 33.8, y: 35.4))
+                    path.move(to: CGPoint(x: 84.5, y: 30.8)); path.addQuadCurve(to: CGPoint(x: 84.0, y: 40.0), control: CGPoint(x: 86.2, y: 35.4))
                 }
-                let covArmR = Path { path in
-                    path.move(to: CGPoint(x: 63.4, y: 32.0))
-                    path.addCurve(to: CGPoint(x: 77.6, y: 39.0), control1: CGPoint(x: 67.6, y: 34.6), control2: CGPoint(x: 73.0, y: 35.8))
-                    path.addCurve(to: CGPoint(x: 78.4, y: 70.6), control1: CGPoint(x: 83.0, y: 47.6), control2: CGPoint(x: 83.2, y: 60.2))
-                    path.addCurve(to: CGPoint(x: 57.4, y: 88.2), control1: CGPoint(x: 73.8, y: 78.8), control2: CGPoint(x: 66.8, y: 84.8))
-                    path.addCurve(to: CGPoint(x: 56.2, y: 83.6), control1: CGPoint(x: 54.4, y: 89.0), control2: CGPoint(x: 53.6, y: 85.2))
-                    path.addCurve(to: CGPoint(x: 73.4, y: 67.4), control1: CGPoint(x: 63.8, y: 79.8), control2: CGPoint(x: 69.8, y: 74.4))
-                    path.addCurve(to: CGPoint(x: 72.4, y: 41.2), control1: CGPoint(x: 76.6, y: 59.6), control2: CGPoint(x: 76.2, y: 49.4))
+                bd.stroke(cuffs, with: .color(vfPink.opacity(bunchedAlpha)), style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
+                if strainPulse > 0.25 {
+                    let strainTicks = Path { path in
+                        path.move(to: CGPoint(x: 24, y: 41)); path.addLine(to: CGPoint(x: 20, y: 45))
+                        path.move(to: CGPoint(x: 28, y: 42)); path.addLine(to: CGPoint(x: 26, y: 47))
+                        path.move(to: CGPoint(x: 96, y: 41)); path.addLine(to: CGPoint(x: 100, y: 45))
+                        path.move(to: CGPoint(x: 92, y: 42)); path.addLine(to: CGPoint(x: 94, y: 47))
+                    }
+                    bd.stroke(strainTicks, with: .color(vfPink.opacity(strainPulse)), style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
                 }
-                cov.fill(covArmL, with: .color(darkFill.opacity(0.96 * coverAlpha)))
-                cov.stroke(covArmL, with: .color(Color.white.opacity(0.80 * coverAlpha)), style: stroke20)
-                cov.fill(covArmR, with: .color(darkFill.opacity(0.96 * coverAlpha)))
-                cov.stroke(covArmR, with: .color(Color.white.opacity(0.80 * coverAlpha)), style: stroke20)
             }
 
             // Faceless Mina Ha silhouette head (flared bob + VF-pink highlight + pendant + blush/sweat)
