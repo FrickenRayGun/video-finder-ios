@@ -17787,7 +17787,7 @@ private struct AnklePoolStandoutSceneView: View {
         let peakRelax = smooth((p - 0.17) / 0.07)
         let postCatch = max(0.0, p - 0.475)
         let damp = exp(-postCatch * 4.0)
-        let loopFade = p > 0.94 ? (1.0 - smooth((p - 0.94) / 0.05)) : (p < 0.03 ? smooth(p / 0.03) : 1.0)
+        let loopFade = p > 0.92 ? (1.0 - smooth((p - 0.92) / 0.035)) : (p < 0.035 ? smooth(p / 0.035) : 1.0)
 
         let rigX: Double
         let rigY: Double
@@ -17934,7 +17934,7 @@ private struct AnklePoolStandoutSceneView: View {
             umbAlpha = u > 0.65 ? max(0.0, 1.0 - (u - 0.65) / 0.35) : 1.0
         } else {
             umbX = 0.0; umbY = 0.0; umbDeg = -4.0
-            umbAlpha = p > 0.96 ? smooth((p - 0.96) / 0.03) : 0.0
+            umbAlpha = 0.0
         }
 
         // Frantic squirming + desperately straining trapped T-arms inward/downward
