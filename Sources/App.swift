@@ -17196,14 +17196,14 @@ private struct AnklePoolStandoutSceneView: View {
         } else if p < 0.395 {
             let u = (p - 0.29) / 0.105
             let e = u * u * (0.4 + 0.6 * u)
-            rigX = lerp(10.0, 3.0, e)
+            rigX = lerp(10.0, 0.0, e)
             rigY = lerp(-210.0, -129.0, e)
-            rigTilt = lerp(2.8, 8.2, e)
+            rigTilt = lerp(2.8, 4.0, e)
         } else if p < 0.435 {
             let u = (p - 0.395) / 0.04
-            rigX = lerp(3.0, 0.0, u)
+            rigX = 0.0
             rigY = lerp(-129.0, -56.0, u)
-            rigTilt = lerp(8.2, 4.2, u)
+            rigTilt = lerp(4.0, 2.0, u)
         } else if p < 0.475 {
             let u = (p - 0.435) / 0.04
             rigX = 0.0
@@ -17271,8 +17271,8 @@ private struct AnklePoolStandoutSceneView: View {
         let yankU = smooth((p - 0.388) / 0.048)
         let yankSnap = 1.0 - pow(1.0 - yankU, 2.6)
         let wholeDressScaleY = 1.0 - 0.88 * yankSnap
-        let wholeDressLiftY = -8.0 * yankSnap
-        let wholeDressSkewRad = -0.22 * yankSnap
+        let wholeDressLiftY = -5.0 * yankSnap
+        let wholeDressSkewRad = 0.0
         let wholeDressAlpha = p < 0.435 ? 1.0 : (p < 0.448 ? (1.0 - (p - 0.435) / 0.013) : (p > 0.955 ? smooth((p - 0.955) / 0.025) : 0.0))
         let yankFxAlpha = (p >= 0.385 && p <= 0.465) ? sin(((p - 0.385) / 0.08) * Double.pi) : 0.0
         let yankFxY = lerp(14.0, -32.0, max(0.0, min(1.0, (p - 0.385) / 0.08)))
@@ -17468,28 +17468,28 @@ private struct AnklePoolStandoutSceneView: View {
             }
             cam.stroke(fgTrees, with: .color(Color(red: 25.0 / 255.0, green: 18.0 / 255.0, blue: 36.0 / 255.0)), style: StrokeStyle(lineWidth: 17, lineCap: .round))
 
-            // Flexing gnarled snag branch with hook at (166, 64)
+            // Flexing gnarled snag branch with centered hook at (160, 64)
             var br = cam
             br.translateBy(x: 304, y: 96)
             br.rotate(by: .degrees(branchFlexDeg))
             br.translateBy(x: -304, y: -96)
             let branchPath = Path { path in
                 path.move(to: CGPoint(x: 304, y: 96))
-                path.addQuadCurve(to: CGPoint(x: 166, y: 64), control: CGPoint(x: 240, y: 78))
-                path.addQuadCurve(to: CGPoint(x: 98, y: 70), control: CGPoint(x: 134, y: 58))
+                path.addQuadCurve(to: CGPoint(x: 160, y: 64), control: CGPoint(x: 236, y: 76))
+                path.addQuadCurve(to: CGPoint(x: 94, y: 71), control: CGPoint(x: 128, y: 59))
             }
             br.stroke(branchPath, with: .color(Color(red: 34.0 / 255.0, green: 24.0 / 255.0, blue: 48.0 / 255.0)), style: StrokeStyle(lineWidth: 9, lineCap: .round))
             let branchRim = Path { path in
                 path.move(to: CGPoint(x: 304, y: 96))
-                path.addQuadCurve(to: CGPoint(x: 166, y: 64), control: CGPoint(x: 240, y: 78))
+                path.addQuadCurve(to: CGPoint(x: 160, y: 64), control: CGPoint(x: 236, y: 76))
             }
             br.stroke(branchRim, with: .color(vfPink.opacity(0.48)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
 
             // Mina Ha world rig
             var rig = cam
-            rig.translateBy(x: 166 + CGFloat(rigX), y: 64 + CGFloat(rigY))
+            rig.translateBy(x: 160 + CGFloat(rigX), y: 64 + CGFloat(rigY))
             rig.rotate(by: .degrees(rigTilt))
-            rig.translateBy(x: -166, y: -64)
+            rig.translateBy(x: -160, y: -64)
 
             // 6 wing-flapping bats erupting from Mina during Ult
             let batShape = Path { path in
@@ -17516,11 +17516,11 @@ private struct AnklePoolStandoutSceneView: View {
                 }
             }
 
-            // Pendulum dangling pivot at exact branch hook (166, 64)
+            // Pendulum dangling pivot at centered branch hook (160, 64)
             var body = rig
-            body.translateBy(x: 166, y: 64)
+            body.translateBy(x: 160, y: 64)
             body.rotate(by: .degrees(swayDeg))
-            body.translateBy(x: -166, y: -64)
+            body.translateBy(x: -160, y: -64)
 
             // Character local 120x164 space centered at (160, 166), scale 0.96
             var ch = body
@@ -17555,20 +17555,20 @@ private struct AnklePoolStandoutSceneView: View {
                 umb.stroke(umbCanopy, with: .color(vfPink.opacity(umbAlpha)), style: StrokeStyle(lineWidth: 1.7, lineJoin: .round))
             }
 
-            // Opaque snagged dress tether locked dynamically to branch hook (66.25, hookLocalY)
+            // Opaque snagged dress tether centered symmetrically at branch hook (60.0, hookLocalY)
             if tetherAlpha > 0.02 {
                 let topY = min(30.0, hookLocalY)
-                let midY = (topY + 34.5) * 0.5
+                let midY = (topY + 34.0) * 0.5
                 let snagPath = Path { path in
-                    path.move(to: CGPoint(x: 66.25, y: topY))
-                    path.addQuadCurve(to: CGPoint(x: 54.5, y: 34.0), control: CGPoint(x: 64.8, y: midY))
-                    path.addLine(to: CGPoint(x: 73.5, y: 35.0))
-                    path.addQuadCurve(to: CGPoint(x: 66.25, y: topY), control: CGPoint(x: 69.2, y: midY))
+                    path.move(to: CGPoint(x: 60.0, y: topY))
+                    path.addQuadCurve(to: CGPoint(x: 49.5, y: 34.0), control: CGPoint(x: 57.2, y: midY))
+                    path.addLine(to: CGPoint(x: 70.5, y: 34.0))
+                    path.addQuadCurve(to: CGPoint(x: 60.0, y: topY), control: CGPoint(x: 62.8, y: midY))
                     path.closeSubpath()
                 }
                 ch.fill(snagPath, with: .color(dressFill.opacity(tetherAlpha)))
                 ch.stroke(snagPath, with: .color(vfPink.opacity(tetherAlpha)), style: StrokeStyle(lineWidth: 1.65, lineJoin: .round))
-                ch.fill(Path(ellipseIn: CGRect(x: 63.45, y: topY - 2.8, width: 5.6, height: 5.6)), with: .color(vfPink.opacity(tetherAlpha)))
+                ch.fill(Path(ellipseIn: CGRect(x: 57.2, y: topY - 2.8, width: 5.6, height: 5.6)), with: .color(vfPink.opacity(tetherAlpha)))
             }
 
             // Upward yank arrows/streaks when dress snaps up
