@@ -2672,7 +2672,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             DispatchQueue.main.async {
                 self.inAppBrowserItem = InAppBrowserItem(url: targetURL)
             }
-        } else {
+        } else if scheme == "firefox" || scheme == "mailto" {
             UIApplication.shared.open(targetURL, options: [:], completionHandler: nil)
         }
         return nil
@@ -2887,11 +2887,13 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
     private var crashReloadTimes: [Date] = []
     private var toastWorkItem: DispatchWorkItem?
     private var pendingDialogCleanups: [UUID: () -> Void] = [:]
+    private var explicitTypedRoot: String = ""
+    private var userNavAllowedUntil: Date = .distantPast
 
     private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
     private static let queryValueAllowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
     private static let safeExternalSchemes: Set<String> = [
-        "mailto", "tel", "sms", "facetime", "facetime-audio", "firefox", "itms-apps", "itms-appss", "maps"
+        "firefox", "mailto"
     ]
     private static let blockedExternalSchemes: Set<String> = [
         "javascript", "file", "webkit", "about", "blob", "data"
@@ -2899,6 +2901,101 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
     private static let directVideoExtensions: Set<String> = [
         "mp4", "m4v", "mov", "m3u8", "webm", "mkv", "ts", "avi", "flv"
     ]
+    private static let adNetworkDomains: Set<String> = [
+        "exoclick.com", "exosrv.com", "realsrv.com", "magsrv.com", "pemsrv.com",
+        "tsyndicate.com", "trafficjunky.com", "trafficjunky.net", "trafficstars.com",
+        "juicyads.com", "popads.net", "popcash.net", "propellerads.com",
+        "propellerclick.com", "adsterra.com", "hilltopads.com", "hilltopads.net",
+        "clickadu.com", "adcash.com", "admaven.com", "adspyglass.com", "plugrush.com",
+        "ero-advertising.com", "eroadvertising.com", "trafficfactory.biz",
+        "traffichaus.com", "doubleclick.net", "googlesyndication.com",
+        "googleadservices.com", "taboola.com", "outbrain.com", "mgid.com",
+        "revcontent.com", "monetag.com", "onclkds.com", "highperformanceformat.com",
+        "topcreativeformat.com", "effectivegatecpm.com", "profitablegatecpm.com",
+        "acscdn.com", "wpadmngr.com", "a-ads.com", "bitmedia.io", "coinzilla.com",
+        "rtmark.net", "onclickalgo.com", "pushame.com", "pushground.com",
+        "galaksion.com", "richads.com", "evadav.com", "adskeeper.com",
+        "clickaine.com", "twinrdengine.com", "trackwilltrk.com", "adnxs.com",
+        "criteo.com", "rubiconproject.com", "pubmatic.com", "openx.net",
+        "smartadserver.com", "popunder.net", "popmyads.com", "ad-maven.com",
+        "betteradsystem.com", "syndication.realsrv.com", "go.xlirdr.com",
+        "go.mnaspm.com", "go.rmhfrtnd.com", "creative.xlirdr.com",
+        "t.mbsrv2.com", "s.pemsrv.com", "a.pemsrv.com"
+    ]
+    private static let thirdPartyPopunderDomains: Set<String> = [
+        "chaturbate.com", "stripchat.com", "bongacams.com", "livejasmin.com",
+        "cam4.com", "camsoda.com", "myfreecams.com", "jerkmate.com",
+        "flirt4free.com", "imlive.com", "streamate.com", "brazzersnetwork.com",
+        "nutaku.net"
+    ]
+    private static let searchAndPortalDomains: Set<String> = [
+        "duckduckgo.com", "google.com", "bing.com", "startpage.com", "brave.com",
+        "wikipedia.org", "github.com", "reddit.com", "ycombinator.com", "mozilla.org"
+    ]
+
+    private static func hostMatchesDomainSet(_ host: String, set: Set<String>) -> Bool {
+        let h = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !h.isEmpty else { return false }
+        if set.contains(h) { return true }
+        for d in set where h.hasSuffix("." + d) {
+            return true
+        }
+        return false
+    }
+
+    private static func isAdOrRedirectURL(_ url: URL, from currentURL: URL?) -> Bool {
+        let targetHost = (url.host ?? "").lowercased()
+        guard !targetHost.isEmpty else { return false }
+        if hostMatchesDomainSet(targetHost, set: adNetworkDomains) {
+            return true
+        }
+        let currentRoot = currentURL?.host.map { registrableDomain(for: $0) } ?? ""
+        let targetRoot = registrableDomain(for: targetHost)
+        if !currentRoot.isEmpty && currentRoot != targetRoot {
+            if hostMatchesDomainSet(targetHost, set: thirdPartyPopunderDomains) {
+                return true
+            }
+            let lower = url.absoluteString.lowercased()
+            let markers = ["/afu.php", "/popunder", "/adclick", "/click.php", "/out.php", "zoneid=", "clickid=", "subid=", "utm_source=popunder", "pop=1", "/redirect?", "/go.php?"]
+            if markers.contains(where: { lower.contains($0) }) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func buildContentBlockerRulesJSON() -> String {
+        var rules: [[String: Any]] = []
+        for domain in adNetworkDomains.sorted() {
+            let escaped = NSRegularExpression.escapedPattern(for: domain)
+            rules.append([
+                "trigger": ["url-filter": "^https?://([^/]+\\.)?\(escaped)/"],
+                "action": ["type": "block"]
+            ])
+        }
+        for domain in thirdPartyPopunderDomains.sorted() {
+            let escaped = NSRegularExpression.escapedPattern(for: domain)
+            rules.append([
+                "trigger": [
+                    "url-filter": "^https?://([^/]+\\.)?\(escaped)/",
+                    "load-type": ["third-party"]
+                ],
+                "action": ["type": "block"]
+            ])
+        }
+        rules.append([
+            "trigger": ["url-filter": ".*"],
+            "action": [
+                "type": "css-display-none",
+                "selector": "iframe[src*=\"exoclick\"], iframe[src*=\"juicyads\"], iframe[src*=\"trafficjunky\"], iframe[src*=\"realsrv\"], iframe[src*=\"tsyndicate\"], iframe[src*=\"magsrv\"], .exo-native-widget, .tj-ad"
+            ]
+        ])
+        guard let data = try? JSONSerialization.data(withJSONObject: rules, options: []),
+              let json = String(data: data, encoding: .utf8) else {
+            return "[]"
+        }
+        return json
+    }
 
     private static var osVersionUnderscored: String {
         let parts = UIDevice.current.systemVersion.split(separator: ".")
@@ -2934,6 +3031,8 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
         self.currentURL = initialURL
         self.pageTitle = initialTitle
         self.lastAttemptedURL = initialURL
+        self.explicitTypedRoot = initialURL.host.map { Self.registrableDomain(for: $0) } ?? ""
+        self.userNavAllowedUntil = Date().addingTimeInterval(5.0)
         self.matchFirefoxUA = matchFirefoxUA
         self.isDesktopMode = defaultDesktop
 
@@ -2994,6 +3093,83 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
         """#
         let copyUserScript = WKUserScript(source: copyCaptureJS, injectionTime: .atDocumentStart, forMainFrameOnly: false)
         config.userContentController.addUserScript(copyUserScript)
+
+        let antiPopupJS = #"""
+        (() => {
+          if (window.__vfIabAntiPopupHooked) return;
+          window.__vfIabAntiPopupHooked = true;
+          const adHosts = ['exoclick.com','exosrv.com','realsrv.com','magsrv.com','pemsrv.com','tsyndicate.com','trafficjunky.com','trafficjunky.net','trafficstars.com','juicyads.com','popads.net','popcash.net','propellerads.com','propellerclick.com','adsterra.com','hilltopads.com','hilltopads.net','clickadu.com','adcash.com','admaven.com','adspyglass.com','plugrush.com','ero-advertising.com','doubleclick.net','googlesyndication.com','googleadservices.com','taboola.com','outbrain.com','mgid.com','monetag.com','onclkds.com','chaturbate.com','stripchat.com','bongacams.com','livejasmin.com','cam4.com','camsoda.com','myfreecams.com','jerkmate.com'];
+          const adPathRe = /\/(afu\.php|popunder|adclick|click\.php|out\.php|go\.php)|[?&](zoneid|clickid|subid)=|utm_source=popunder/i;
+          const isAdURL = (raw) => {
+            try {
+              const u = new URL(String(raw || ''), location.href);
+              const h = (u.hostname || '').toLowerCase();
+              if (adHosts.some(d => h === d || h.endsWith('.' + d))) return true;
+              if (u.origin !== location.origin && adPathRe.test(u.href)) return true;
+            } catch {}
+            return false;
+          };
+          const stubWin = { closed: true, focus() {}, blur() {}, close() {}, postMessage() {} };
+          window.open = function() { return stubWin; };
+          if (typeof HTMLAnchorElement !== 'undefined' && HTMLAnchorElement.prototype?.click) {
+            const origAnchorClick = HTMLAnchorElement.prototype.click;
+            HTMLAnchorElement.prototype.click = function() {
+              try {
+                const href = this.getAttribute('href') || this.href || '';
+                if (!this.isConnected || isAdURL(href)) return;
+                if ((this.target || '').toLowerCase() === '_blank') {
+                  const u = new URL(href, location.href);
+                  if (u.origin !== location.origin) return;
+                }
+              } catch {}
+              return origAnchorClick.apply(this, arguments);
+            };
+          }
+          const trapKill = (ev) => {
+            try {
+              const el = ev.target && ev.target.nodeType === 3 ? ev.target.parentElement : ev.target;
+              if (!el || !(el instanceof Element)) return;
+              const a = el.closest?.('a[href]');
+              if (a) {
+                const raw = a.getAttribute('href') || '';
+                if (isAdURL(raw)) {
+                  ev.preventDefault();
+                  ev.stopImmediatePropagation();
+                  return;
+                }
+              }
+              const cs = getComputedStyle(el);
+              if (cs && (cs.position === 'fixed' || cs.position === 'absolute')) {
+                const rect = el.getBoundingClientRect();
+                const z = parseInt(cs.zIndex || '0', 10) || 0;
+                const op = parseFloat(cs.opacity || '1');
+                const hasContent = Boolean((el.textContent || '').trim() || el.querySelector('img,video,svg,input,button,canvas'));
+                if (!hasContent && rect.width >= 180 && rect.height >= 120 && (op <= 0.05 || (z >= 5 && cs.backgroundColor === 'rgba(0, 0, 0, 0)'))) {
+                  ev.preventDefault();
+                  ev.stopImmediatePropagation();
+                  el.style.setProperty('pointer-events', 'none', 'important');
+                  el.style.setProperty('display', 'none', 'important');
+                }
+              }
+            } catch {}
+          };
+          document.addEventListener('pointerdown', trapKill, true);
+          document.addEventListener('click', trapKill, true);
+        })();
+        """#
+        let antiPopupScript = WKUserScript(source: antiPopupJS, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        config.userContentController.addUserScript(antiPopupScript)
+
+        let rulesJSON = Self.buildContentBlockerRulesJSON()
+        WKContentRuleListStore.default().compileContentRuleList(
+            forIdentifier: "vfAdPopupBlockerV1",
+            encodedContentRuleList: rulesJSON
+        ) { [weak self] list, _ in
+            guard let list = list else { return }
+            DispatchQueue.main.async {
+                self?.userContentController.add(list)
+            }
+        }
 
         let mediaScanJS = #"""
         (() => {
@@ -3262,6 +3438,8 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
     func openBlockedPopup() {
         guard let targetURL = blockedPopupURL else { return }
         blockedPopupURL = nil
+        explicitTypedRoot = targetURL.host.map { Self.registrableDomain(for: $0) } ?? explicitTypedRoot
+        userNavAllowedUntil = Date().addingTimeInterval(5.0)
         lastAttemptedURL = targetURL
         webView.load(URLRequest(url: targetURL))
     }
@@ -3269,8 +3447,10 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
     func retry(fromOrigin: Bool = false) {
         loadError = nil
         crashReloadTimes.removeAll()
+        userNavAllowedUntil = Date().addingTimeInterval(5.0)
         if let failing = failedURL {
             failedURL = nil
+            explicitTypedRoot = failing.host.map { Self.registrableDomain(for: $0) } ?? explicitTypedRoot
             lastAttemptedURL = failing
             webView.load(URLRequest(url: failing))
         } else if webView.url != nil {
@@ -3351,6 +3531,8 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
         failedURL = nil
         pendingDownloadURL = nil
         detectedDirectMediaURL = nil
+        explicitTypedRoot = url.host.map { Self.registrableDomain(for: $0) } ?? ""
+        userNavAllowedUntil = Date().addingTimeInterval(5.0)
         lastAttemptedURL = url
         webView.load(URLRequest(url: url))
     }
@@ -3616,7 +3798,31 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
         let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
 
         if scheme == "http" || scheme == "https" {
-            if isMainFrame && navigationAction.shouldPerformDownload {
+            if !isMainFrame {
+                if Self.isAdOrRedirectURL(url, from: webView.url) {
+                    decisionHandler(.cancel, preferences)
+                    return
+                }
+                decisionHandler(.allow, preferences)
+                return
+            }
+            let currentRoot = webView.url?.host.map { Self.registrableDomain(for: $0) } ?? ""
+            let targetRoot = url.host.map { Self.registrableDomain(for: $0) } ?? ""
+            if Self.isAdOrRedirectURL(url, from: webView.url) && targetRoot != explicitTypedRoot {
+                decisionHandler(.cancel, preferences)
+                return
+            }
+            if webView.url != nil && !currentRoot.isEmpty && currentRoot != targetRoot {
+                if navigationAction.navigationType == .linkActivated
+                    || navigationAction.navigationType == .formSubmitted
+                    || navigationAction.navigationType == .backForward {
+                    userNavAllowedUntil = Date().addingTimeInterval(5.0)
+                } else if Date() > userNavAllowedUntil {
+                    decisionHandler(.cancel, preferences)
+                    return
+                }
+            }
+            if navigationAction.shouldPerformDownload {
                 let isMedia = Self.isDirectMediaURL(url)
                 DispatchQueue.main.async { [weak self] in
                     self?.pendingDownloadURL = url
@@ -3642,8 +3848,7 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
             return
         }
 
-        let isUserActivated = navigationAction.navigationType == .linkActivated
-        if (Self.safeExternalSchemes.contains(scheme) && (isUserActivated || isMainFrame)) || isUserActivated {
+        if scheme == "firefox" || (scheme == "mailto" && navigationAction.navigationType == .linkActivated) {
             UIApplication.shared.open(url, options: [:], completionHandler: nil)
         }
         decisionHandler(.cancel, preferences)
@@ -3775,6 +3980,9 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
 
         let scheme = targetURL.scheme?.lowercased() ?? ""
         if scheme == "http" || scheme == "https" {
+            if Self.isAdOrRedirectURL(targetURL, from: webView.url) {
+                return nil
+            }
             if navigationAction.shouldPerformDownload {
                 let isMedia = Self.isDirectMediaURL(targetURL)
                 DispatchQueue.main.async { [weak self] in
@@ -3786,16 +3994,13 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
             let currentRoot = webView.url?.host.map { Self.registrableDomain(for: $0) } ?? ""
             let targetRoot = targetURL.host.map { Self.registrableDomain(for: $0) } ?? ""
             let sameSite = !currentRoot.isEmpty && currentRoot == targetRoot
-            if navigationAction.navigationType == .linkActivated || navigationAction.navigationType == .formSubmitted || sameSite {
+            if (sameSite && (navigationAction.navigationType == .linkActivated || navigationAction.navigationType == .formSubmitted))
+                || (Self.searchAndPortalDomains.contains(currentRoot) && navigationAction.navigationType == .linkActivated) {
+                userNavAllowedUntil = Date().addingTimeInterval(5.0)
                 lastAttemptedURL = targetURL
                 webView.load(navigationAction.request)
-            } else {
-                DispatchQueue.main.async { [weak self] in
-                    self?.blockedPopupURL = targetURL
-                }
             }
-        } else if !Self.blockedExternalSchemes.contains(scheme),
-                  navigationAction.navigationType == .linkActivated || Self.safeExternalSchemes.contains(scheme) {
+        } else if scheme == "firefox" || (scheme == "mailto" && navigationAction.navigationType == .linkActivated) {
             UIApplication.shared.open(targetURL, options: [:], completionHandler: nil)
         }
         return nil
@@ -3901,27 +4106,29 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
     }
 }
 
-private func openURLInFirefox(_ url: URL, fallback: (() -> Void)? = nil) {
+private func openURLInFirefox(_ url: URL, onResult: ((Bool) -> Void)? = nil) {
     guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
-        fallback?()
+        DispatchQueue.main.async { onResult?(false) }
         return
     }
     let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
     if let encoded = url.absoluteString.addingPercentEncoding(withAllowedCharacters: allowed),
        let ffURL = URL(string: "firefox://open-url?url=\(encoded)") {
         UIApplication.shared.open(ffURL, options: [:]) { opened in
-            if !opened {
-                if let fallback = fallback {
-                    fallback()
-                } else {
-                    UIApplication.shared.open(url, options: [:], completionHandler: nil)
-                }
+            if !opened && onResult == nil {
+                UIPasteboard.general.string = url.absoluteString
+            }
+            DispatchQueue.main.async {
+                onResult?(opened)
             }
         }
-    } else if let fallback = fallback {
-        fallback()
     } else {
-        UIApplication.shared.open(url, options: [:], completionHandler: nil)
+        if onResult == nil {
+            UIPasteboard.general.string = url.absoluteString
+        }
+        DispatchQueue.main.async {
+            onResult?(false)
+        }
     }
 }
 
@@ -3985,8 +4192,14 @@ struct InAppBrowserSheet: View {
         browser.load(urlString: trimmed)
     }
 
-    private func openInFirefox() {
-        openURLInFirefox(browser.activeDisplayURL)
+    private func openInFirefox(_ targetURL: URL? = nil) {
+        let target = targetURL ?? browser.activeDisplayURL
+        openURLInFirefox(target) { opened in
+            if !opened {
+                browser.recordLocalCopy(target.absoluteString)
+                browser.showToast("Firefox is hidden — link copied", duration: 2.8)
+            }
+        }
     }
 
     private func handoffDirectURLToImporter(_ targetURL: URL) {
@@ -4268,9 +4481,9 @@ struct InAppBrowserSheet: View {
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
                             .background(accentPink, in: Capsule())
-                            Button("Safari") {
+                            Button("Firefox") {
                                 browser.pendingDownloadURL = nil
-                                UIApplication.shared.open(dlURL, options: [:], completionHandler: nil)
+                                openInFirefox(dlURL)
                             }
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundColor(.white)
@@ -4432,11 +4645,6 @@ struct InAppBrowserSheet: View {
                         openInFirefox()
                     } label: {
                         Label("Open in Firefox", systemImage: "flame")
-                    }
-                    Button {
-                        UIApplication.shared.open(browser.activeDisplayURL, options: [:], completionHandler: nil)
-                    } label: {
-                        Label("Open in Safari", systemImage: "safari")
                     }
                     Button(role: .destructive) {
                         let hostLabel = displayHost
