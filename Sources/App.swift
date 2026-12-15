@@ -2813,6 +2813,7 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
     private var lastCapturedAt: Date = .distantPast
     private var pasteboardObserver: NSObjectProtocol?
     private var lastPasteboardChangeCount: Int = UIPasteboard.general.changeCount
+    private var crashReloadTimes: [Date] = []
 
     private static let mobileFirefoxUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/132.0 Mobile/15E148 Safari/605.1.15"
     private static let desktopFirefoxUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:132.0) Gecko/20100101 Firefox/132.0"
@@ -2853,6 +2854,7 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
             };
           }
           const scanMedia = () => {
+            if (window !== window.top) return;
             try {
               const urls = new Set();
               document.querySelectorAll('video[src], video source[src], a[href]').forEach(el => {
@@ -2865,6 +2867,7 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
           document.addEventListener('DOMContentLoaded', () => {
             scanMedia();
             setTimeout(scanMedia, 1200);
+            setTimeout(scanMedia, 3500);
           });
         })();
         """#
@@ -2946,10 +2949,27 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
         var trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         if !trimmed.contains("://") {
-            trimmed = "https://" + trimmed
+            if trimmed.contains(" ") || !trimmed.contains(".") {
+                let q = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? trimmed
+                trimmed = "https://duckduckgo.com/?q=\(q)"
+            } else {
+                trimmed = "https://" + trimmed
+            }
         }
-        guard let url = URL(string: trimmed) else { return }
+        guard let url = URL(string: trimmed)
+            ?? trimmed.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed).flatMap({ URL(string: $0) }) else { return }
         webView.load(URLRequest(url: url))
+    }
+
+    func clearWebsiteData(completion: @escaping () -> Void) {
+        WKWebsiteDataStore.default().removeData(
+            ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
+            modifiedSince: .distantPast
+        ) {
+            DispatchQueue.main.async {
+                completion()
+            }
+        }
     }
 
     func startMonitoringClipboard() {
@@ -3020,8 +3040,16 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
           html: document.documentElement ? document.documentElement.outerHTML : ''
         }))()
         """
+        var finished = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+            guard !finished else { return }
+            finished = true
+            completion(fallbackURL, fallbackTitle, "")
+        }
         webView.evaluateJavaScript(js) { result, _ in
             DispatchQueue.main.async {
+                guard !finished else { return }
+                finished = true
                 if let dict = result as? [String: Any] {
                     let u = (dict["url"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackURL
                     let t = (dict["title"] as? String) ?? fallbackTitle
@@ -3095,6 +3123,19 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
         }
     }
 
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        let now = Date()
+        crashReloadTimes = crashReloadTimes.filter { now.timeIntervalSince($0) < 10.0 }
+        if crashReloadTimes.count < 2 {
+            crashReloadTimes.append(now)
+            webView.reload()
+        } else {
+            DispatchQueue.main.async {
+                self.loadError = "The browser engine restarted due to high page memory."
+            }
+        }
+    }
+
     func webView(
         _ webView: WKWebView,
         createWebViewWith configuration: WKWebViewConfiguration,
@@ -3105,7 +3146,7 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
             let scheme = targetURL.scheme?.lowercased() ?? ""
             if scheme == "http" || scheme == "https" {
                 let sameHost = targetURL.host?.lowercased() == webView.url?.host?.lowercased()
-                if navigationAction.navigationType == .linkActivated || sameHost {
+                if navigationAction.navigationType == .linkActivated || navigationAction.navigationType == .formSubmitted || sameHost {
                     webView.load(navigationAction.request)
                 } else {
                     DispatchQueue.main.async {
@@ -3525,6 +3566,9 @@ struct InAppBrowserSheet: View {
                 Spacer()
 
                 Menu {
+                    ShareLink(item: browser.currentURL) {
+                        Label("Share Link", systemImage: "square.and.arrow.up")
+                    }
                     Button {
                         browser.toggleDesktopMode()
                     } label: {
@@ -3542,6 +3586,14 @@ struct InAppBrowserSheet: View {
                         UIApplication.shared.open(browser.currentURL, options: [:], completionHandler: nil)
                     } label: {
                         Label("Open in Safari", systemImage: "safari")
+                    }
+                    Button(role: .destructive) {
+                        browser.clearWebsiteData {
+                            browser.webView.reload()
+                            showToast("Site data cleared")
+                        }
+                    } label: {
+                        Label("Clear Site Data", systemImage: "trash")
                     }
                 } label: {
                     Image(systemName: "safari")
