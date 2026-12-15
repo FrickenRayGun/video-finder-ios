@@ -17231,21 +17231,23 @@ private struct AnklePoolStandoutSceneView: View {
         let invDrapeIn = smooth((p - 0.165) / 0.037)
         let invDrapeOut = p > 0.94 ? (1.0 - smooth((p - 0.94) / 0.03)) : 1.0
         let invDressAlpha = p >= 0.165 ? (invDrapeIn * invDrapeOut) : 0.0
-        let invDressScaleY = lerp(0.20, 1.0, invDrapeIn) + (p >= 0.20 && p <= 0.28 ? sin(((p - 0.20) / 0.08) * Double.pi * 2.0) * 0.07 : 0.0) + (p >= 0.82 && p <= 0.94 ? 0.08 * smooth((p - 0.82) / 0.05) : 0.0)
-        let invDressSwayDeg = p >= 0.20 ? (sin((p - 0.20) * 26.0) * 3.2 * invDrapeOut) : 0.0
+        let invDressScaleY = lerp(0.22, 1.0, invDrapeIn) + (p >= 0.20 && p <= 0.28 ? sin(((p - 0.20) / 0.08) * Double.pi * 2.0) * 0.04 : 0.0) + (p >= 0.82 && p <= 0.94 ? 0.03 * smooth((p - 0.82) / 0.05) : 0.0)
+        let invDressSwayDeg = p >= 0.20 ? (sin((p - 0.20) * 26.0) * 2.0 * invDrapeOut) : 0.0
 
-        // Tactical pistol scan (left <-> right) + laser beam
+        // Inverted arms draping downward under gravity while scanning with pistol + laser
         let pistolDeg: Double
         if p < 0.12 {
-            pistolDeg = -16.0
+            pistolDeg = 18.0
         } else if p < 0.84 {
             let u = (p - 0.12) / 0.72
-            pistolDeg = -cos(u * Double.pi * 4.0) * 21.0
+            pistolDeg = 27.0 + cos(u * Double.pi * 4.0) * 16.0
         } else {
-            pistolDeg = lerp(-21.0, -16.0, smooth((p - 0.84) / 0.08))
+            pistolDeg = lerp(43.0, 18.0, smooth((p - 0.84) / 0.08))
         }
+        let armAimInvY = 2.5 + sin(p * Double.pi * 4.0) * 0.8
         let laserAlpha = (p >= 0.19 && p <= 0.83) ? (smooth((p - 0.19) / 0.035) * (1.0 - smooth((p - 0.80) / 0.03)) * 0.68) : 0.0
-        let ropeArmDeg = -8.0 + sin(p * Double.pi * 4.0) * 5.0
+        let ropeArmDeg = 17.0 - sin(p * Double.pi * 4.0) * 7.0
+        let armRopeInvY = 2.2 + cos(p * Double.pi * 4.0) * 0.6
 
         // Right leg taut & straight on the rappel line; left leg bent into a sexy triangle (figure-4) pose
         let triDrift = sin(p * Double.pi * 4.0) * 2.0
@@ -17374,9 +17376,9 @@ private struct AnklePoolStandoutSceneView: View {
             hi.fill(invHair, with: .color(hairDark))
             hi.stroke(invHair, with: .color(Color.white.opacity(0.68)), lineWidth: 1.35)
 
-            // Left arm poised smoothly along her side
+            // Left arm inverted downward under gravity
             var armL = ch
-            armL.translateBy(x: 47, y: 36)
+            armL.translateBy(x: 47, y: 36 + CGFloat(armRopeInvY))
             armL.rotate(by: .degrees(ropeArmDeg))
             armL.translateBy(x: -47, y: -36)
             let armLPath = Path { path in
@@ -17389,9 +17391,9 @@ private struct AnklePoolStandoutSceneView: View {
             armL.fill(armLPath, with: .color(darkFill))
             armL.stroke(armLPath, with: .color(lineWhite), style: stroke20)
 
-            // Right arm aiming tactical pistol downward + scanning laser sightline
+            // Right arm inverted downward under gravity while scanning with tactical pistol + laser
             var armR = ch
-            armR.translateBy(x: 73, y: 36)
+            armR.translateBy(x: 73, y: 36 + CGFloat(armAimInvY))
             armR.rotate(by: .degrees(pistolDeg))
             armR.translateBy(x: -73, y: -36)
             let armRPath = Path { path in
@@ -17685,7 +17687,7 @@ private struct AnklePoolStandoutSceneView: View {
                 nd.stroke(brocadeLines, with: .color(brocadeTint.opacity(0.42 * normDressAlpha)), lineWidth: 1.05)
             }
 
-            // Opaque flipped red dress draping downward past her shoulders/head
+            // Opaque flipped red dress kept cleanly clear of her head around her shoulders/collar
             if invDressAlpha > 0.02 {
                 var id = ch
                 id.translateBy(x: 60, y: 35)
@@ -17693,21 +17695,19 @@ private struct AnklePoolStandoutSceneView: View {
                 id.scaleBy(x: 1.0, y: CGFloat(invDressScaleY))
                 id.translateBy(x: -60, y: -35)
                 let invDress = Path { path in
-                    path.move(to: CGPoint(x: 43.8, y: 37.8))
-                    path.addQuadCurve(to: CGPoint(x: 76.2, y: 37.8), control: CGPoint(x: 60.0, y: 40.6))
-                    path.addCurve(to: CGPoint(x: 88.2, y: -16.8), control1: CGPoint(x: 81.6, y: 24.4), control2: CGPoint(x: 86.2, y: 6.8))
-                    path.addQuadCurve(to: CGPoint(x: 64.4, y: -18.2), control: CGPoint(x: 74.8, y: -11.4))
-                    path.addQuadCurve(to: CGPoint(x: 45.2, y: -17.6), control: CGPoint(x: 55.8, y: -10.8))
-                    path.addQuadCurve(to: CGPoint(x: 31.8, y: -16.8), control: CGPoint(x: 38.4, y: -13.0))
-                    path.addCurve(to: CGPoint(x: 43.8, y: 37.8), control1: CGPoint(x: 33.8, y: 6.8), control2: CGPoint(x: 38.4, y: 24.4))
+                    path.move(to: CGPoint(x: 43.8, y: 38.2))
+                    path.addQuadCurve(to: CGPoint(x: 76.2, y: 38.2), control: CGPoint(x: 60.0, y: 40.8))
+                    path.addCurve(to: CGPoint(x: 81.8, y: 13.6), control1: CGPoint(x: 79.4, y: 29.6), control2: CGPoint(x: 81.2, y: 21.2))
+                    path.addQuadCurve(to: CGPoint(x: 60.0, y: 13.2), control: CGPoint(x: 71.5, y: 16.8))
+                    path.addQuadCurve(to: CGPoint(x: 38.2, y: 13.6), control: CGPoint(x: 48.5, y: 16.8))
+                    path.addCurve(to: CGPoint(x: 43.8, y: 38.2), control1: CGPoint(x: 38.8, y: 21.2), control2: CGPoint(x: 40.6, y: 29.6))
                     path.closeSubpath()
                 }
                 id.fill(invDress, with: .color(dressCrimson.opacity(invDressAlpha)))
                 id.stroke(invDress, with: .color(vfPink.opacity(invDressAlpha)), style: stroke18)
                 let invFolds = Path { path in
-                    path.move(to: CGPoint(x: 45.0, y: 32.0)); path.addQuadCurve(to: CGPoint(x: 75.0, y: 32.0), control: CGPoint(x: 60.0, y: 34.4))
-                    path.move(to: CGPoint(x: 41.2, y: 16.4)); path.addQuadCurve(to: CGPoint(x: 78.8, y: 16.4), control: CGPoint(x: 60.0, y: 19.8))
-                    path.move(to: CGPoint(x: 36.8, y: -1.4)); path.addQuadCurve(to: CGPoint(x: 83.2, y: -1.4), control: CGPoint(x: 60.0, y: 3.0))
+                    path.move(to: CGPoint(x: 44.6, y: 32.4)); path.addQuadCurve(to: CGPoint(x: 75.4, y: 32.4), control: CGPoint(x: 60.0, y: 34.6))
+                    path.move(to: CGPoint(x: 41.4, y: 22.8)); path.addQuadCurve(to: CGPoint(x: 78.6, y: 22.8), control: CGPoint(x: 60.0, y: 25.4))
                 }
                 id.stroke(invFolds, with: .color(brocadeTint.opacity(0.44 * invDressAlpha)), lineWidth: 1.05)
             }
@@ -17944,13 +17944,7 @@ private struct AnklePoolStandoutSceneView: View {
         let sweatAlpha = shyBlend * (sweatCycle < 0.15 ? (sweatCycle / 0.15) : (sweatCycle > 0.80 ? ((1.0 - sweatCycle) / 0.20) : 1.0))
         let sweatDropY = -2.0 + sweatCycle * 6.5
 
-        let tearTrackAlpha = p < 0.475 ? 0.0 : (p > 0.94 ? (1.0 - smooth((p - 0.94) / 0.025)) * 0.52 : smooth((p - 0.475) / 0.045) * 0.52)
-        let tearDrops: [(CGFloat, Double, Double)] = [
-            (55.1, 0.48, 0.19),
-            (64.9, 0.53, 0.19),
-            (55.1, 0.68, 0.19),
-            (64.9, 0.73, 0.20)
-        ]
+
 
         let shadowAlpha = p < 0.38 ? 0.0 : (p < 0.47 ? smooth((p - 0.38) / 0.09) * 0.46 : (p > 0.94 ? (1.0 - smooth((p - 0.94) / 0.03)) * 0.46 : 0.46))
         let shadowOffX = -swayDeg * 1.85
@@ -18554,33 +18548,7 @@ private struct AnklePoolStandoutSceneView: View {
                 head.stroke(blushMarks, with: .color(vfPinkLight.opacity(blushPulse)), style: StrokeStyle(lineWidth: 0.85, lineCap: .round))
             }
 
-            // Rolling tears down her faceless cheeks (zero eyes)
-            if tearTrackAlpha > 0.02 {
-                let tracks = Path { path in
-                    path.move(to: CGPoint(x: 55.2, y: 23.0)); path.addLine(to: CGPoint(x: 55.0, y: 30.8))
-                    path.move(to: CGPoint(x: 64.8, y: 23.0)); path.addLine(to: CGPoint(x: 65.0, y: 30.8))
-                }
-                head.stroke(tracks, with: .color(tearTrack.opacity(tearTrackAlpha)), style: StrokeStyle(lineWidth: 0.72, lineCap: .round))
-            }
-            for td in tearDrops {
-                let u = (p - td.1) / td.2
-                if u >= 0.0 && u <= 1.0 {
-                    let tAlpha = u < 0.16 ? (u / 0.16) : (u > 0.80 ? ((1.0 - u) / 0.20) : 0.94)
-                    let dy = CGFloat(u * 10.2)
-                    let sc = CGFloat(u < 0.16 ? lerp(0.55, 1.0, u / 0.16) : (u > 0.80 ? lerp(1.05, 0.65, (u - 0.80) / 0.20) : 1.02))
-                    var tg = head
-                    tg.translateBy(x: td.0, y: 23.6 + dy)
-                    tg.scaleBy(x: sc, y: sc)
-                    let dropPath = Path { path in
-                        path.move(to: CGPoint(x: 0, y: -1.2))
-                        path.addCurve(to: CGPoint(x: 0, y: 1.3), control1: CGPoint(x: 0.8, y: 0.0), control2: CGPoint(x: 0.8, y: 0.9))
-                        path.addCurve(to: CGPoint(x: 0, y: -1.2), control1: CGPoint(x: -0.8, y: 0.9), control2: CGPoint(x: -0.8, y: 0.0))
-                        path.closeSubpath()
-                    }
-                    tg.fill(dropPath, with: .color(tearFill.opacity(tAlpha)))
-                    tg.stroke(dropPath, with: .color(vfPinkLight.opacity(0.65 * tAlpha)), lineWidth: 0.32)
-                }
-            }
+
 
             if sweatAlpha > 0.02 {
                 var sw = head
