@@ -2661,20 +2661,33 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         return nil
     }
 
-    func autoBookmarkURL(url: String, title: String) {
+    func autoBookmarkURL(url: String, title: String, force: Bool = false, completion: ((Bool, String) -> Void)? = nil) {
         let js = """
         if (typeof window.__vfAutoBookmarkUrl === 'function') {
-          window.__vfAutoBookmarkUrl(bmUrl, bmTitle);
+          return await window.__vfAutoBookmarkUrl(bmUrl, bmTitle, { force: forceFlag });
         }
+        return { ok: false, message: 'Bookmark handler unavailable' };
         """
         DispatchQueue.main.async {
             self.webView.callAsyncJavaScript(
                 js,
-                arguments: ["bmUrl": url, "bmTitle": title],
+                arguments: ["bmUrl": url, "bmTitle": title, "forceFlag": force],
                 in: nil,
-                in: .page,
-                completionHandler: nil
-            )
+                in: .page
+            ) { result in
+                switch result {
+                case .success(let val):
+                    if let dict = val as? [String: Any] {
+                        let ok = (dict["ok"] as? Bool) ?? false
+                        let msg = (dict["message"] as? String) ?? (ok ? "Bookmarked" : "Could not bookmark")
+                        completion?(ok, msg)
+                    } else {
+                        completion?(true, "Bookmarked")
+                    }
+                case .failure(let err):
+                    completion?(false, err.localizedDescription)
+                }
+            }
         }
     }
 
@@ -2789,6 +2802,9 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
     @Published var isLoading = true
     @Published var estimatedProgress: Double = 0
     @Published var loadError: String? = nil
+    @Published var isDesktopMode = false
+    @Published var blockedPopupURL: URL? = nil
+    @Published var detectedMediaCount: Int = 0
 
     let webView: WKWebView
     var onCapturedCopiedURL: ((String) -> Void)?
@@ -2797,6 +2813,9 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
     private var lastCapturedAt: Date = .distantPast
     private var pasteboardObserver: NSObjectProtocol?
     private var lastPasteboardChangeCount: Int = UIPasteboard.general.changeCount
+
+    private static let mobileFirefoxUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/132.0 Mobile/15E148 Safari/605.1.15"
+    private static let desktopFirefoxUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:132.0) Gecko/20100101 Firefox/132.0"
 
     init(initialURL: URL, matchFirefoxUA: Bool) {
         self.currentURL = initialURL
@@ -2809,9 +2828,6 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
         config.mediaTypesRequiringUserActionForPlayback = []
         config.preferences.isElementFullscreenEnabled = true
         config.defaultWebpagePreferences.allowsContentJavaScript = true
-        if matchFirefoxUA {
-            config.applicationNameForUserAgent = "FxiOS/130.0"
-        }
 
         let copyCaptureJS = #"""
         (() => {
@@ -2836,6 +2852,20 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
               return origWrite(text);
             };
           }
+          const scanMedia = () => {
+            try {
+              const urls = new Set();
+              document.querySelectorAll('video[src], video source[src], a[href]').forEach(el => {
+                const raw = el.getAttribute('src') || el.getAttribute('href') || '';
+                if (/\.(mp4|m4v|webm|mov|m3u8)(\?|#|$)/i.test(raw)) urls.add(raw);
+              });
+              window.webkit?.messageHandlers?.vfIabMediaCount?.postMessage(urls.size);
+            } catch {}
+          };
+          document.addEventListener('DOMContentLoaded', () => {
+            scanMedia();
+            setTimeout(scanMedia, 1200);
+          });
         })();
         """#
         let copyUserScript = WKUserScript(source: copyCaptureJS, injectionTime: .atDocumentStart, forMainFrameOnly: false)
@@ -2851,8 +2881,16 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
         }
         config.userContentController.add(copyProxy, name: "vfCopiedURL")
 
+        let mediaCountProxy = ClosureScriptMessageHandler { [weak self] message in
+            let count = (message.body as? Int) ?? (message.body as? NSNumber)?.intValue ?? 0
+            DispatchQueue.main.async {
+                self?.detectedMediaCount = max(0, count)
+            }
+        }
+        config.userContentController.add(mediaCountProxy, name: "vfIabMediaCount")
+
         let bgColor = UIColor(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0, alpha: 1.0)
-        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/132.0 Mobile/15E148 Safari/605.1.15"
+        webView.customUserAgent = Self.mobileFirefoxUA
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
@@ -2890,6 +2928,18 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
         observations.forEach { $0.invalidate() }
         stopMonitoringClipboard()
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "vfCopiedURL")
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "vfIabMediaCount")
+    }
+
+    func toggleDesktopMode() {
+        isDesktopMode.toggle()
+        webView.customUserAgent = isDesktopMode ? Self.desktopFirefoxUA : Self.mobileFirefoxUA
+        webView.reload()
+    }
+
+    func recordLocalCopy(_ value: String) {
+        UIPasteboard.general.string = value
+        lastPasteboardChangeCount = UIPasteboard.general.changeCount
     }
 
     func load(urlString: String) {
@@ -2914,6 +2964,7 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
             let count = UIPasteboard.general.changeCount
             guard count != self.lastPasteboardChangeCount else { return }
             self.lastPasteboardChangeCount = count
+            guard UIPasteboard.general.hasURLs else { return }
             let raw = UIPasteboard.general.url?.absoluteString ?? UIPasteboard.general.string ?? ""
             self.emitCopiedURLIfValid(raw)
         }
@@ -2993,9 +3044,31 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
         }
     }
 
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.allow)
+            return
+        }
+        let scheme = url.scheme?.lowercased() ?? ""
+        if ["http", "https", "about", "blob", "data"].contains(scheme) {
+            decisionHandler(.allow)
+            return
+        }
+        if navigationAction.navigationType == .linkActivated {
+            UIApplication.shared.open(url, options: [:], completionHandler: nil)
+        }
+        decisionHandler(.cancel)
+    }
+
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         DispatchQueue.main.async {
             self.loadError = nil
+            self.blockedPopupURL = nil
+            self.detectedMediaCount = 0
         }
     }
 
@@ -3015,8 +3088,8 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
 
     private func handleBrowserNavigationError(_ error: Error) {
         let nsError = error as NSError
-        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return }
-        if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 { return }
+        if nsError.domain == NSURLErrorDomain && (nsError.code == NSURLErrorCancelled || nsError.code == NSURLErrorUnsupportedURL) { return }
+        if nsError.domain == "WebKitErrorDomain" && (nsError.code == 101 || nsError.code == 102 || nsError.code == 204) { return }
         DispatchQueue.main.async {
             self.loadError = error.localizedDescription
         }
@@ -3031,9 +3104,14 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
         if let targetURL = navigationAction.request.url {
             let scheme = targetURL.scheme?.lowercased() ?? ""
             if scheme == "http" || scheme == "https" {
-                webView.load(navigationAction.request)
-            } else {
-                UIApplication.shared.open(targetURL, options: [:], completionHandler: nil)
+                let sameHost = targetURL.host?.lowercased() == webView.url?.host?.lowercased()
+                if navigationAction.navigationType == .linkActivated || sameHost {
+                    webView.load(navigationAction.request)
+                } else {
+                    DispatchQueue.main.async {
+                        self.blockedPopupURL = targetURL
+                    }
+                }
             }
         }
         return nil
@@ -3106,7 +3184,7 @@ struct InAppBrowserSheet: View {
     let matchFirefoxUA: Bool
     let onClose: () -> Void
     let onScanInImporter: (String, String, String) -> Void
-    let onAutoBookmarkURL: (String, String) -> Void
+    let onAutoBookmarkURL: (String, String, Bool, @escaping (Bool, String) -> Void) -> Void
 
     @StateObject private var browser: InAppBrowserStore
     @State private var isEditingURL = false
@@ -3122,7 +3200,7 @@ struct InAppBrowserSheet: View {
         matchFirefoxUA: Bool,
         onClose: @escaping () -> Void,
         onScanInImporter: @escaping (String, String, String) -> Void,
-        onAutoBookmarkURL: @escaping (String, String) -> Void = { _, _ in }
+        onAutoBookmarkURL: @escaping (String, String, Bool, @escaping (Bool, String) -> Void) -> Void = { _, _, _, done in done(true, "Bookmarked") }
     ) {
         self.initialURL = initialURL
         self.matchFirefoxUA = matchFirefoxUA
@@ -3238,6 +3316,7 @@ struct InAppBrowserSheet: View {
 
                 Button {
                     guard !isCapturing else { return }
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     isCapturing = true
                     browser.capturePageForImporter { url, title, html in
                         isCapturing = false
@@ -3254,7 +3333,7 @@ struct InAppBrowserSheet: View {
                             Image(systemName: "arrow.down.circle.fill")
                                 .font(.system(size: 13, weight: .bold))
                         }
-                        Text("Scan")
+                        Text(browser.detectedMediaCount > 0 ? "Scan (\(browser.detectedMediaCount))" : "Scan")
                             .font(.system(size: 13, weight: .bold))
                     }
                     .foregroundColor(.black)
@@ -3290,8 +3369,9 @@ struct InAppBrowserSheet: View {
                     .ignoresSafeArea(.container, edges: [])
                     .onAppear {
                         browser.onCapturedCopiedURL = { capturedURL in
-                            onAutoBookmarkURL(capturedURL, browser.pageTitle)
-                            showToast("Link Auto-Bookmarked")
+                            onAutoBookmarkURL(capturedURL, browser.pageTitle, false) { ok, msg in
+                                showToast(ok ? msg : "Could not bookmark")
+                            }
                         }
                         browser.startMonitoringClipboard()
                     }
@@ -3329,6 +3409,34 @@ struct InAppBrowserSheet: View {
                     .padding(20)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 18.0 / 255.0).opacity(0.94))
+                }
+
+                if let blockedURL = browser.blockedPopupURL {
+                    HStack(spacing: 8) {
+                        Text("Popup blocked")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(.white)
+                        Button("Open") {
+                            browser.blockedPopupURL = nil
+                            browser.webView.load(URLRequest(url: blockedURL))
+                        }
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(.black)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0), in: Capsule())
+                        Button {
+                            browser.blockedPopupURL = nil
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Color.black.opacity(0.86), in: Capsule())
+                    .padding(.top, 10)
                 }
 
                 if copiedToast {
@@ -3386,9 +3494,11 @@ struct InAppBrowserSheet: View {
                 Spacer()
 
                 Button {
-                    onAutoBookmarkURL(browser.currentURL.absoluteString, browser.pageTitle)
-                    bookmarkedCurrent = true
-                    showToast("Bookmarked & Auto-Sorted")
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    onAutoBookmarkURL(browser.currentURL.absoluteString, browser.pageTitle, true) { ok, msg in
+                        bookmarkedCurrent = ok
+                        showToast(msg)
+                    }
                 } label: {
                     Image(systemName: bookmarkedCurrent ? "bookmark.fill" : "bookmark")
                         .font(.system(size: 16, weight: .semibold))
@@ -3400,9 +3510,11 @@ struct InAppBrowserSheet: View {
 
                 Button {
                     let currentStr = browser.currentURL.absoluteString
-                    UIPasteboard.general.string = currentStr
-                    browser.emitCopiedURLIfValid(currentStr)
-                    showToast("Copied & Auto-Bookmarked")
+                    browser.recordLocalCopy(currentStr)
+                    onAutoBookmarkURL(currentStr, browser.pageTitle, true) { ok, msg in
+                        if ok { bookmarkedCurrent = true }
+                        showToast(msg)
+                    }
                 } label: {
                     Image(systemName: "doc.on.doc")
                         .font(.system(size: 16, weight: .semibold))
@@ -3413,6 +3525,14 @@ struct InAppBrowserSheet: View {
                 Spacer()
 
                 Menu {
+                    Button {
+                        browser.toggleDesktopMode()
+                    } label: {
+                        Label(
+                            browser.isDesktopMode ? "Request Mobile Site" : "Request Desktop Site",
+                            systemImage: browser.isDesktopMode ? "iphone" : "desktopcomputer"
+                        )
+                    }
                     Button {
                         openInFirefox()
                     } label: {
@@ -18381,7 +18501,7 @@ struct ContentView: View {
                 nativePlayer.open(offlineManager.makeNativeRequest(for: item))
             }
         }
-        .sheet(item: $store.inAppBrowserItem) { item in
+        .fullScreenCover(item: $store.inAppBrowserItem) { item in
             InAppBrowserSheet(
                 initialURL: item.url,
                 matchFirefoxUA: matchFirefoxUA,
@@ -18394,8 +18514,8 @@ struct ContentView: View {
                         store.handoffPageToImporter(url: url, title: title, html: html)
                     }
                 },
-                onAutoBookmarkURL: { url, title in
-                    store.autoBookmarkURL(url: url, title: title)
+                onAutoBookmarkURL: { url, title, force, done in
+                    store.autoBookmarkURL(url: url, title: title, force: force, completion: done)
                 }
             )
         }
