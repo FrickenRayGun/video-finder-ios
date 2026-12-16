@@ -17805,7 +17805,7 @@ private struct AnklePoolStandoutSceneView: View {
             rigTilt = -sin(postCatch * 28.0) * 2.4 * exp(-postCatch * 10.0)
         }
 
-        let swayDeg = p < 0.47 ? 0.0 : (-sin(max(0.0, p - 0.47) * 28.0) * 10.5 * damp)
+        let swayDeg = p < 0.47 ? 0.0 : (-sin(max(0.0, p - 0.47) * 32.0) * (6.2 + 6.3 * damp))
         let branchFlexDeg: Double
         if p < 0.385 {
             branchFlexDeg = 0.0
@@ -17918,27 +17918,33 @@ private struct AnklePoolStandoutSceneView: View {
             umbAlpha = 0.0
         }
 
-        // Frantic squirming + desperately straining trapped T-arms inward/downward
-        let squirmTime = max(0.0, p - 0.50)
-        let squirmActive = p >= 0.50 ? (smooth((p - 0.50) / 0.035) * bunchedOut) : 0.0
-        let squirmWave = sin(squirmTime * 54.0)
-        let squirmDeg = squirmActive * squirmWave * 4.4
-        let squirmX = squirmActive * squirmWave * 1.7
+        // Frantic squirming, bucking + desperately thrashing trapped T-arms
+        let squirmTime = max(0.0, p - 0.485)
+        let squirmActive = p >= 0.485 ? (smooth((p - 0.485) / 0.03) * bunchedOut) : 0.0
+        let squirmWave = sin(squirmTime * 88.0)
+        let squirmDeg = squirmActive * squirmWave * 9.2
+        let squirmX = squirmActive * squirmWave * 3.4
+        let squirmY = squirmActive * cos(squirmTime * 88.0) * 1.6
 
-        let strainPulse = squirmActive * pow(0.5 + 0.5 * sin(squirmTime * 64.0), 1.6)
-        let tArmStrainDeg: Double
-        if p < 0.50 {
-            tArmStrainDeg = -8.0 * smooth((p - 0.42) / 0.04) * (1.0 - smooth((p - 0.47) / 0.03))
+        let strainPulseL = squirmActive * pow(0.5 + 0.5 * sin(squirmTime * 90.0), 1.3)
+        let strainPulseR = squirmActive * pow(0.5 + 0.5 * sin(squirmTime * 90.0 + 1.4), 1.3)
+        let strainPulse = max(strainPulseL, strainPulseR)
+        let tArmStrainDegL: Double
+        let tArmStrainDegR: Double
+        if p < 0.485 {
+            let j = -10.0 * smooth((p - 0.42) / 0.035) * (1.0 - smooth((p - 0.465) / 0.02))
+            tArmStrainDegL = j; tArmStrainDegR = j
         } else {
-            tArmStrainDeg = -1.5 + 15.5 * strainPulse
+            tArmStrainDegL = -9.0 + 31.0 * strainPulseL
+            tArmStrainDegR = -9.0 + 31.0 * strainPulseR
         }
-        let bunchedTugY = -2.0 * (1.0 - squirmActive) * bunchedAlpha + (-0.6 + 1.9 * strainPulse) * squirmActive
-        let bunchedScaleX = 1.0 - 0.035 * strainPulse
+        let bunchedTugY = -2.0 * (1.0 - squirmActive) * bunchedAlpha + (-1.0 + 2.6 * strainPulse) * squirmActive
+        let bunchedScaleX = 1.0 - 0.05 * strainPulse
 
-        // Embarrassment cues + rolling tears + ground shadow
+        // Embarrassment cues + frantic panicked head shakes + ground shadow
         let shyBlend = p < 0.445 ? 0.0 : (p > 0.94 ? (1.0 - smooth((p - 0.94) / 0.025)) : smooth((p - 0.445) / 0.035))
         let blushPulse = shyBlend * (0.86 + 0.14 * sin(postCatch * 22.0))
-        let headShyDeg = p < 0.42 ? 0.0 : (p < 0.50 ? lerp(0.0, -5.0, smooth((p - 0.42) / 0.05)) : (shyBlend * (9.2 + sin(squirmTime * 38.0) * 2.8)))
+        let headShyDeg = p < 0.42 ? 0.0 : (p < 0.485 ? lerp(0.0, -7.0, smooth((p - 0.42) / 0.045)) : (shyBlend * (2.5 + sin(squirmTime * 72.0) * 12.5)))
         let headShyY = p < 0.50 ? (-1.4 * trappedArmsAlpha) : (1.7 * shyBlend)
         let sweatCycle = postCatch > 0.01 ? ((postCatch * 4.4).truncatingRemainder(dividingBy: 1.0)) : 0.0
         let sweatAlpha = shyBlend * (sweatCycle < 0.15 ? (sweatCycle / 0.15) : (sweatCycle > 0.80 ? ((1.0 - sweatCycle) / 0.20) : 1.0))
@@ -17970,11 +17976,11 @@ private struct AnklePoolStandoutSceneView: View {
             shinDegL = lerp(10.0, 11.0, u)
             shinDegR = lerp(-10.0, -11.0, u)
         } else {
-            let w = sin(squirmTime * 54.0)
-            thighDegL = -8.5 - w * 3.2
-            thighDegR = 8.5 + w * 3.2
-            shinDegL = 8.0 + w * 6.0
-            shinDegR = -8.0 - w * 6.0
+            let w = sin(squirmTime * 80.0)
+            thighDegL = -4.0 - w * 18.0
+            thighDegR = 4.0 - w * 18.0
+            shinDegL = 6.0 + w * 26.0
+            shinDegR = -6.0 + w * 26.0
         }
 
         // Crowd laughing bounce & staggered camera flash bursts
@@ -18168,9 +18174,9 @@ private struct AnklePoolStandoutSceneView: View {
                 yfx.stroke(yankArrows, with: .color(vfPink.opacity(yankFxAlpha)), style: stroke20)
             }
 
-            // Squirming character core
+            // Squirming character core (with vertical bucking)
             var sq = ch
-            sq.translateBy(x: 60 + CGFloat(squirmX), y: 62)
+            sq.translateBy(x: 60 + CGFloat(squirmX), y: 62 + CGFloat(squirmY))
             sq.rotate(by: .degrees(squirmDeg))
             sq.translateBy(x: -60, y: -62)
 
@@ -18216,7 +18222,7 @@ private struct AnklePoolStandoutSceneView: View {
             if trappedArmsAlpha > 0.02 {
                 var tl = sq
                 tl.translateBy(x: 46, y: 35)
-                tl.rotate(by: .degrees(-tArmStrainDeg))
+                tl.rotate(by: .degrees(-tArmStrainDegL))
                 tl.translateBy(x: -46, y: -35)
                 let tArmL = Path { path in
                     path.move(to: CGPoint(x: 56.6, y: 31.8))
@@ -18231,7 +18237,7 @@ private struct AnklePoolStandoutSceneView: View {
 
                 var tr = sq
                 tr.translateBy(x: 74, y: 35)
-                tr.rotate(by: .degrees(tArmStrainDeg))
+                tr.rotate(by: .degrees(tArmStrainDegR))
                 tr.translateBy(x: -74, y: -35)
                 let tArmR = Path { path in
                     path.move(to: CGPoint(x: 63.4, y: 31.8))
