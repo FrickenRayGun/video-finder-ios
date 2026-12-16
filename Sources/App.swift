@@ -17869,7 +17869,7 @@ private struct AnklePoolStandoutSceneView: View {
 
         // Bunched dress & trapped T-shape arms stay active from snag through dangle (42%..94%)
         let bunchedIn = smooth((p - 0.428) / 0.018)
-        let bunchedOut = p > 0.94 ? (1.0 - smooth((p - 0.94) / 0.025)) : 1.0
+        let bunchedOut = p > 0.955 ? (1.0 - smooth((p - 0.955) / 0.02)) : 1.0
         let bunchedAlpha = p >= 0.428 ? (bunchedIn * bunchedOut) : 0.0
         let trappedIn = smooth((p - 0.418) / 0.018)
         let trappedArmsAlpha = p >= 0.418 ? (trappedIn * bunchedOut) : 0.0
