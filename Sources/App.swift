@@ -17234,20 +17234,18 @@ private struct AnklePoolStandoutSceneView: View {
         let invDressScaleY = lerp(0.22, 1.0, invDrapeIn) + (p >= 0.20 && p <= 0.28 ? sin(((p - 0.20) / 0.08) * Double.pi * 2.0) * 0.04 : 0.0) + (p >= 0.82 && p <= 0.94 ? 0.03 * smooth((p - 0.82) / 0.05) : 0.0)
         let invDressSwayDeg = p >= 0.20 ? (sin((p - 0.20) * 26.0) * 2.0 * invDrapeOut) : 0.0
 
-        // Inverted arms draping downward under gravity while scanning with pistol + laser
+        // Both arms dangle downward below her (local -Y = screen down) with smooth pistol scan + gentle sway
         let pistolDeg: Double
         if p < 0.12 {
-            pistolDeg = 18.0
+            pistolDeg = -10.0
         } else if p < 0.84 {
             let u = (p - 0.12) / 0.72
-            pistolDeg = 27.0 + cos(u * Double.pi * 4.0) * 16.0
+            pistolDeg = -cos(u * Double.pi * 4.0) * 14.0
         } else {
-            pistolDeg = lerp(43.0, 18.0, smooth((p - 0.84) / 0.08))
+            pistolDeg = lerp(-14.0, -10.0, smooth((p - 0.84) / 0.08))
         }
-        let armAimInvY = 2.5 + sin(p * Double.pi * 4.0) * 0.8
         let laserAlpha = (p >= 0.19 && p <= 0.83) ? (smooth((p - 0.19) / 0.035) * (1.0 - smooth((p - 0.80) / 0.03)) * 0.68) : 0.0
-        let ropeArmDeg = 17.0 - sin(p * Double.pi * 4.0) * 7.0
-        let armRopeInvY = 2.2 + cos(p * Double.pi * 4.0) * 0.6
+        let ropeArmDeg = sin(p * Double.pi * 4.0 - 0.6) * 3.8
 
         // Right leg taut & straight on the rappel line; left leg bent into a sexy triangle (figure-4) pose
         let triDrift = sin(p * Double.pi * 4.0) * 2.0
@@ -17376,24 +17374,24 @@ private struct AnklePoolStandoutSceneView: View {
             hi.fill(invHair, with: .color(hairDark))
             hi.stroke(invHair, with: .color(Color.white.opacity(0.68)), lineWidth: 1.35)
 
-            // Left arm inverted downward under gravity
+            // Left arm dangling downward below her shoulders (local -Y = screen down)
             var armL = ch
-            armL.translateBy(x: 47, y: 36 + CGFloat(armRopeInvY))
+            armL.translateBy(x: 47, y: 36)
             armL.rotate(by: .degrees(ropeArmDeg))
             armL.translateBy(x: -47, y: -36)
             let armLPath = Path { path in
                 path.move(to: CGPoint(x: 56.6, y: 31.8))
-                path.addCurve(to: CGPoint(x: 45.6, y: 36.2), control1: CGPoint(x: 53.8, y: 34.4), control2: CGPoint(x: 50.0, y: 35.6))
-                path.addCurve(to: CGPoint(x: 41.6, y: 69.0), control1: CGPoint(x: 40.6, y: 45.0), control2: CGPoint(x: 39.2, y: 57.2))
-                path.addCurve(to: CGPoint(x: 46.2, y: 68.6), control1: CGPoint(x: 42.4, y: 72.0), control2: CGPoint(x: 45.8, y: 71.8))
-                path.addCurve(to: CGPoint(x: 47.4, y: 41.8), control1: CGPoint(x: 45.2, y: 58.6), control2: CGPoint(x: 45.8, y: 48.6))
+                path.addCurve(to: CGPoint(x: 45.8, y: 34.8), control1: CGPoint(x: 53.8, y: 34.4), control2: CGPoint(x: 49.8, y: 35.4))
+                path.addCurve(to: CGPoint(x: 40.6, y: 2.4), control1: CGPoint(x: 41.4, y: 26.2), control2: CGPoint(x: 39.8, y: 14.4))
+                path.addCurve(to: CGPoint(x: 44.8, y: 2.4), control1: CGPoint(x: 41.0, y: -0.8), control2: CGPoint(x: 44.4, y: -0.8))
+                path.addCurve(to: CGPoint(x: 48.6, y: 39.2), control1: CGPoint(x: 45.2, y: 13.4), control2: CGPoint(x: 46.4, y: 23.8))
             }
             armL.fill(armLPath, with: .color(darkFill))
             armL.stroke(armLPath, with: .color(lineWhite), style: stroke20)
 
-            // Right arm inverted downward under gravity while scanning with tactical pistol + laser
+            // Right arm dangling downward below her while scanning with tactical pistol + laser
             var armR = ch
-            armR.translateBy(x: 73, y: 36 + CGFloat(armAimInvY))
+            armR.translateBy(x: 73, y: 36)
             armR.rotate(by: .degrees(pistolDeg))
             armR.translateBy(x: -73, y: -36)
             let armRPath = Path { path in
@@ -17687,7 +17685,7 @@ private struct AnklePoolStandoutSceneView: View {
                 nd.stroke(brocadeLines, with: .color(brocadeTint.opacity(0.42 * normDressAlpha)), lineWidth: 1.05)
             }
 
-            // Opaque flipped red dress kept cleanly clear of her head around her shoulders/collar
+            // Opaque flipped red dress with open collar cutout framing her head cleanly (zero face clipping)
             if invDressAlpha > 0.02 {
                 var id = ch
                 id.translateBy(x: 60, y: 35)
@@ -17695,19 +17693,23 @@ private struct AnklePoolStandoutSceneView: View {
                 id.scaleBy(x: 1.0, y: CGFloat(invDressScaleY))
                 id.translateBy(x: -60, y: -35)
                 let invDress = Path { path in
-                    path.move(to: CGPoint(x: 43.8, y: 38.2))
-                    path.addQuadCurve(to: CGPoint(x: 76.2, y: 38.2), control: CGPoint(x: 60.0, y: 40.8))
-                    path.addCurve(to: CGPoint(x: 81.8, y: 13.6), control1: CGPoint(x: 79.4, y: 29.6), control2: CGPoint(x: 81.2, y: 21.2))
-                    path.addQuadCurve(to: CGPoint(x: 60.0, y: 13.2), control: CGPoint(x: 71.5, y: 16.8))
-                    path.addQuadCurve(to: CGPoint(x: 38.2, y: 13.6), control: CGPoint(x: 48.5, y: 16.8))
-                    path.addCurve(to: CGPoint(x: 43.8, y: 38.2), control1: CGPoint(x: 38.8, y: 21.2), control2: CGPoint(x: 40.6, y: 29.6))
+                    path.move(to: CGPoint(x: 43.8, y: 39.2))
+                    path.addQuadCurve(to: CGPoint(x: 76.2, y: 39.2), control: CGPoint(x: 60.0, y: 42.0))
+                    path.addCurve(to: CGPoint(x: 86.2, y: -4.0), control1: CGPoint(x: 81.0, y: 27.6), control2: CGPoint(x: 84.8, y: 12.6))
+                    path.addQuadCurve(to: CGPoint(x: 72.2, y: -5.2), control: CGPoint(x: 78.4, y: -1.2))
+                    path.addCurve(to: CGPoint(x: 68.4, y: 33.4), control1: CGPoint(x: 71.6, y: 11.4), control2: CGPoint(x: 71.2, y: 24.4))
+                    path.addQuadCurve(to: CGPoint(x: 51.6, y: 33.4), control: CGPoint(x: 60.0, y: 35.8))
+                    path.addCurve(to: CGPoint(x: 47.8, y: -5.2), control1: CGPoint(x: 48.8, y: 24.4), control2: CGPoint(x: 48.4, y: 11.4))
+                    path.addQuadCurve(to: CGPoint(x: 33.8, y: -4.0), control: CGPoint(x: 41.6, y: -1.2))
+                    path.addCurve(to: CGPoint(x: 43.8, y: 39.2), control1: CGPoint(x: 35.2, y: 12.6), control2: CGPoint(x: 39.0, y: 27.6))
                     path.closeSubpath()
                 }
                 id.fill(invDress, with: .color(dressCrimson.opacity(invDressAlpha)))
                 id.stroke(invDress, with: .color(vfPink.opacity(invDressAlpha)), style: stroke18)
                 let invFolds = Path { path in
-                    path.move(to: CGPoint(x: 44.6, y: 32.4)); path.addQuadCurve(to: CGPoint(x: 75.4, y: 32.4), control: CGPoint(x: 60.0, y: 34.6))
-                    path.move(to: CGPoint(x: 41.4, y: 22.8)); path.addQuadCurve(to: CGPoint(x: 78.6, y: 22.8), control: CGPoint(x: 60.0, y: 25.4))
+                    path.move(to: CGPoint(x: 41.8, y: 24.0)); path.addLine(to: CGPoint(x: 38.6, y: 2.0))
+                    path.move(to: CGPoint(x: 78.2, y: 24.0)); path.addLine(to: CGPoint(x: 81.4, y: 2.0))
+                    path.move(to: CGPoint(x: 45.6, y: 35.4)); path.addQuadCurve(to: CGPoint(x: 74.4, y: 35.4), control: CGPoint(x: 60.0, y: 38.0))
                 }
                 id.stroke(invFolds, with: .color(brocadeTint.opacity(0.44 * invDressAlpha)), lineWidth: 1.05)
             }
