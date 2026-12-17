@@ -4726,7 +4726,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
 
     static let availableRates: [Float] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
 
-    let player = AVPlayer()
+    private(set) var player = AVPlayer()
     var onTimeSync: ((Double) -> Void)?
     var onDismiss: ((Double, Bool) -> Void)?
     var onNativePlaybackStarted: ((NativeVideoRequest) -> Void)?
@@ -4744,6 +4744,9 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     private var orientationApplied = false
     private var openedAt: Date = .distantPast
     private var fallbackAttemptedForCurrentRequest = false
+    private var mediaResetRetriesForCurrentRequest = 0
+    private var pendingMediaResetAttempt = 0
+    private var mediaResetRecoveryWorkItem: DispatchWorkItem?
     private var deviceOrientationObserver: NSObjectProtocol?
     private var audioInterruptionObserver: NSObjectProtocol?
     private var playerObservations: [NSKeyValueObservation] = []
@@ -4769,9 +4772,11 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         observePlayerState()
         observeDeviceOrientation()
         observeAudioSessionInterruptions()
+        ensureMediaResetObserver()
     }
 
     deinit {
+        mediaResetRecoveryWorkItem?.cancel()
         if let token = timeObserver {
             player.removeTimeObserver(token)
         }
@@ -4783,6 +4788,9 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         }
         if let intObs = audioInterruptionObserver {
             NotificationCenter.default.removeObserver(intObs)
+        }
+        if let resetObs = mediaResetObserver {
+            NotificationCenter.default.removeObserver(resetObs)
         }
     }
 
@@ -4840,6 +4848,81 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
 
     private var mediaResetObserver: NSObjectProtocol?
 
+    private func rebuildPlayerForMediaReset() {
+        clearItemObservers()
+        if let token = timeObserver {
+            player.removeTimeObserver(token)
+            timeObserver = nil
+        }
+        playerObservations.forEach { $0.invalidate() }
+        playerObservations.removeAll()
+
+        if pipController?.isPictureInPictureActive == true {
+            isRestoringFromPiP = false
+            pipController?.stopPictureInPicture()
+        }
+        pipPossibleObservation?.invalidate()
+        pipPossibleObservation = nil
+        pipController = nil
+
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+
+        prewarmedURL = nil
+        prewarmedAsset = nil
+        prewarmedItem = nil
+
+        let oldLayer = attachedLayer
+        oldLayer?.player = nil
+
+        let fresh = AVPlayer()
+        fresh.automaticallyWaitsToMinimizeStalling = true
+        fresh.allowsExternalPlayback = true
+        fresh.appliesMediaSelectionCriteriaAutomatically = false
+        fresh.isMuted = isMuted
+        fresh.volume = isMuted ? 0.0 : 1.0
+        player = fresh
+
+        observePlayerState()
+        activatePlaybackAudioSession()
+
+        if let layer = oldLayer {
+            layer.player = fresh
+            layer.videoGravity = isAspectFill ? .resizeAspectFill : .resizeAspect
+            configurePiPController(for: layer)
+        }
+    }
+
+    private func scheduleMediaResetRecovery(attempt: Int) {
+        guard let req = activeRequest else { return }
+        let reqID = req.id
+        let resumeSec = currentTime > 0.5 ? currentTime : req.startTime
+        isBuffering = true
+        errorMessage = nil
+        mediaResetRecoveryWorkItem?.cancel()
+        rebuildPlayerForMediaReset()
+
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.activeRequest?.id == reqID else { return }
+            self.mediaResetRecoveryWorkItem = nil
+            self.pendingMediaResetAttempt = attempt
+            let recovered = NativeVideoRequest(
+                url: req.url,
+                title: req.title,
+                startTime: resumeSec,
+                headers: req.headers,
+                videoWidth: req.videoWidth,
+                videoHeight: req.videoHeight,
+                isPortraitVideo: req.isPortraitVideo,
+                markers: req.markers,
+                startMuted: self.isMuted
+            )
+            self.open(recovered)
+        }
+        mediaResetRecoveryWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
+    }
+
     private func ensureMediaResetObserver() {
         guard mediaResetObserver == nil else { return }
         mediaResetObserver = NotificationCenter.default.addObserver(
@@ -4848,9 +4931,11 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             queue: .main
         ) { [weak self] _ in
             guard let self = self else { return }
-            self.activatePlaybackAudioSession()
             if self.activeRequest != nil {
-                self.retryCurrent()
+                let nextAttempt = min(2, self.mediaResetRetriesForCurrentRequest + 1)
+                self.scheduleMediaResetRecovery(attempt: nextAttempt)
+            } else {
+                self.rebuildPlayerForMediaReset()
             }
         }
     }
@@ -5007,7 +5092,12 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     func open(_ request: NativeVideoRequest) {
         let startOnMain = { [weak self] in
             guard let self = self else { return }
+            self.mediaResetRecoveryWorkItem?.cancel()
+            self.mediaResetRecoveryWorkItem = nil
             self.isMuted = request.startMuted
+            if self.player.status == .failed {
+                self.rebuildPlayerForMediaReset()
+            }
             self.player.isMuted = request.startMuted
             self.player.volume = request.startMuted ? 0.0 : 1.0
             self.activatePlaybackAudioSession()
@@ -5023,6 +5113,8 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             self.activeRequest = request
             self.openedAt = Date()
             self.fallbackAttemptedForCurrentRequest = false
+            self.mediaResetRetriesForCurrentRequest = self.pendingMediaResetAttempt
+            self.pendingMediaResetAttempt = 0
             self.isPortraitVideo = request.isPortraitVideo
             let devOrient = UIDevice.current.orientation
             self.hasSeenLandscapeDeviceOrientation = (devOrient == .landscapeLeft || devOrient == .landscapeRight)
@@ -5134,9 +5226,24 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         }
     }
 
-    func retryCurrent() {
+    func retryCurrent(rebuildPlayer: Bool = true) {
         guard let req = activeRequest else { return }
-        open(req)
+        let resumeSec = currentTime > 0.5 ? currentTime : req.startTime
+        if rebuildPlayer || player.status == .failed {
+            rebuildPlayerForMediaReset()
+        }
+        let refreshed = NativeVideoRequest(
+            url: req.url,
+            title: req.title,
+            startTime: resumeSec,
+            headers: req.headers,
+            videoWidth: req.videoWidth,
+            videoHeight: req.videoHeight,
+            isPortraitVideo: req.isPortraitVideo,
+            markers: req.markers,
+            startMuted: isMuted
+        )
+        open(refreshed)
     }
 
     func close(resumeInWeb: Bool = false) {
@@ -5145,6 +5252,8 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         hideControlsWorkItem?.cancel()
         seekFeedbackWorkItem?.cancel()
         aspectFeedbackWorkItem?.cancel()
+        mediaResetRecoveryWorkItem?.cancel()
+        mediaResetRecoveryWorkItem = nil
 
         isRestoringFromPiP = false
         pipSessionID = nil
@@ -5876,6 +5985,15 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                     self.errorMessage = nil
                     self.updateNowPlayingInfo()
                 case .failed:
+                    let failedErr = (item.error ?? self.player.error) as NSError?
+                    let failedUnderlying = failedErr?.userInfo[NSUnderlyingErrorKey] as? NSError
+                    let isMediaServicesReset =
+                        (failedErr?.domain == AVFoundationErrorDomain && failedErr?.code == AVError.mediaServicesWereReset.rawValue) ||
+                        (failedUnderlying?.domain == AVFoundationErrorDomain && failedUnderlying?.code == AVError.mediaServicesWereReset.rawValue)
+                    if isMediaServicesReset, self.mediaResetRetriesForCurrentRequest < 2, self.activeRequest != nil {
+                        self.scheduleMediaResetRecovery(attempt: self.mediaResetRetriesForCurrentRequest + 1)
+                        return
+                    }
                     if !self.fallbackAttemptedForCurrentRequest, let req = self.activeRequest, !req.isLocalOfflineFile, (req.url.host == "127.0.0.1" || req.url.host == "localhost") {
                         self.fallbackAttemptedForCurrentRequest = true
                         let retryURL = (item.asset as? AVURLAsset)?.url ?? req.url
