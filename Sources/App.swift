@@ -4714,6 +4714,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     @Published var loopB: Double? = nil
     @Published var storyboardSprite: StoryboardSpriteData? = nil
     @Published var isGrabbingFrame = false
+    @Published var isExportingClip = false
     @Published private(set) var isScrubbing = false
     private var lastAutoJumpAt: Date = .distantPast
     private var spriteLoadTask: Task<Void, Never>? = nil
@@ -5447,6 +5448,14 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     }
 
     private func videoIdentifier(from url: URL) -> String? {
+        let path = url.path
+        for prefix in ["/video-hls/", "/video-low/", "/stream/", "/video/"] {
+            if path.hasPrefix(prefix) {
+                let raw = String(path.dropFirst(prefix.count))
+                let first = (raw.removingPercentEncoding ?? raw).split(separator: "/").first.map(String.init) ?? ""
+                if !first.isEmpty { return first }
+            }
+        }
         let comps = url.pathComponents
         if let idx = comps.firstIndex(of: "video"), idx + 1 < comps.count {
             let vid = comps[idx + 1]
@@ -5542,6 +5551,70 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             await MainActor.run {
                 guard let self = self else { return }
                 self.isGrabbingFrame = false
+                self.showTransientFeedback(msg)
+            }
+        }
+    }
+
+    func jumpToTimestamp(_ seconds: Double) {
+        let cap = duration > 0 ? duration : Double.greatestFiniteMagnitude
+        let clamped = max(0, min(cap, seconds))
+        seek(to: clamped)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    func exportClipToInbox() {
+        guard !isExportingClip,
+              let req = activeRequest,
+              !req.isLocalOfflineFile,
+              req.url.host != "127.0.0.1",
+              req.url.host != "localhost",
+              let vid = videoIdentifier(from: req.url),
+              let origin = serverOrigin(from: req.url),
+              let endpoint = URL(string: "\(origin)/api/video/export-clip") else {
+            return
+        }
+        let cur = max(0, currentTime)
+        let dur = duration > 0 ? duration : Double.greatestFiniteMagnitude
+        let startSec: Double
+        let endSec: Double
+        if let a = loopA, let b = loopB, b > a + 0.4 {
+            startSec = max(0, a)
+            endSec = min(dur, b)
+        } else {
+            startSec = max(0, cur - 5)
+            endSec = dur.isFinite ? min(dur, cur + 10) : (cur + 10)
+        }
+        guard endSec > startSec + 0.3 else {
+            showTransientFeedback("Clip range is too short")
+            return
+        }
+        isExportingClip = true
+        setSettingsMenuOpen(false)
+        showTransientFeedback("Exporting clip...")
+
+        var urlReq = URLRequest(url: endpoint)
+        urlReq.httpMethod = "POST"
+        urlReq.timeoutInterval = 45
+        urlReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        urlReq.setValue(origin, forHTTPHeaderField: "Origin")
+        for (k, v) in req.headers { urlReq.setValue(v, forHTTPHeaderField: k) }
+        urlReq.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "id": vid,
+            "start": startSec,
+            "end": endSec
+        ])
+
+        Task.detached { [weak self] in
+            var msg = "Clip export failed"
+            if let (_, resp) = try? await URLSession.shared.data(for: urlReq),
+               let http = resp as? HTTPURLResponse,
+               (200...299).contains(http.statusCode) {
+                msg = "Exported clip to Video Inbox"
+            }
+            await MainActor.run {
+                guard let self = self else { return }
+                self.isExportingClip = false
                 self.showTransientFeedback(msg)
             }
         }
@@ -6896,19 +6969,59 @@ struct NativePlayerOverlayView: View {
                 }
                 .accessibilityLabel(controller.hasActiveABLoop ? "Disable 5 second loop" : "Loop 5 seconds around current time")
 
-                if let req = controller.activeRequest,
-                   !req.isLocalOfflineFile,
-                   req.url.host != "127.0.0.1",
-                   req.url.host != "localhost" {
-                    Button {
-                        grabFrameToPosts(request: req, at: controller.currentTime)
-                    } label: {
-                        Image(systemName: "camera")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 34, height: 34)
+                if let req = controller.activeRequest {
+                    let canLiveCapture = !req.isLocalOfflineFile && req.url.host != "127.0.0.1" && req.url.host != "localhost"
+                    let sortedMarkers = req.markers.sorted { $0.time < $1.time }
+                    if canLiveCapture || !sortedMarkers.isEmpty {
+                        Menu {
+                            if canLiveCapture {
+                                Section("Capture") {
+                                    Button {
+                                        controller.grabCurrentFrameToPosts()
+                                    } label: {
+                                        Label(
+                                            controller.isGrabbingFrame ? "Saving Frame..." : "Grab Frame",
+                                            systemImage: "camera.viewfinder"
+                                        )
+                                    }
+                                    .disabled(controller.isGrabbingFrame)
+
+                                    Button {
+                                        controller.exportClipToInbox()
+                                    } label: {
+                                        Label(
+                                            controller.isExportingClip
+                                                ? "Exporting Clip..."
+                                                : (controller.hasActiveABLoop ? "Export A-B Clip" : "Export 15s Clip"),
+                                            systemImage: "film"
+                                        )
+                                    }
+                                    .disabled(controller.isExportingClip)
+                                }
+                            }
+                            if !sortedMarkers.isEmpty {
+                                Section("Timestamps (\(sortedMarkers.count))") {
+                                    ForEach(Array(sortedMarkers.enumerated()), id: \.offset) { _, marker in
+                                        let kindLabel = marker.kind == "exposure" ? "Exposure" : "Underwear"
+                                        Button {
+                                            controller.jumpToTimestamp(marker.time)
+                                        } label: {
+                                            Label(
+                                                "\(formatTime(marker.time)) \u{00B7} \(kindLabel)",
+                                                systemImage: marker.kind == "exposure" ? "sparkles" : "bookmark.fill"
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "camera")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 34, height: 34)
+                        }
+                        .accessibilityLabel("Capture and Timestamps")
                     }
-                    .accessibilityLabel("Save frame to Posts")
                 }
             }
 
@@ -7655,8 +7768,16 @@ private struct LoadingAnimationSettingsSection: View {
         PantsPullLoadingView.LoadingVariant.parseFavorites(favsCsv)
     }
 
+    private var isMultiActive: Bool {
+        !selectedPool.isEmpty && (selectedRaw == -2 || selectedRaw == -1)
+    }
+
+    private var isAllActive: Bool {
+        selectedRaw == -3 || (selectedRaw == -1 && selectedPool.isEmpty)
+    }
+
     private var activeSummary: String {
-        if selectedRaw == -2 && !selectedPool.isEmpty {
+        if isMultiActive {
             return "Multi-Select (\(selectedPool.count))"
         }
         if selectedRaw >= 0, let v = PantsPullLoadingView.LoadingVariant(rawValue: selectedRaw) {
@@ -7673,14 +7794,13 @@ private struct LoadingAnimationSettingsSection: View {
 
     private func toggleInPool(_ variant: PantsPullLoadingView.LoadingVariant) {
         var next = selectedPool
-        let adding = !next.contains(variant.rawValue)
-        if adding { next.insert(variant.rawValue) }
-        else { next.remove(variant.rawValue) }
+        if next.contains(variant.rawValue) { next.remove(variant.rawValue) }
+        else { next.insert(variant.rawValue) }
         favsCsv = PantsPullLoadingView.LoadingVariant.encodeFavorites(next)
-        if adding && !next.isEmpty {
+        if !next.isEmpty {
             selectedRaw = -2
-        } else if next.isEmpty && selectedRaw == -2 {
-            selectedRaw = -1
+        } else if selectedRaw == -2 || selectedRaw == -1 {
+            selectedRaw = -3
         }
     }
 
@@ -7704,10 +7824,10 @@ private struct LoadingAnimationSettingsSection: View {
 
             // 3-mode quick switcher
             HStack(spacing: 6) {
-                modePill(title: "All (\(PantsPullLoadingView.LoadingVariant.allCases.count))", active: selectedRaw == -1) {
-                    selectedRaw = -1
+                modePill(title: "All (\(PantsPullLoadingView.LoadingVariant.allCases.count))", active: isAllActive) {
+                    selectedRaw = -3
                 }
-                modePill(title: "Multi (\(selectedPool.count))", active: selectedRaw == -2) {
+                modePill(title: "Multi (\(selectedPool.count))", active: isMultiActive) {
                     if selectedPool.isEmpty {
                         favsCsv = PantsPullLoadingView.LoadingVariant.encodeFavorites([previewVariant.rawValue])
                     }
@@ -7886,14 +8006,13 @@ private struct LoadingAnimationBrowserView: View {
 
     private func toggleInPool(_ variant: PantsPullLoadingView.LoadingVariant) {
         var next = selectedPool
-        let adding = !next.contains(variant.rawValue)
-        if adding { next.insert(variant.rawValue) }
-        else { next.remove(variant.rawValue) }
+        if next.contains(variant.rawValue) { next.remove(variant.rawValue) }
+        else { next.insert(variant.rawValue) }
         favsCsv = PantsPullLoadingView.LoadingVariant.encodeFavorites(next)
-        if adding && !next.isEmpty {
+        if !next.isEmpty {
             selectedRaw = -2
-        } else if next.isEmpty && selectedRaw == -2 {
-            selectedRaw = -1
+        } else if selectedRaw == -2 || selectedRaw == -1 {
+            selectedRaw = -3
         }
     }
 
@@ -7912,7 +8031,7 @@ private struct LoadingAnimationBrowserView: View {
             for item in filteredVariants { next.remove(item.rawValue) }
         }
         favsCsv = PantsPullLoadingView.LoadingVariant.encodeFavorites(next)
-        if next.isEmpty && selectedRaw == -2 { selectedRaw = -1 }
+        if next.isEmpty && (selectedRaw == -2 || selectedRaw == -1) { selectedRaw = -3 }
     }
 
     var body: some View {
@@ -7975,10 +8094,12 @@ private struct LoadingAnimationBrowserView: View {
 
                 // Mode bar
                 HStack(spacing: 6) {
-                    browserModePill(title: "Rotate All", active: selectedRaw == -1) {
-                        selectedRaw = -1
+                    let isAllMode = selectedRaw == -3 || (selectedRaw == -1 && selectedPool.isEmpty)
+                    let isMultiMode = !selectedPool.isEmpty && (selectedRaw == -2 || selectedRaw == -1)
+                    browserModePill(title: "Rotate All", active: isAllMode) {
+                        selectedRaw = -3
                     }
-                    browserModePill(title: "Multi-Select (\(selectedPool.count))", active: selectedRaw == -2) {
+                    browserModePill(title: "Multi-Select (\(selectedPool.count))", active: isMultiMode) {
                         if selectedPool.isEmpty {
                             favsCsv = PantsPullLoadingView.LoadingVariant.encodeFavorites([previewVariant.rawValue])
                         }
@@ -19421,12 +19542,26 @@ private struct AnklePoolStandoutSceneView: View {
         let vfPinkLight = Color(red: 1.0, green: 141.0 / 255.0, blue: 163.0 / 255.0)
         let tearFill = Color(red: 232.0 / 255.0, green: 246.0 / 255.0, blue: 1.0)
         let tearTrack = Color(red: 216.0 / 255.0, green: 240.0 / 255.0, blue: 1.0)
-        let dressFill = Color(red: 44.0 / 255.0, green: 16.0 / 255.0, blue: 32.0 / 255.0)
-        let lineWhite = Color.white.opacity(0.68)
-        let lineSoft = Color(red: 200.0 / 255.0, green: 200.0 / 255.0, blue: 210.0 / 255.0).opacity(0.68)
-        let linePelvis = Color(red: 236.0 / 255.0, green: 236.0 / 255.0, blue: 242.0 / 255.0).opacity(0.68)
-        let darkFill = Color(red: 16.0 / 255.0, green: 16.0 / 255.0, blue: 21.0 / 255.0)
-        let hairDark = Color(red: 18.0 / 255.0, green: 16.0 / 255.0, blue: 28.0 / 255.0)
+        let dressFill = Color(red: 38.0 / 255.0, green: 29.0 / 255.0, blue: 62.0 / 255.0)
+        let coatTrim = Color(red: 102.0 / 255.0, green: 84.0 / 255.0, blue: 148.0 / 255.0)
+        let coatLining = Color(red: 176.0 / 255.0, green: 26.0 / 255.0, blue: 44.0 / 255.0)
+        let umbRed = Color(red: 218.0 / 255.0, green: 28.0 / 255.0, blue: 42.0 / 255.0)
+        let umbRedRim = Color(red: 250.0 / 255.0, green: 72.0 / 255.0, blue: 86.0 / 255.0)
+        let umbRib = Color(red: 118.0 / 255.0, green: 14.0 / 255.0, blue: 24.0 / 255.0)
+        let gloveRed = Color(red: 184.0 / 255.0, green: 26.0 / 255.0, blue: 44.0 / 255.0)
+        let goldAccent = Color(red: 214.0 / 255.0, green: 176.0 / 255.0, blue: 92.0 / 255.0)
+        let skinFill = Color(red: 228.0 / 255.0, green: 218.0 / 255.0, blue: 232.0 / 255.0)
+        let skinLine = Color(red: 120.0 / 255.0, green: 102.0 / 255.0, blue: 126.0 / 255.0)
+        let skinSoft = Color(red: 158.0 / 255.0, green: 138.0 / 255.0, blue: 164.0 / 255.0)
+        let bootDark = Color(red: 28.0 / 255.0, green: 21.0 / 255.0, blue: 35.0 / 255.0)
+        let bootHighlight = Color(red: 76.0 / 255.0, green: 60.0 / 255.0, blue: 92.0 / 255.0)
+        let sheerStocking = Color(red: 72.0 / 255.0, green: 56.0 / 255.0, blue: 78.0 / 255.0).opacity(0.62)
+        let nipPink = Color(red: 222.0 / 255.0, green: 114.0 / 255.0, blue: 142.0 / 255.0)
+        let lineWhite = skinLine
+        let lineSoft = skinSoft
+        let linePelvis = Color(red: 146.0 / 255.0, green: 124.0 / 255.0, blue: 152.0 / 255.0)
+        let darkFill = skinFill
+        let hairDark = Color(red: 38.0 / 255.0, green: 22.0 / 255.0, blue: 34.0 / 255.0)
         let crowdDark = Color(red: 13.0 / 255.0, green: 11.0 / 255.0, blue: 22.0 / 255.0)
         let crowdMid = Color(red: 16.0 / 255.0, green: 13.0 / 255.0, blue: 26.0 / 255.0)
 
@@ -19589,22 +19724,22 @@ private struct AnklePoolStandoutSceneView: View {
         // Frantic squirming, bucking + desperately thrashing trapped T-arms
         let squirmTime = max(0.0, p - 0.485)
         let squirmActive = p >= 0.485 ? (smooth((p - 0.485) / 0.03) * bunchedOut) : 0.0
-        let squirmWave = sin(squirmTime * 88.0)
-        let squirmDeg = squirmActive * squirmWave * 9.2
-        let squirmX = squirmActive * squirmWave * 3.4
-        let squirmY = squirmActive * cos(squirmTime * 88.0) * 1.6
+        let squirmWave = sin(squirmTime * 36.0)
+        let squirmDeg = squirmActive * squirmWave * 3.5
+        let squirmX = squirmActive * squirmWave * 1.2
+        let squirmY = squirmActive * cos(squirmTime * 36.0) * 0.6
 
-        let strainPulseL = squirmActive * pow(0.5 + 0.5 * sin(squirmTime * 90.0), 1.3)
-        let strainPulseR = squirmActive * pow(0.5 + 0.5 * sin(squirmTime * 90.0 + 1.4), 1.3)
+        let strainPulseL = squirmActive * pow(0.5 + 0.5 * sin(squirmTime * 38.0), 1.3)
+        let strainPulseR = squirmActive * pow(0.5 + 0.5 * sin(squirmTime * 38.0 + 1.4), 1.3)
         let strainPulse = max(strainPulseL, strainPulseR)
         let tArmStrainDegL: Double
         let tArmStrainDegR: Double
         if p < 0.485 {
-            let j = -10.0 * smooth((p - 0.42) / 0.035) * (1.0 - smooth((p - 0.465) / 0.02))
+            let j = -4.0 * smooth((p - 0.42) / 0.035) * (1.0 - smooth((p - 0.465) / 0.02))
             tArmStrainDegL = j; tArmStrainDegR = j
         } else {
-            tArmStrainDegL = -9.0 + 31.0 * strainPulseL
-            tArmStrainDegR = -9.0 + 31.0 * strainPulseR
+            tArmStrainDegL = -3.5 + 11.5 * strainPulseL
+            tArmStrainDegR = -3.5 + 11.5 * strainPulseR
         }
         let bunchedTugY = -2.0 * (1.0 - squirmActive) * bunchedAlpha + (-1.0 + 2.6 * strainPulse) * squirmActive
         let bunchedScaleX = 1.0 - 0.05 * strainPulse
@@ -19612,7 +19747,7 @@ private struct AnklePoolStandoutSceneView: View {
         // Embarrassment cues + frantic panicked head shakes + ground shadow
         let shyBlend = p < 0.445 ? 0.0 : (p > 0.94 ? (1.0 - smooth((p - 0.94) / 0.025)) : smooth((p - 0.445) / 0.035))
         let blushPulse = shyBlend * (0.86 + 0.14 * sin(postCatch * 22.0))
-        let headShyDeg = p < 0.42 ? 0.0 : (p < 0.485 ? lerp(0.0, -7.0, smooth((p - 0.42) / 0.045)) : (shyBlend * (2.5 + sin(squirmTime * 72.0) * 12.5)))
+        let headShyDeg = p < 0.42 ? 0.0 : (p < 0.485 ? lerp(0.0, -4.0, smooth((p - 0.42) / 0.045)) : (shyBlend * (1.2 + sin(squirmTime * 30.0) * 5.0)))
         let headShyY = p < 0.50 ? (-1.4 * trappedArmsAlpha) : (1.7 * shyBlend)
         let sweatCycle = postCatch > 0.01 ? ((postCatch * 4.4).truncatingRemainder(dividingBy: 1.0)) : 0.0
         let sweatAlpha = shyBlend * (sweatCycle < 0.15 ? (sweatCycle / 0.15) : (sweatCycle > 0.80 ? ((1.0 - sweatCycle) / 0.20) : 1.0))
@@ -19644,11 +19779,11 @@ private struct AnklePoolStandoutSceneView: View {
             shinDegL = lerp(10.0, 11.0, u)
             shinDegR = lerp(-10.0, -11.0, u)
         } else {
-            let w = sin(squirmTime * 80.0)
-            thighDegL = -4.0 - w * 18.0
-            thighDegR = 4.0 - w * 18.0
-            shinDegL = 6.0 + w * 26.0
-            shinDegR = -6.0 + w * 26.0
+            let w = sin(squirmTime * 34.0)
+            thighDegL = -3.0 - w * 6.5
+            thighDegR = 3.0 - w * 6.5
+            shinDegL = 4.0 + w * 9.5
+            shinDegR = -4.0 + w * 9.5
         }
 
         // Crowd laughing bounce & staggered camera flash bursts
@@ -19798,7 +19933,7 @@ private struct AnklePoolStandoutSceneView: View {
                     path.addQuadCurve(to: CGPoint(x: 44, y: 11), control: CGPoint(x: 48, y: 11))
                     path.addQuadCurve(to: CGPoint(x: 41, y: 8), control: CGPoint(x: 41, y: 11))
                 }
-                umb.stroke(umbShaft, with: .color(vfPink.opacity(umbAlpha)), style: stroke20)
+                umb.stroke(umbShaft, with: .color(bootDark.opacity(umbAlpha)), style: stroke20)
                 let umbCanopy = Path { path in
                     path.move(to: CGPoint(x: 4, y: -16))
                     path.addQuadCurve(to: CGPoint(x: 48, y: -40), control: CGPoint(x: 16, y: -36))
@@ -19809,8 +19944,14 @@ private struct AnklePoolStandoutSceneView: View {
                     path.addQuadCurve(to: CGPoint(x: 4, y: -16), control: CGPoint(x: 15, y: -22))
                     path.closeSubpath()
                 }
-                umb.fill(umbCanopy, with: .color(dressFill.opacity(umbAlpha)))
-                umb.stroke(umbCanopy, with: .color(vfPink.opacity(umbAlpha)), style: StrokeStyle(lineWidth: 1.7, lineJoin: .round))
+                umb.fill(umbCanopy, with: .color(umbRed.opacity(umbAlpha)))
+                let umbRibs = Path { path in
+                    path.move(to: CGPoint(x: 48, y: -40)); path.addLine(to: CGPoint(x: 26, y: -16))
+                    path.move(to: CGPoint(x: 48, y: -40)); path.addLine(to: CGPoint(x: 48, y: -16))
+                    path.move(to: CGPoint(x: 48, y: -40)); path.addLine(to: CGPoint(x: 70, y: -16))
+                }
+                umb.stroke(umbRibs, with: .color(umbRib.opacity(0.65 * umbAlpha)), style: StrokeStyle(lineWidth: 1.0, lineCap: .round))
+                umb.stroke(umbCanopy, with: .color(umbRedRim.opacity(umbAlpha)), style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
             }
 
             // Opaque snagged dress tether centered symmetrically at branch hook (60.0, hookLocalY)
@@ -19825,8 +19966,8 @@ private struct AnklePoolStandoutSceneView: View {
                     path.closeSubpath()
                 }
                 ch.fill(snagPath, with: .color(dressFill.opacity(tetherAlpha)))
-                ch.stroke(snagPath, with: .color(vfPink.opacity(tetherAlpha)), style: StrokeStyle(lineWidth: 1.65, lineJoin: .round))
-                ch.fill(Path(ellipseIn: CGRect(x: 57.2, y: topY - 2.8, width: 5.6, height: 5.6)), with: .color(vfPink.opacity(tetherAlpha)))
+                ch.stroke(snagPath, with: .color(coatTrim.opacity(tetherAlpha)), style: StrokeStyle(lineWidth: 1.65, lineJoin: .round))
+                ch.fill(Path(ellipseIn: CGRect(x: 57.2, y: topY - 2.8, width: 5.6, height: 5.6)), with: .color(coatLining.opacity(tetherAlpha)))
             }
 
             // Upward yank arrows/streaks when dress snaps up
@@ -19861,8 +20002,9 @@ private struct AnklePoolStandoutSceneView: View {
                     path.addCurve(to: CGPoint(x: 50.0, y: 8.2), control1: CGPoint(x: 48.2, y: 4.0), control2: CGPoint(x: 51.2, y: 5.4))
                     path.addCurve(to: CGPoint(x: 48.0, y: 38.6), control1: CGPoint(x: 46.4, y: 16.8), control2: CGPoint(x: 46.8, y: 25.4))
                 }
-                armL.fill(armLUp, with: .color(darkFill.opacity(0.92 * ultArmsAlpha)))
-                armL.stroke(armLUp, with: .color(lineWhite.opacity(ultArmsAlpha)), style: stroke20)
+                armL.fill(armLUp, with: .color(dressFill.opacity(0.98 * ultArmsAlpha)))
+                armL.stroke(armLUp, with: .color(coatTrim.opacity(ultArmsAlpha)), style: stroke18)
+                armL.fill(Path(ellipseIn: CGRect(x: 45.2, y: 4.4, width: 5.8, height: 6.2)), with: .color(gloveRed.opacity(ultArmsAlpha)))
 
                 var armR = sq
                 armR.translateBy(x: 74, y: 36)
@@ -19875,15 +20017,16 @@ private struct AnklePoolStandoutSceneView: View {
                     path.addCurve(to: CGPoint(x: 77.0, y: 67.2), control1: CGPoint(x: 81.0, y: 70.0), control2: CGPoint(x: 77.8, y: 70.4))
                     path.addCurve(to: CGPoint(x: 73.4, y: 42.2), control1: CGPoint(x: 75.8, y: 57.2), control2: CGPoint(x: 74.2, y: 48.6))
                 }
-                armR.fill(armRPath, with: .color(darkFill.opacity(0.92 * ultArmsAlpha)))
-                armR.stroke(armRPath, with: .color(lineWhite.opacity(ultArmsAlpha)), style: stroke20)
+                armR.fill(armRPath, with: .color(dressFill.opacity(0.98 * ultArmsAlpha)))
+                armR.stroke(armRPath, with: .color(coatTrim.opacity(ultArmsAlpha)), style: stroke18)
+                armR.fill(Path(ellipseIn: CGRect(x: 76.2, y: 64.0, width: 5.4, height: 5.8)), with: .color(gloveRed.opacity(ultArmsAlpha)))
                 let pistol = Path { path in
                     path.move(to: CGPoint(x: 79, y: 65)); path.addLine(to: CGPoint(x: 88, y: 61))
                     path.addLine(to: CGPoint(x: 90, y: 64)); path.addLine(to: CGPoint(x: 83, y: 68))
                     path.addLine(to: CGPoint(x: 84, y: 72)); path.addLine(to: CGPoint(x: 80, y: 73)); path.closeSubpath()
                 }
-                armR.fill(pistol, with: .color(darkFill.opacity(0.92 * ultArmsAlpha)))
-                armR.stroke(pistol, with: .color(vfPink.opacity(0.85 * ultArmsAlpha)), style: StrokeStyle(lineWidth: 1.2, lineJoin: .round))
+                armR.fill(pistol, with: .color(Color(red: 168.0 / 255.0, green: 174.0 / 255.0, blue: 186.0 / 255.0).opacity(ultArmsAlpha)))
+                armR.stroke(pistol, with: .color(coatLining.opacity(0.92 * ultArmsAlpha)), style: StrokeStyle(lineWidth: 1.15, lineJoin: .round))
             }
 
             // Arm state 2: Arms STAY TRAPPED in T-shape while desperately straining downward/inward
@@ -19900,8 +20043,9 @@ private struct AnklePoolStandoutSceneView: View {
                     path.addCurve(to: CGPoint(x: 20.8, y: 35.8), control1: CGPoint(x: 21.2, y: 39.8), control2: CGPoint(x: 22.8, y: 37.6))
                     path.addCurve(to: CGPoint(x: 45.6, y: 39.8), control1: CGPoint(x: 27.8, y: 36.6), control2: CGPoint(x: 36.6, y: 38.2))
                 }
-                tl.fill(tArmL, with: .color(darkFill.opacity(0.95 * trappedArmsAlpha)))
-                tl.stroke(tArmL, with: .color(lineWhite.opacity(trappedArmsAlpha)), style: stroke20)
+                tl.fill(tArmL, with: .color(skinFill.opacity(0.98 * trappedArmsAlpha)))
+                tl.stroke(tArmL, with: .color(lineWhite.opacity(trappedArmsAlpha)), style: stroke18)
+                tl.fill(Path(ellipseIn: CGRect(x: 15.6, y: 30.8, width: 6.4, height: 8.2)), with: .color(gloveRed.opacity(trappedArmsAlpha)))
 
                 var tr = sq
                 tr.translateBy(x: 74, y: 35)
@@ -19915,8 +20059,9 @@ private struct AnklePoolStandoutSceneView: View {
                     path.addCurve(to: CGPoint(x: 99.2, y: 35.8), control1: CGPoint(x: 98.8, y: 39.8), control2: CGPoint(x: 97.2, y: 37.6))
                     path.addCurve(to: CGPoint(x: 74.4, y: 39.8), control1: CGPoint(x: 92.2, y: 36.6), control2: CGPoint(x: 83.4, y: 38.2))
                 }
-                tr.fill(tArmR, with: .color(darkFill.opacity(0.95 * trappedArmsAlpha)))
-                tr.stroke(tArmR, with: .color(lineWhite.opacity(trappedArmsAlpha)), style: stroke20)
+                tr.fill(tArmR, with: .color(skinFill.opacity(0.98 * trappedArmsAlpha)))
+                tr.stroke(tArmR, with: .color(lineWhite.opacity(trappedArmsAlpha)), style: stroke18)
+                tr.fill(Path(ellipseIn: CGRect(x: 98.0, y: 30.8, width: 6.4, height: 8.2)), with: .color(gloveRed.opacity(trappedArmsAlpha)))
             }
 
             // Torso base fill behind hip sockets
@@ -19960,7 +20105,16 @@ private struct AnklePoolStandoutSceneView: View {
             }
             legL.stroke(thighLOut, with: .color(lineWhite), style: stroke20)
             legL.stroke(thighLIn, with: .color(lineSoft), style: stroke18)
-            legL.fill(Path(ellipseIn: CGRect(x: 44.7, y: 108.7, width: 10.6, height: 10.6)), with: .color(darkFill))
+            let thighGarterL = Path { path in
+                path.move(to: CGPoint(x: 40.6, y: 102.6)); path.addQuadCurve(to: CGPoint(x: 56.6, y: 102.6), control: CGPoint(x: 48.6, y: 104.8))
+            }
+            legL.stroke(thighGarterL, with: .color(bootDark), style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
+            let sheerL = Path { path in
+                path.move(to: CGPoint(x: 42.4, y: 107.2)); path.addLine(to: CGPoint(x: 56.0, y: 107.2))
+                path.addLine(to: CGPoint(x: 55.4, y: 114.5)); path.addLine(to: CGPoint(x: 44.6, y: 114.5)); path.closeSubpath()
+            }
+            legL.fill(sheerL, with: .color(sheerStocking))
+            legL.fill(Path(ellipseIn: CGRect(x: 44.7, y: 108.7, width: 10.6, height: 10.6)), with: .color(bootDark))
 
             var shinL = legL
             shinL.translateBy(x: 50, y: 114)
@@ -19973,7 +20127,7 @@ private struct AnklePoolStandoutSceneView: View {
                 path.addCurve(to: CGPoint(x: 55.4, y: 113.5), control1: CGPoint(x: 55.0, y: 139.5), control2: CGPoint(x: 56.0, y: 126.5))
                 path.closeSubpath()
             }
-            shinL.fill(shinLFill, with: .color(darkFill))
+            shinL.fill(shinLFill, with: .color(bootDark))
             let shinLOut = Path { path in
                 path.move(to: CGPoint(x: 44.6, y: 113.5))
                 path.addCurve(to: CGPoint(x: 48.2, y: 152.2), control1: CGPoint(x: 44.6, y: 126.5), control2: CGPoint(x: 46.2, y: 139.5))
@@ -19982,13 +20136,20 @@ private struct AnklePoolStandoutSceneView: View {
                 path.move(to: CGPoint(x: 55.4, y: 113.5))
                 path.addCurve(to: CGPoint(x: 53.6, y: 152.2), control1: CGPoint(x: 56.0, y: 126.5), control2: CGPoint(x: 55.0, y: 139.5))
             }
-            shinL.stroke(shinLOut, with: .color(lineWhite), style: stroke20)
-            shinL.stroke(shinLIn, with: .color(lineSoft), style: stroke18)
-            let garterL = Path { path in
-                path.move(to: CGPoint(x: 45.0, y: 116.8)); path.addQuadCurve(to: CGPoint(x: 55.4, y: 116.8), control: CGPoint(x: 50.2, y: 118.7))
-                path.move(to: CGPoint(x: 45.2, y: 121.2)); path.addQuadCurve(to: CGPoint(x: 55.3, y: 121.2), control: CGPoint(x: 50.2, y: 123.0))
+            shinL.stroke(shinLOut, with: .color(bootHighlight), style: stroke18)
+            shinL.stroke(shinLIn, with: .color(bootHighlight.opacity(0.7)), style: stroke18)
+            let bootCuffL = Path { path in
+                path.move(to: CGPoint(x: 44.8, y: 114.6)); path.addQuadCurve(to: CGPoint(x: 55.4, y: 114.6), control: CGPoint(x: 50.1, y: 116.8))
             }
-            shinL.stroke(garterL, with: .color(vfPink.opacity(0.85)), style: StrokeStyle(lineWidth: 1.65, lineCap: .round))
+            shinL.stroke(bootCuffL, with: .color(coatTrim.opacity(0.85)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            let heelL = Path { path in
+                path.move(to: CGPoint(x: 47.4, y: 152.2)); path.addLine(to: CGPoint(x: 54.2, y: 152.2))
+                path.addCurve(to: CGPoint(x: 50.6, y: 158.0), control1: CGPoint(x: 54.8, y: 155.4), control2: CGPoint(x: 53.6, y: 158.0))
+                path.addCurve(to: CGPoint(x: 47.4, y: 152.2), control1: CGPoint(x: 47.4, y: 158.0), control2: CGPoint(x: 46.4, y: 155.4))
+                path.closeSubpath()
+            }
+            shinL.fill(heelL, with: .color(bootDark))
+            shinL.stroke(heelL, with: .color(bootHighlight), lineWidth: 1.1)
 
             // Right Leg (connected hip -> thigh -> knee cap -> nested shin + garter + heel)
             var legR = sq
@@ -20014,7 +20175,12 @@ private struct AnklePoolStandoutSceneView: View {
             }
             legR.stroke(thighROut, with: .color(lineWhite), style: stroke20)
             legR.stroke(thighRIn, with: .color(lineSoft), style: stroke18)
-            legR.fill(Path(ellipseIn: CGRect(x: 64.7, y: 108.7, width: 10.6, height: 10.6)), with: .color(darkFill))
+            let sheerR = Path { path in
+                path.move(to: CGPoint(x: 77.6, y: 107.2)); path.addLine(to: CGPoint(x: 64.0, y: 107.2))
+                path.addLine(to: CGPoint(x: 64.6, y: 114.5)); path.addLine(to: CGPoint(x: 75.4, y: 114.5)); path.closeSubpath()
+            }
+            legR.fill(sheerR, with: .color(sheerStocking))
+            legR.fill(Path(ellipseIn: CGRect(x: 64.7, y: 108.7, width: 10.6, height: 10.6)), with: .color(bootDark))
 
             var shinR = legR
             shinR.translateBy(x: 70, y: 114)
@@ -20027,7 +20193,7 @@ private struct AnklePoolStandoutSceneView: View {
                 path.addCurve(to: CGPoint(x: 64.6, y: 113.5), control1: CGPoint(x: 65.0, y: 139.5), control2: CGPoint(x: 64.0, y: 126.5))
                 path.closeSubpath()
             }
-            shinR.fill(shinRFill, with: .color(darkFill))
+            shinR.fill(shinRFill, with: .color(bootDark))
             let shinROut = Path { path in
                 path.move(to: CGPoint(x: 75.4, y: 113.5))
                 path.addCurve(to: CGPoint(x: 71.8, y: 152.2), control1: CGPoint(x: 75.4, y: 126.5), control2: CGPoint(x: 73.8, y: 139.5))
@@ -20036,13 +20202,20 @@ private struct AnklePoolStandoutSceneView: View {
                 path.move(to: CGPoint(x: 64.6, y: 113.5))
                 path.addCurve(to: CGPoint(x: 66.4, y: 152.2), control1: CGPoint(x: 64.0, y: 126.5), control2: CGPoint(x: 65.0, y: 139.5))
             }
-            shinR.stroke(shinROut, with: .color(lineWhite), style: stroke20)
-            shinR.stroke(shinRIn, with: .color(lineSoft), style: stroke18)
-            let garterR = Path { path in
-                path.move(to: CGPoint(x: 64.6, y: 116.8)); path.addQuadCurve(to: CGPoint(x: 75.0, y: 116.8), control: CGPoint(x: 69.8, y: 118.7))
-                path.move(to: CGPoint(x: 64.7, y: 121.2)); path.addQuadCurve(to: CGPoint(x: 74.8, y: 121.2), control: CGPoint(x: 69.8, y: 123.0))
+            shinR.stroke(shinROut, with: .color(bootHighlight), style: stroke18)
+            shinR.stroke(shinRIn, with: .color(bootHighlight.opacity(0.7)), style: stroke18)
+            let bootCuffR = Path { path in
+                path.move(to: CGPoint(x: 64.6, y: 114.6)); path.addQuadCurve(to: CGPoint(x: 75.2, y: 114.6), control: CGPoint(x: 69.9, y: 116.8))
             }
-            shinR.stroke(garterR, with: .color(vfPink.opacity(0.85)), style: StrokeStyle(lineWidth: 1.65, lineCap: .round))
+            shinR.stroke(bootCuffR, with: .color(coatTrim.opacity(0.85)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            let heelR = Path { path in
+                path.move(to: CGPoint(x: 65.8, y: 152.2)); path.addLine(to: CGPoint(x: 72.6, y: 152.2))
+                path.addCurve(to: CGPoint(x: 69.4, y: 158.0), control1: CGPoint(x: 73.6, y: 155.4), control2: CGPoint(x: 72.6, y: 158.0))
+                path.addCurve(to: CGPoint(x: 65.8, y: 152.2), control1: CGPoint(x: 66.4, y: 158.0), control2: CGPoint(x: 65.2, y: 155.4))
+                path.closeSubpath()
+            }
+            shinR.fill(heelR, with: .color(bootDark))
+            shinR.stroke(heelR, with: .color(bootHighlight), lineWidth: 1.1)
 
             // Waist, hip contours, bust + nipples & pelvic/groin overlay
             let torsoCurves = Path { path in
@@ -20063,8 +20236,8 @@ private struct AnklePoolStandoutSceneView: View {
             }
             sq.fill(bustPath, with: .color(darkFill.opacity(0.92)))
             sq.stroke(bustPath, with: .color(lineWhite), style: stroke20)
-            sq.fill(Path(ellipseIn: CGRect(x: 46.8, y: 52.0, width: 4.0, height: 4.0)), with: .color(vfPink))
-            sq.fill(Path(ellipseIn: CGRect(x: 69.2, y: 52.0, width: 4.0, height: 4.0)), with: .color(vfPink))
+            sq.fill(Path(ellipseIn: CGRect(x: 46.8, y: 52.0, width: 4.0, height: 4.0)), with: .color(nipPink))
+            sq.fill(Path(ellipseIn: CGRect(x: 69.2, y: 52.0, width: 4.0, height: 4.0)), with: .color(nipPink))
             sq.fill(Path(ellipseIn: CGRect(x: 58.85, y: 69.65, width: 2.3, height: 2.3)), with: .color(lineWhite))
 
             let hipCrease = Path { path in
@@ -20111,7 +20284,26 @@ private struct AnklePoolStandoutSceneView: View {
                     path.closeSubpath()
                 }
                 dr.fill(wholeDress, with: .color(dressFill.opacity(wholeDressAlpha)))
-                dr.stroke(wholeDress, with: .color(vfPink.opacity(wholeDressAlpha)), style: stroke18)
+                dr.stroke(wholeDress, with: .color(coatTrim.opacity(wholeDressAlpha)), style: stroke18)
+                let coatHemLining = Path { path in
+                    path.move(to: CGPoint(x: 34.6, y: 108.0))
+                    path.addQuadCurve(to: CGPoint(x: 60.0, y: 109.8), control: CGPoint(x: 47.0, y: 111.8))
+                    path.addQuadCurve(to: CGPoint(x: 85.4, y: 108.0), control: CGPoint(x: 73.0, y: 111.8))
+                }
+                dr.stroke(coatHemLining, with: .color(coatLining.opacity(wholeDressAlpha)), style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
+                let waistSash = Path { path in
+                    path.move(to: CGPoint(x: 49.0, y: 67.6))
+                    path.addQuadCurve(to: CGPoint(x: 71.0, y: 67.6), control: CGPoint(x: 60.0, y: 70.6))
+                    path.addLine(to: CGPoint(x: 71.8, y: 71.2))
+                    path.addQuadCurve(to: CGPoint(x: 48.2, y: 71.2), control: CGPoint(x: 60.0, y: 74.2))
+                    path.closeSubpath()
+                }
+                dr.fill(waistSash, with: .color(Color(red: 66.0 / 255.0, green: 48.0 / 255.0, blue: 106.0 / 255.0).opacity(wholeDressAlpha)))
+                dr.stroke(waistSash, with: .color(coatTrim.opacity(wholeDressAlpha)), lineWidth: 1.0)
+                dr.fill(Path(ellipseIn: CGRect(x: 55.4, y: 55.2, width: 2.0, height: 2.0)), with: .color(goldAccent.opacity(wholeDressAlpha)))
+                dr.fill(Path(ellipseIn: CGRect(x: 62.6, y: 55.2, width: 2.0, height: 2.0)), with: .color(goldAccent.opacity(wholeDressAlpha)))
+                dr.fill(Path(ellipseIn: CGRect(x: 55.8, y: 61.2, width: 2.0, height: 2.0)), with: .color(goldAccent.opacity(wholeDressAlpha)))
+                dr.fill(Path(ellipseIn: CGRect(x: 62.2, y: 61.2, width: 2.0, height: 2.0)), with: .color(goldAccent.opacity(wholeDressAlpha)))
             }
 
             // Opaque bunched dress yanked up to her neck & binding her upper arms out in the T-shape
@@ -20132,7 +20324,7 @@ private struct AnklePoolStandoutSceneView: View {
                     path.closeSubpath()
                 }
                 bd.fill(trappedDress, with: .color(dressFill.opacity(bunchedAlpha)))
-                bd.stroke(trappedDress, with: .color(vfPink.opacity(bunchedAlpha)), style: stroke18)
+                bd.stroke(trappedDress, with: .color(coatTrim.opacity(bunchedAlpha)), style: stroke18)
                 let cuffs = Path { path in
                     path.move(to: CGPoint(x: 35.5, y: 30.8)); path.addQuadCurve(to: CGPoint(x: 36.0, y: 40.0), control: CGPoint(x: 33.8, y: 35.4))
                     path.move(to: CGPoint(x: 84.5, y: 30.8)); path.addQuadCurve(to: CGPoint(x: 84.0, y: 40.0), control: CGPoint(x: 86.2, y: 35.4))
@@ -20161,7 +20353,15 @@ private struct AnklePoolStandoutSceneView: View {
                 path.addCurve(to: CGPoint(x: 60, y: 37.6), control1: CGPoint(x: 58.8, y: 41.2), control2: CGPoint(x: 58.8, y: 39.4))
                 path.closeSubpath()
             }
-            head.fill(pendant, with: .color(vfPink))
+            let choker = Path { path in
+                path.move(to: CGPoint(x: 55.6, y: 32.6))
+                path.addQuadCurve(to: CGPoint(x: 64.4, y: 32.6), control: CGPoint(x: 60.0, y: 35.4))
+                path.addLine(to: CGPoint(x: 63.8, y: 36.2))
+                path.addQuadCurve(to: CGPoint(x: 56.2, y: 36.2), control: CGPoint(x: 60.0, y: 38.0))
+                path.closeSubpath()
+            }
+            head.fill(choker, with: .color(bootDark))
+            head.fill(pendant, with: .color(umbRed))
 
             let bobOuter = Path { path in
                 path.move(to: CGPoint(x: 60, y: 9.8))
@@ -20175,7 +20375,7 @@ private struct AnklePoolStandoutSceneView: View {
                 path.closeSubpath()
             }
             head.fill(bobOuter, with: .color(hairDark))
-            head.stroke(bobOuter, with: .color(Color.white.opacity(0.72)), lineWidth: 1.4)
+            head.stroke(bobOuter, with: .color(coatTrim.opacity(0.65)), lineWidth: 1.2)
 
             let pinkHighlight = Path { path in
                 path.move(to: CGPoint(x: 61.6, y: 10.2))
@@ -20186,7 +20386,7 @@ private struct AnklePoolStandoutSceneView: View {
                 path.addCurve(to: CGPoint(x: 61.6, y: 10.2), control1: CGPoint(x: 68.0, y: 14.2), control2: CGPoint(x: 65.2, y: 11.4))
                 path.closeSubpath()
             }
-            head.fill(pinkHighlight, with: .color(vfPink))
+            head.fill(pinkHighlight, with: .color(umbRed.opacity(0.88)))
 
             let faceSil = Path { path in
                 path.move(to: CGPoint(x: 51.8, y: 22.0))
@@ -20195,8 +20395,22 @@ private struct AnklePoolStandoutSceneView: View {
                 path.addCurve(to: CGPoint(x: 51.8, y: 22.0), control1: CGPoint(x: 55.8, y: 32.4), control2: CGPoint(x: 51.8, y: 27.6))
                 path.closeSubpath()
             }
-            head.fill(faceSil, with: .color(darkFill))
-            head.stroke(faceSil, with: .color(Color.white.opacity(0.52)), lineWidth: 1.1)
+            head.fill(faceSil, with: .color(skinFill))
+            head.stroke(faceSil, with: .color(skinLine.opacity(0.65)), lineWidth: 1.0)
+            let brows = Path { path in
+                path.move(to: CGPoint(x: 53.6, y: 22.0)); path.addLine(to: CGPoint(x: 58.2, y: 22.6))
+                path.move(to: CGPoint(x: 66.4, y: 22.0)); path.addLine(to: CGPoint(x: 61.8, y: 22.6))
+            }
+            head.stroke(brows, with: .color(hairDark), style: StrokeStyle(lineWidth: 1.25, lineCap: .round))
+            head.fill(Path(ellipseIn: CGRect(x: 54.6, y: 23.0, width: 2.8, height: 2.0)), with: .color(umbRed))
+            head.fill(Path(ellipseIn: CGRect(x: 62.6, y: 23.0, width: 2.8, height: 2.0)), with: .color(umbRed))
+            head.fill(Path(ellipseIn: CGRect(x: 55.6, y: 23.5, width: 0.9, height: 0.9)), with: .color(Color.white))
+            head.fill(Path(ellipseIn: CGRect(x: 63.6, y: 23.5, width: 0.9, height: 0.9)), with: .color(Color.white))
+            let lips = Path { path in
+                path.move(to: CGPoint(x: 58.2, y: 29.2))
+                path.addQuadCurve(to: CGPoint(x: 61.8, y: 29.2), control: CGPoint(x: 60.0, y: 30.6))
+            }
+            head.stroke(lips, with: .color(Color(red: 214.0 / 255.0, green: 92.0 / 255.0, blue: 112.0 / 255.0)), style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
 
             let bangs = Path { path in
                 path.move(to: CGPoint(x: 50.6, y: 21.8))
@@ -20994,16 +21208,37 @@ private struct PantsPullLoadingView: View {
             .lockerHallway, .treadmillShuffle, .waitressTray,
             .afroHoldup, .afroTwerk, .streetDressTie, .blindfoldWaddle, .classroomAnkleSquats, .minaUltimateSnag, .adaRappelInvert, .dvaMechSnag, .widowGrappleJam, .geistAnkleCuff
         ]
+        static let starsKey = "vf_loading_animation_stars"
+
+        static func selectedCarouselPool(including current: LoadingVariant) -> [LoadingVariant] {
+            let defaults = UserDefaults.standard
+            let favs = parseFavorites(defaults.string(forKey: favsKey) ?? "")
+            var list: [LoadingVariant]
+            if !favs.isEmpty {
+                list = LoadingVariant.allCases.filter { favs.contains($0.rawValue) }
+            } else {
+                list = LoadingVariant.allCases
+            }
+            if !list.contains(current) {
+                list.insert(current, at: 0)
+            }
+            return list
+        }
+
         static func nextMainForVideoBuffer() -> LoadingVariant {
             let defaults = UserDefaults.standard
             let prefRaw = defaults.object(forKey: prefKey) as? Int ?? -1
-            let favs = parseFavorites(defaults.string(forKey: favsKey) ?? "")
-            let mainSet = Set(mainFullBleedVariants)
-            if prefRaw >= 0, let locked = LoadingVariant(rawValue: prefRaw), mainSet.contains(locked) {
+            if prefRaw >= 0, let locked = LoadingVariant(rawValue: prefRaw) {
                 return locked
             }
-            let favMain = mainFullBleedVariants.filter { favs.contains($0.rawValue) }
-            let pool = favMain.isEmpty ? mainFullBleedVariants : favMain
+            let favs = parseFavorites(defaults.string(forKey: favsKey) ?? "")
+            let pool: [LoadingVariant]
+            if prefRaw != -3, !favs.isEmpty {
+                let selected = LoadingVariant.allCases.filter { favs.contains($0.rawValue) }
+                pool = selected.isEmpty ? mainFullBleedVariants : selected
+            } else {
+                pool = mainFullBleedVariants
+            }
             let last = defaults.object(forKey: lastBufferKey) as? Int ?? -1
             let choices = pool.count > 1 ? pool.filter { $0.rawValue != last } : pool
             let picked = choices.randomElement() ?? pool.first ?? .lockerHallway
@@ -21134,8 +21369,8 @@ private struct PantsPullLoadingView: View {
                 return chosen
             }
             let favs = parseFavorites(defaults.string(forKey: favsKey) ?? "")
-            if !favs.isEmpty && (pref == -2 || pref == -1) {
-                if let firstFav = mainFullBleedVariants.first(where: { favs.contains($0.rawValue) }) {
+            if pref != -3, !favs.isEmpty {
+                if let firstFav = LoadingVariant.allCases.first(where: { favs.contains($0.rawValue) }) {
                     return firstFav
                 }
             }
@@ -21148,11 +21383,13 @@ private struct PantsPullLoadingView: View {
             if pref >= 0, let chosen = LoadingVariant(rawValue: pref) {
                 return chosen
             }
-            var pool = mainFullBleedVariants
             let favs = parseFavorites(defaults.string(forKey: favsKey) ?? "")
-            if !favs.isEmpty && (pref == -2 || pref == -1) {
-                let favPool = pool.filter { favs.contains($0.rawValue) }
-                if !favPool.isEmpty { pool = favPool }
+            let pool: [LoadingVariant]
+            if pref != -3, !favs.isEmpty {
+                let favPool = LoadingVariant.allCases.filter { favs.contains($0.rawValue) }
+                pool = favPool.isEmpty ? LoadingVariant.allCases : favPool
+            } else {
+                pool = LoadingVariant.allCases
             }
             let key = "vf_boot_variant"
             let last = defaults.object(forKey: key) as? Int ?? -1
@@ -22519,11 +22756,11 @@ struct ContentView: View {
                 }
             }
 
-            if store.isLoading && !store.isPullRefreshing && store.errorMessage == nil && nativePlayer.activeRequest == nil {
-                PantsPullLoadingView()
-                    .transition(.opacity)
-                    .allowsHitTesting(false)
-            }
+            NativeBootDockOverlay(
+                isLoading: store.isLoading && !store.isPullRefreshing && store.errorMessage == nil,
+                suppressed: nativePlayer.activeRequest != nil || store.errorMessage != nil
+            )
+            .zIndex(25)
 
             if let error = store.errorMessage, nativePlayer.activeRequest == nil {
                 VStack(spacing: 16) {
@@ -23567,5 +23804,656 @@ private struct DriveVaultSettingsSection: View {
         } footer: {
             Text("Decrypts E:\\.vf-mobile and .c9r video chunks directly from Google Drive on iPhone when your Windows PC is offline.")
         }
+    }
+}
+
+// MARK: - Native Boot Dock PiP Morph & Fullscreen Selected Carousel
+
+private struct NativeBootDockOverlay: View {
+    let isLoading: Bool
+    let suppressed: Bool
+
+    private enum Phase {
+        case hidden
+        case booting
+        case docked
+        case expanded
+    }
+
+    @AppStorage(PantsPullLoadingView.LoadingVariant.favsKey) private var favsCsv: String = ""
+    @AppStorage(PantsPullLoadingView.LoadingVariant.starsKey) private var starsCsv: String = ""
+
+    @State private var phase: Phase = .hidden
+    @State private var currentVariant: PantsPullLoadingView.LoadingVariant = PantsPullLoadingView.LoadingVariant.nextRandom()
+    @State private var isPinned: Bool = false
+    @State private var remainingSec: Double = 6.5
+    @State private var totalSec: Double = 6.5
+    @State private var toastText: String? = nil
+    @State private var toastActive: Bool = false
+    @State private var toastWorkItem: DispatchWorkItem? = nil
+
+    // Saved PiP layout (normalized position + width)
+    @State private var dockWidth: CGFloat = {
+        let saved = CGFloat(UserDefaults.standard.double(forKey: "vf_boot_dock_w_ios"))
+        return saved >= 128 ? saved : 196
+    }()
+    @State private var dockPosRx: CGFloat = {
+        UserDefaults.standard.object(forKey: "vf_boot_dock_rx_ios") != nil
+            ? CGFloat(UserDefaults.standard.double(forKey: "vf_boot_dock_rx_ios"))
+            : 1.0
+    }()
+    @State private var dockPosRy: CGFloat = {
+        UserDefaults.standard.object(forKey: "vf_boot_dock_ry_ios") != nil
+            ? CGFloat(UserDefaults.standard.double(forKey: "vf_boot_dock_ry_ios"))
+            : 1.0
+    }()
+
+    // Gesture states
+    @State private var dragOffset: CGSize = .zero
+    @State private var isDragging: Bool = false
+    @State private var pinchScale: CGFloat = 1.0
+    @State private var isPinching: Bool = false
+    @State private var stageSwipeX: CGFloat = 0
+    @State private var expandedAxis: Int = 0 // 0 none, 1 horizontal, 2 vertical
+    @State private var dismissFlyOffset: CGSize = .zero
+    @State private var dismissOpacity: Double = 1.0
+
+    private let pink = Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0)
+    private let stageBg = Color(red: 12.0 / 255.0, green: 10.0 / 255.0, blue: 16.0 / 255.0)
+    private let countdownTimer = Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()
+
+    private var carouselPool: [PantsPullLoadingView.LoadingVariant] {
+        _ = favsCsv
+        return PantsPullLoadingView.LoadingVariant.selectedCarouselPool(including: currentVariant)
+    }
+
+    private var starredSet: Set<Int> {
+        PantsPullLoadingView.LoadingVariant.parseFavorites(starsCsv)
+    }
+
+    private func showToast(_ text: String, active: Bool) {
+        toastWorkItem?.cancel()
+        withAnimation(.easeOut(duration: 0.16)) {
+            toastText = text
+            toastActive = active
+        }
+        let item = DispatchWorkItem {
+            withAnimation(.easeIn(duration: 0.18)) {
+                toastText = nil
+            }
+        }
+        toastWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.05, execute: item)
+    }
+
+    private func toggleRepeat() {
+        isPinned.toggle()
+        if !isPinned {
+            remainingSec = max(remainingSec, 2.2)
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        showToast(isPinned ? "Repeating" : "Auto-hide", active: isPinned)
+    }
+
+    private func dockMetrics(in size: CGSize) -> (w: CGFloat, h: CGFloat, minW: CGFloat, maxW: CGFloat, minX: CGFloat, maxX: CGFloat, minY: CGFloat, maxY: CGFloat, x: CGFloat, y: CGFloat) {
+        let aspect: CGFloat = 0.62
+        let padL: CGFloat = 10
+        let padR: CGFloat = 10
+        let padT: CGFloat = 16
+        let padB: CGFloat = 92
+        let minW: CGFloat = 132
+        let maxW = max(minW, min(340, size.width - padL - padR))
+        let w = max(minW, min(maxW, dockWidth))
+        let h = w * aspect
+        let minX = padL
+        let maxX = max(minX, size.width - padR - w)
+        let minY = padT
+        let maxY = max(minY, size.height - padB - h)
+        let clampedRx = max(0, min(1, dockPosRx))
+        let clampedRy = max(0, min(1, dockPosRy))
+        let x = minX + (maxX - minX) * clampedRx
+        let y = minY + (maxY - minY) * clampedRy
+        return (w, h, minW, maxW, minX, maxX, minY, maxY, x, y)
+    }
+
+    private func persistDockLayout(x: CGFloat, y: CGFloat, w: CGFloat, in size: CGSize) {
+        let m = dockMetrics(in: size)
+        let nextW = max(m.minW, min(m.maxW, w))
+        dockWidth = nextW
+        let h = nextW * 0.62
+        let maxX = max(m.minX, size.width - 10 - nextW)
+        let maxY = max(m.minY, size.height - 92 - h)
+        let clampedX = max(m.minX, min(maxX, x))
+        let clampedY = max(m.minY, min(maxY, y))
+        dockPosRx = maxX > m.minX ? (clampedX - m.minX) / (maxX - m.minX) : 1.0
+        dockPosRy = maxY > m.minY ? (clampedY - m.minY) / (maxY - m.minY) : 1.0
+        UserDefaults.standard.set(Double(dockWidth), forKey: "vf_boot_dock_w_ios")
+        UserDefaults.standard.set(Double(dockPosRx), forKey: "vf_boot_dock_rx_ios")
+        UserDefaults.standard.set(Double(dockPosRy), forKey: "vf_boot_dock_ry_ios")
+    }
+
+    private func dismissAnimated(flyX: CGFloat = 0, flyY: CGFloat = 18) {
+        withAnimation(.easeOut(duration: 0.22)) {
+            dismissFlyOffset = CGSize(width: flyX, height: flyY)
+            dismissOpacity = 0
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.23) {
+            phase = .hidden
+            dismissFlyOffset = .zero
+            dismissOpacity = 1
+            dragOffset = .zero
+            stageSwipeX = 0
+            pinchScale = 1
+        }
+    }
+
+    private func stepAnimation(_ delta: Int) {
+        let pool = carouselPool
+        guard pool.count > 1 else { return }
+        let idx = pool.firstIndex(of: currentVariant) ?? 0
+        let next = pool[(idx + delta + pool.count) % pool.count]
+        switchToVariant(next, dir: delta)
+    }
+
+    private func switchToVariant(_ target: PantsPullLoadingView.LoadingVariant, dir: Int) {
+        guard target != currentVariant else {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                stageSwipeX = 0
+            }
+            return
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        let outX: CGFloat = dir >= 0 ? -190 : 190
+        let inX: CGFloat = dir >= 0 ? 150 : -150
+        withAnimation(.easeIn(duration: 0.11)) {
+            stageSwipeX = outX
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.11) {
+            currentVariant = target
+            remainingSec = totalSec
+            stageSwipeX = inX
+            withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                stageSwipeX = 0
+            }
+        }
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .topLeading) {
+                if !suppressed {
+                    if phase == .booting {
+                        PantsPullLoadingView(forcedVariant: currentVariant)
+                            .id(currentVariant.rawValue)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .transition(.opacity)
+                            .allowsHitTesting(false)
+                    } else if phase == .docked {
+                        dockedCardView(in: geo.size)
+                            .transition(.opacity)
+                    } else if phase == .expanded {
+                        expandedViewer(in: geo.size)
+                            .transition(.opacity)
+                    }
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+        }
+        .onAppear {
+            if isLoading && !suppressed {
+                currentVariant = PantsPullLoadingView.LoadingVariant.nextRandom()
+                phase = .booting
+                dismissOpacity = 1
+                dismissFlyOffset = .zero
+            }
+        }
+        .onChange(of: isLoading) { loadingNow in
+            if loadingNow && !suppressed {
+                currentVariant = PantsPullLoadingView.LoadingVariant.nextRandom()
+                isPinned = false
+                remainingSec = totalSec
+                dismissOpacity = 1
+                dismissFlyOffset = .zero
+                dragOffset = .zero
+                stageSwipeX = 0
+                withAnimation(.easeOut(duration: 0.2)) {
+                    phase = .booting
+                }
+            } else if !loadingNow && phase == .booting && !suppressed {
+                remainingSec = totalSec
+                withAnimation(.spring(response: 0.44, dampingFraction: 0.84)) {
+                    phase = .docked
+                }
+            }
+        }
+        .onChange(of: suppressed) { nowSuppressed in
+            if nowSuppressed && phase == .docked && !isPinned {
+                phase = .hidden
+            }
+        }
+        .onReceive(countdownTimer) { _ in
+            guard phase == .docked, !suppressed, !isPinned, !isDragging, !isPinching else { return }
+            remainingSec = max(0, remainingSec - 0.05)
+            if remainingSec <= 0 {
+                dismissAnimated()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func dockedCardView(in size: CGSize) -> some View {
+        let m = dockMetrics(in: size)
+        let visualScale = max(0.72, min(1.35, pinchScale))
+        let progress = totalSec > 0 ? max(0, min(1, 1.0 - (remainingSec / totalSec))) : 0
+
+        ZStack(alignment: .bottom) {
+            ZStack {
+                stageBg
+                PantsPullLoadingView(
+                    forcedVariant: currentVariant,
+                    compact: !currentVariant.isMainAnimation,
+                    previewMode: true
+                )
+                .id(currentVariant.rawValue)
+                .allowsHitTesting(false)
+            }
+            .frame(width: m.w, height: m.h)
+            .clipped()
+
+            if isPinned {
+                VStack {
+                    HStack {
+                        Spacer()
+                        HStack(spacing: 4) {
+                            Image(systemName: "repeat")
+                                .font(.system(size: 9.5, weight: .bold))
+                            Text("LOOP")
+                                .font(.system(size: 9.5, weight: .bold))
+                        }
+                        .foregroundStyle(pink)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color(red: 14.0 / 255.0, green: 12.0 / 255.0, blue: 20.0 / 255.0).opacity(0.78), in: Capsule())
+                        .overlay(Capsule().stroke(pink.opacity(0.58), lineWidth: 1))
+                        .padding(6)
+                    }
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+            }
+
+            if let msg = toastText {
+                Text(msg)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(toastActive ? Color(red: 1.0, green: 154.0 / 255.0, blue: 176.0 / 255.0) : .white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color(red: 14.0 / 255.0, green: 12.0 / 255.0, blue: 20.0 / 255.0).opacity(0.88), in: Capsule())
+                    .overlay(Capsule().stroke(toastActive ? pink.opacity(0.65) : Color.white.opacity(0.18), lineWidth: 1))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .allowsHitTesting(false)
+            }
+
+            if !isPinned {
+                GeometryReader { pGeo in
+                    ZStack(alignment: .leading) {
+                        Color.white.opacity(0.16)
+                        pink.frame(width: pGeo.size.width * progress)
+                    }
+                }
+                .frame(height: 2.5)
+                .allowsHitTesting(false)
+            }
+        }
+        .frame(width: m.w, height: m.h)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(
+                    (isDragging || isPinching || isPinned) ? pink.opacity(0.62) : Color.white.opacity(0.16),
+                    lineWidth: (isDragging || isPinching) ? 1.5 : 1.0
+                )
+        )
+        .shadow(color: Color.black.opacity(0.78), radius: 18, y: 10)
+        .scaleEffect(visualScale)
+        .opacity(dismissOpacity)
+        .offset(
+            x: m.x + dragOffset.width + dismissFlyOffset.width,
+            y: m.y + dragOffset.height + dismissFlyOffset.height
+        )
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) {
+            toggleRepeat()
+        }
+        .onTapGesture(count: 1) {
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                phase = .expanded
+                dragOffset = .zero
+                stageSwipeX = 0
+                pinchScale = 1.0
+            }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 6)
+                .onChanged { value in
+                    guard !isPinching else { return }
+                    isDragging = true
+                    dragOffset = value.translation
+                }
+                .onEnded { value in
+                    isDragging = false
+                    let tx = value.translation.width
+                    let ty = value.translation.height
+                    let totalDist = hypot(tx, ty)
+                    let vx = value.predictedEndTranslation.width - tx
+                    let vy = value.predictedEndTranslation.height - ty
+                    let flickExtra = hypot(vx, vy)
+                    let isQuickSwipe = (flickExtra >= 95 && totalDist >= 34) || (flickExtra >= 155 && totalDist >= 22)
+                    if isQuickSwipe {
+                        let norm = max(1, flickExtra)
+                        dismissAnimated(flyX: tx + (vx / norm) * 320, flyY: ty + (vy / norm) * 320)
+                    } else {
+                        let targetX = m.x + tx
+                        let targetY = m.y + ty
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                            persistDockLayout(x: targetX, y: targetY, w: m.w, in: size)
+                            dragOffset = .zero
+                        }
+                    }
+                }
+        )
+        .simultaneousGesture(
+            MagnificationGesture()
+                .onChanged { val in
+                    isPinching = true
+                    pinchScale = val
+                }
+                .onEnded { val in
+                    isPinching = false
+                    let nextW = max(m.minW, min(m.maxW, m.w * val))
+                    let deltaW = nextW - m.w
+                    let deltaH = (nextW - m.w) * 0.62
+                    let anchorX: CGFloat = (dockPosRx > 0.75) ? 1.0 : (dockPosRx < 0.25 ? 0.0 : 0.5)
+                    let anchorY: CGFloat = (dockPosRy > 0.75) ? 1.0 : (dockPosRy < 0.25 ? 0.0 : 0.5)
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
+                        persistDockLayout(
+                            x: m.x - deltaW * anchorX,
+                            y: m.y - deltaH * anchorY,
+                            w: nextW,
+                            in: size
+                        )
+                        pinchScale = 1.0
+                    }
+                }
+        )
+    }
+
+    @ViewBuilder
+    private func expandedViewer(in size: CGSize) -> some View {
+        let pool = carouselPool
+        let activeIdx = pool.firstIndex(of: currentVariant) ?? 0
+        let vDist = hypot(dragOffset.width, dragOffset.height)
+        let vScale: CGFloat = expandedAxis == 2 ? max(0.86, 1.0 - vDist / (max(260, min(size.width, size.height)) * 2.5)) : 1.0
+        let pinchVisual: CGFloat = isPinching ? max(0.62, min(1.06, pinchScale)) : 1.0
+
+        VStack(spacing: 0) {
+            ZStack {
+                stageBg
+                PantsPullLoadingView(
+                    forcedVariant: currentVariant,
+                    compact: false,
+                    previewMode: true
+                )
+                .id(currentVariant.rawValue)
+                .offset(x: stageSwipeX)
+                .opacity(max(0.45, 1.0 - Double(abs(stageSwipeX)) / Double(max(240, size.width) * 0.9)))
+                .allowsHitTesting(false)
+
+                // Top overlay bar (Posts-style pill + Loop badge)
+                VStack {
+                    HStack(spacing: 10) {
+                        HStack(spacing: 8) {
+                            Text(currentVariant.displayName)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            if pool.count > 1 {
+                                Text("\(activeIdx + 1) / \(pool.count)")
+                                    .font(.system(size: 12.5, weight: .bold).monospacedDigit())
+                                    .foregroundStyle(pink)
+                            }
+                        }
+                        .padding(.horizontal, 13)
+                        .frame(height: 34)
+                        .background(Color(red: 24.0 / 255.0, green: 24.0 / 255.0, blue: 27.0 / 255.0).opacity(0.84), in: Capsule())
+                        .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
+                        .shadow(color: Color.black.opacity(0.42), radius: 10, y: 4)
+
+                        Spacer(minLength: 8)
+
+                        if isPinned {
+                            HStack(spacing: 5) {
+                                Image(systemName: "repeat")
+                                    .font(.system(size: 11, weight: .bold))
+                                Text("LOOP")
+                                    .font(.system(size: 11, weight: .bold))
+                            }
+                            .foregroundStyle(pink)
+                            .padding(.horizontal, 12)
+                            .frame(height: 34)
+                            .background(Color(red: 24.0 / 255.0, green: 24.0 / 255.0, blue: 27.0 / 255.0).opacity(0.84), in: Capsule())
+                            .overlay(Capsule().stroke(pink.opacity(0.58), lineWidth: 1))
+                            .shadow(color: Color.black.opacity(0.42), radius: 10, y: 4)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.top, 12)
+
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+
+                if let msg = toastText {
+                    Text(msg)
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(toastActive ? Color(red: 1.0, green: 154.0 / 255.0, blue: 176.0 / 255.0) : .white)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 7)
+                        .background(Color(red: 21.0 / 255.0, green: 21.0 / 255.0, blue: 24.0 / 255.0).opacity(0.92), in: Capsule())
+                        .overlay(Capsule().stroke(toastActive ? pink.opacity(0.65) : Color.white.opacity(0.14), lineWidth: 1))
+                        .shadow(color: Color.black.opacity(0.5), radius: 16, y: 6)
+                        .allowsHitTesting(false)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                toggleRepeat()
+            }
+            .onTapGesture(count: 1) {
+                withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                    phase = .docked
+                    dragOffset = .zero
+                    stageSwipeX = 0
+                    expandedAxis = 0
+                    pinchScale = 1.0
+                }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 8)
+                    .onChanged { value in
+                        guard !isPinching else { return }
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        if expandedAxis == 0 {
+                            expandedAxis = abs(dx) >= abs(dy) * 1.1 ? 1 : 2
+                        }
+                        if expandedAxis == 1 {
+                            stageSwipeX = pool.count > 1 ? dx : dx * 0.22
+                        } else {
+                            dragOffset = value.translation
+                        }
+                    }
+                    .onEnded { value in
+                        let axis = expandedAxis
+                        expandedAxis = 0
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        let vx = value.predictedEndTranslation.width - dx
+                        let vy = value.predictedEndTranslation.height - dy
+
+                        if axis == 1 {
+                            let threshold = min(72, size.width * 0.16)
+                            if pool.count > 1 && (abs(dx) >= threshold || (abs(vx) >= 75 && abs(dx) >= 22)) {
+                                stepAnimation(dx < 0 ? 1 : -1)
+                            } else {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                    stageSwipeX = 0
+                                }
+                            }
+                            return
+                        }
+
+                        let totalDist = hypot(dx, dy)
+                        let flickExtra = hypot(vx, vy)
+                        if flickExtra >= 105 && totalDist >= 44 {
+                            let norm = max(1, flickExtra)
+                            dismissAnimated(
+                                flyX: dx + (vx / norm) * max(size.width, size.height) * 0.72,
+                                flyY: dy + (vy / norm) * max(size.width, size.height) * 0.72
+                            )
+                        } else {
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                                dragOffset = .zero
+                            }
+                        }
+                    }
+            )
+            .simultaneousGesture(
+                MagnificationGesture()
+                    .onChanged { val in
+                        isPinching = true
+                        pinchScale = val
+                    }
+                    .onEnded { val in
+                        isPinching = false
+                        if val < 0.84 {
+                            withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                                phase = .docked
+                                pinchScale = 1.0
+                                dragOffset = .zero
+                                stageSwipeX = 0
+                            }
+                        } else {
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                                pinchScale = 1.0
+                            }
+                        }
+                    }
+            )
+
+            // Posts-viewer matched horizontal bottom thumbnail carousel
+            if pool.count >= 2 {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(Array(pool.enumerated()), id: \.element.rawValue) { idx, item in
+                                let isActive = item == currentVariant
+                                let isStarred = starredSet.contains(item.rawValue)
+                                Button {
+                                    if item != currentVariant {
+                                        let dir = idx < activeIdx ? -1 : 1
+                                        switchToVariant(item, dir: dir)
+                                    }
+                                } label: {
+                                    ZStack(alignment: .topTrailing) {
+                                        VStack(spacing: 3) {
+                                            Image(systemName: item.isMainAnimation ? "sparkles.tv.fill" : (item.isTall ? "figure.stand" : "sparkles"))
+                                                .font(.system(size: 15, weight: .semibold))
+                                                .foregroundStyle(isActive ? pink : Color.white.opacity(0.84))
+                                            Text(item.displayName)
+                                                .font(.system(size: 8.5, weight: .semibold))
+                                                .foregroundStyle(isActive ? .white : Color.white.opacity(0.76))
+                                                .lineLimit(2)
+                                                .multilineTextAlignment(.center)
+                                                .padding(.horizontal, 4)
+                                        }
+                                        .frame(width: 58, height: 58)
+                                        .background(
+                                            LinearGradient(
+                                                colors: [
+                                                    pink.opacity(isActive ? 0.28 : 0.12),
+                                                    Color(red: 33.0 / 255.0, green: 33.0 / 255.0, blue: 33.0 / 255.0)
+                                                ],
+                                                startPoint: .top,
+                                                endPoint: .bottom
+                                            )
+                                        )
+
+                                        if isStarred {
+                                            Circle()
+                                                .fill(pink)
+                                                .frame(width: 7, height: 7)
+                                                .overlay(
+                                                    Circle().stroke(
+                                                        Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0).opacity(0.85),
+                                                        lineWidth: 1.5
+                                                    )
+                                                )
+                                                .padding(4)
+                                        }
+                                    }
+                                    .frame(width: 58, height: 58)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .stroke(
+                                                isActive ? pink : Color.white.opacity(0.10),
+                                                lineWidth: 2
+                                            )
+                                    )
+                                    .shadow(
+                                        color: isActive ? Color.black.opacity(0.55) : Color.clear,
+                                        radius: isActive ? 8 : 0,
+                                        y: isActive ? 4 : 0
+                                    )
+                                    .opacity(isActive ? 1.0 : 0.58)
+                                    .offset(y: isActive ? -2 : 0)
+                                    .animation(.easeOut(duration: 0.16), value: isActive)
+                                }
+                                .buttonStyle(.plain)
+                                .id(item.rawValue)
+                                .accessibilityLabel(item.displayName)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                    }
+                    .background(Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0).opacity(0.96))
+                    .overlay(alignment: .top) {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.09))
+                            .frame(height: 1)
+                    }
+                    .onAppear {
+                        proxy.scrollTo(currentVariant.rawValue, anchor: .center)
+                    }
+                    .onChange(of: currentVariant.rawValue) { newID in
+                        withAnimation(.easeOut(duration: 0.22)) {
+                            proxy.scrollTo(newID, anchor: .center)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .background(stageBg.ignoresSafeArea())
+        .scaleEffect(vScale * pinchVisual)
+        .offset(
+            x: dragOffset.width + dismissFlyOffset.width,
+            y: dragOffset.height + dismissFlyOffset.height
+        )
+        .opacity(dismissOpacity)
     }
 }
