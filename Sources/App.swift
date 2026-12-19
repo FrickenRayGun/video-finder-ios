@@ -3161,13 +3161,14 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
         config.userContentController.addUserScript(antiPopupScript)
 
         let rulesJSON = Self.buildContentBlockerRulesJSON()
+        let contentController = config.userContentController
         WKContentRuleListStore.default().compileContentRuleList(
             forIdentifier: "vfAdPopupBlockerV1",
             encodedContentRuleList: rulesJSON
-        ) { [weak self] list, _ in
+        ) { [weak contentController] list, _ in
             guard let list = list else { return }
             DispatchQueue.main.async {
-                self?.userContentController.add(list)
+                contentController?.add(list)
             }
         }
 
