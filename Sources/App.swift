@@ -24332,8 +24332,8 @@ private struct NativeBootDockOverlay: View {
             ZStack {
                 stageBg
                 PantsPullLoadingView(
-                    forcedVariant: currentVariant,
                     compact: !currentVariant.isMainAnimation,
+                    forcedVariant: currentVariant,
                     previewMode: true
                 )
                 .id(currentVariant.rawValue)
@@ -24475,258 +24475,16 @@ private struct NativeBootDockOverlay: View {
         let pool = carouselPool
         let activeIdx = pool.firstIndex(of: currentVariant) ?? 0
         let vDist = hypot(dragOffset.width, dragOffset.height)
-        let vScale: CGFloat = expandedAxis == 2 ? max(0.86, 1.0 - vDist / (max(260, min(size.width, size.height)) * 2.5)) : 1.0
+        let minDim = max(CGFloat(260), min(size.width, size.height))
+        let vScale: CGFloat = expandedAxis == 2 ? max(0.86, 1.0 - vDist / (minDim * 2.5)) : 1.0
         let pinchVisual: CGFloat = isPinching ? max(0.62, min(1.06, pinchScale)) : 1.0
 
         VStack(spacing: 0) {
-            ZStack {
-                stageBg
-                PantsPullLoadingView(
-                    forcedVariant: currentVariant,
-                    compact: false,
-                    previewMode: true
-                )
-                .id(currentVariant.rawValue)
-                .offset(x: stageSwipeX)
-                .opacity(max(0.45, 1.0 - Double(abs(stageSwipeX)) / Double(max(240, size.width) * 0.9)))
-                .allowsHitTesting(false)
-
-                // Top overlay bar (Posts-style pill + Loop badge)
-                VStack {
-                    HStack(spacing: 10) {
-                        HStack(spacing: 8) {
-                            Text(currentVariant.displayName)
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                            if pool.count > 1 {
-                                Text("\(activeIdx + 1) / \(pool.count)")
-                                    .font(.system(size: 12.5, weight: .bold).monospacedDigit())
-                                    .foregroundStyle(pink)
-                            }
-                        }
-                        .padding(.horizontal, 13)
-                        .frame(height: 34)
-                        .background(Color(red: 24.0 / 255.0, green: 24.0 / 255.0, blue: 27.0 / 255.0).opacity(0.84), in: Capsule())
-                        .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
-                        .shadow(color: Color.black.opacity(0.42), radius: 10, y: 4)
-
-                        Spacer(minLength: 8)
-
-                        if isPinned {
-                            HStack(spacing: 5) {
-                                Image(systemName: "repeat")
-                                    .font(.system(size: 11, weight: .bold))
-                                Text("LOOP")
-                                    .font(.system(size: 11, weight: .bold))
-                            }
-                            .foregroundStyle(pink)
-                            .padding(.horizontal, 12)
-                            .frame(height: 34)
-                            .background(Color(red: 24.0 / 255.0, green: 24.0 / 255.0, blue: 27.0 / 255.0).opacity(0.84), in: Capsule())
-                            .overlay(Capsule().stroke(pink.opacity(0.58), lineWidth: 1))
-                            .shadow(color: Color.black.opacity(0.42), radius: 10, y: 4)
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.top, 12)
-
-                    Spacer()
-                }
-                .allowsHitTesting(false)
-
-                if let msg = toastText {
-                    Text(msg)
-                        .font(.system(size: 12.5, weight: .bold))
-                        .foregroundStyle(toastActive ? Color(red: 1.0, green: 154.0 / 255.0, blue: 176.0 / 255.0) : .white)
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 7)
-                        .background(Color(red: 21.0 / 255.0, green: 21.0 / 255.0, blue: 24.0 / 255.0).opacity(0.92), in: Capsule())
-                        .overlay(Capsule().stroke(toastActive ? pink.opacity(0.65) : Color.white.opacity(0.14), lineWidth: 1))
-                        .shadow(color: Color.black.opacity(0.5), radius: 16, y: 6)
-                        .allowsHitTesting(false)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
-            .contentShape(Rectangle())
-            .onTapGesture(count: 2) {
-                toggleRepeat()
-            }
-            .onTapGesture(count: 1) {
-                withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
-                    phase = .docked
-                    dragOffset = .zero
-                    stageSwipeX = 0
-                    expandedAxis = 0
-                    pinchScale = 1.0
-                }
-            }
-            .gesture(
-                DragGesture(minimumDistance: 8)
-                    .onChanged { value in
-                        guard !isPinching else { return }
-                        let dx = value.translation.width
-                        let dy = value.translation.height
-                        if expandedAxis == 0 {
-                            expandedAxis = abs(dx) >= abs(dy) * 1.1 ? 1 : 2
-                        }
-                        if expandedAxis == 1 {
-                            stageSwipeX = pool.count > 1 ? dx : dx * 0.22
-                        } else {
-                            dragOffset = value.translation
-                        }
-                    }
-                    .onEnded { value in
-                        let axis = expandedAxis
-                        expandedAxis = 0
-                        let dx = value.translation.width
-                        let dy = value.translation.height
-                        let vx = value.predictedEndTranslation.width - dx
-                        let vy = value.predictedEndTranslation.height - dy
-
-                        if axis == 1 {
-                            let threshold = min(72, size.width * 0.16)
-                            if pool.count > 1 && (abs(dx) >= threshold || (abs(vx) >= 75 && abs(dx) >= 22)) {
-                                stepAnimation(dx < 0 ? 1 : -1)
-                            } else {
-                                withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-                                    stageSwipeX = 0
-                                }
-                            }
-                            return
-                        }
-
-                        let totalDist = hypot(dx, dy)
-                        let flickExtra = hypot(vx, vy)
-                        if flickExtra >= 105 && totalDist >= 44 {
-                            let norm = max(1, flickExtra)
-                            dismissAnimated(
-                                flyX: dx + (vx / norm) * max(size.width, size.height) * 0.72,
-                                flyY: dy + (vy / norm) * max(size.width, size.height) * 0.72
-                            )
-                        } else {
-                            withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
-                                dragOffset = .zero
-                            }
-                        }
-                    }
-            )
-            .simultaneousGesture(
-                MagnificationGesture()
-                    .onChanged { val in
-                        isPinching = true
-                        pinchScale = val
-                    }
-                    .onEnded { val in
-                        isPinching = false
-                        if val < 0.84 {
-                            withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
-                                phase = .docked
-                                pinchScale = 1.0
-                                dragOffset = .zero
-                                stageSwipeX = 0
-                            }
-                        } else {
-                            withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
-                                pinchScale = 1.0
-                            }
-                        }
-                    }
-            )
+            expandedStageView(in: size, pool: pool, activeIdx: activeIdx)
 
             // Posts-viewer matched horizontal bottom thumbnail carousel
             if pool.count >= 2 {
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(Array(pool.enumerated()), id: \.element.rawValue) { idx, item in
-                                let isActive = item == currentVariant
-                                let isStarred = starredSet.contains(item.rawValue)
-                                Button {
-                                    if item != currentVariant {
-                                        let dir = idx < activeIdx ? -1 : 1
-                                        switchToVariant(item, dir: dir)
-                                    }
-                                } label: {
-                                    ZStack(alignment: .topTrailing) {
-                                        VStack(spacing: 3) {
-                                            Image(systemName: item.isMainAnimation ? "sparkles.tv.fill" : (item.isTall ? "figure.stand" : "sparkles"))
-                                                .font(.system(size: 15, weight: .semibold))
-                                                .foregroundStyle(isActive ? pink : Color.white.opacity(0.84))
-                                            Text(item.displayName)
-                                                .font(.system(size: 8.5, weight: .semibold))
-                                                .foregroundStyle(isActive ? .white : Color.white.opacity(0.76))
-                                                .lineLimit(2)
-                                                .multilineTextAlignment(.center)
-                                                .padding(.horizontal, 4)
-                                        }
-                                        .frame(width: 58, height: 58)
-                                        .background(
-                                            LinearGradient(
-                                                colors: [
-                                                    pink.opacity(isActive ? 0.28 : 0.12),
-                                                    Color(red: 33.0 / 255.0, green: 33.0 / 255.0, blue: 33.0 / 255.0)
-                                                ],
-                                                startPoint: .top,
-                                                endPoint: .bottom
-                                            )
-                                        )
-
-                                        if isStarred {
-                                            Circle()
-                                                .fill(pink)
-                                                .frame(width: 7, height: 7)
-                                                .overlay(
-                                                    Circle().stroke(
-                                                        Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0).opacity(0.85),
-                                                        lineWidth: 1.5
-                                                    )
-                                                )
-                                                .padding(4)
-                                        }
-                                    }
-                                    .frame(width: 58, height: 58)
-                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .stroke(
-                                                isActive ? pink : Color.white.opacity(0.10),
-                                                lineWidth: 2
-                                            )
-                                    )
-                                    .shadow(
-                                        color: isActive ? Color.black.opacity(0.55) : Color.clear,
-                                        radius: isActive ? 8 : 0,
-                                        y: isActive ? 4 : 0
-                                    )
-                                    .opacity(isActive ? 1.0 : 0.58)
-                                    .offset(y: isActive ? -2 : 0)
-                                    .animation(.easeOut(duration: 0.16), value: isActive)
-                                }
-                                .buttonStyle(.plain)
-                                .id(item.rawValue)
-                                .accessibilityLabel(item.displayName)
-                            }
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                    }
-                    .background(Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0).opacity(0.96))
-                    .overlay(alignment: .top) {
-                        Rectangle()
-                            .fill(Color.white.opacity(0.09))
-                            .frame(height: 1)
-                    }
-                    .onAppear {
-                        proxy.scrollTo(currentVariant.rawValue, anchor: .center)
-                    }
-                    .onChange(of: currentVariant.rawValue) { newID in
-                        withAnimation(.easeOut(duration: 0.22)) {
-                            proxy.scrollTo(newID, anchor: .center)
-                        }
-                    }
-                }
+                expandedCarouselView(pool: pool, activeIdx: activeIdx)
             }
         }
         .frame(width: size.width, height: size.height)
@@ -24737,5 +24495,286 @@ private struct NativeBootDockOverlay: View {
             y: dragOffset.height + dismissFlyOffset.height
         )
         .opacity(dismissOpacity)
+    }
+
+    @ViewBuilder
+    private func expandedStageView(
+        in size: CGSize,
+        pool: [PantsPullLoadingView.LoadingVariant],
+        activeIdx: Int
+    ) -> some View {
+        let swipeDenom = max(240.0, Double(size.width)) * 0.9
+        let swipeOpacity = max(0.45, 1.0 - Double(abs(stageSwipeX)) / swipeDenom)
+
+        ZStack {
+            stageBg
+            PantsPullLoadingView(
+                compact: false,
+                forcedVariant: currentVariant,
+                previewMode: true
+            )
+            .id(currentVariant.rawValue)
+            .offset(x: stageSwipeX)
+            .opacity(swipeOpacity)
+            .allowsHitTesting(false)
+
+            expandedTopOverlay(poolCount: pool.count, activeIdx: activeIdx)
+
+            if let msg = toastText {
+                Text(msg)
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundStyle(toastActive ? Color(red: 1.0, green: 154.0 / 255.0, blue: 176.0 / 255.0) : .white)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 7)
+                    .background(Color(red: 21.0 / 255.0, green: 21.0 / 255.0, blue: 24.0 / 255.0).opacity(0.92), in: Capsule())
+                    .overlay(Capsule().stroke(toastActive ? pink.opacity(0.65) : Color.white.opacity(0.14), lineWidth: 1))
+                    .shadow(color: Color.black.opacity(0.5), radius: 16, y: 6)
+                    .allowsHitTesting(false)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) {
+            toggleRepeat()
+        }
+        .onTapGesture(count: 1) {
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                phase = .docked
+                dragOffset = .zero
+                stageSwipeX = 0
+                expandedAxis = 0
+                pinchScale = 1.0
+            }
+        }
+        .gesture(expandedStageDragGesture(in: size, poolCount: pool.count))
+        .simultaneousGesture(expandedStagePinchGesture())
+    }
+
+    private func expandedStageDragGesture(in size: CGSize, poolCount: Int) -> some Gesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { value in
+                guard !isPinching else { return }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                if expandedAxis == 0 {
+                    expandedAxis = abs(dx) >= abs(dy) * 1.1 ? 1 : 2
+                }
+                if expandedAxis == 1 {
+                    stageSwipeX = poolCount > 1 ? dx : dx * 0.22
+                } else {
+                    dragOffset = value.translation
+                }
+            }
+            .onEnded { value in
+                let axis = expandedAxis
+                expandedAxis = 0
+                let dx = value.translation.width
+                let dy = value.translation.height
+                let vx = value.predictedEndTranslation.width - dx
+                let vy = value.predictedEndTranslation.height - dy
+
+                if axis == 1 {
+                    let threshold = min(72, size.width * 0.16)
+                    if poolCount > 1 && (abs(dx) >= threshold || (abs(vx) >= 75 && abs(dx) >= 22)) {
+                        stepAnimation(dx < 0 ? 1 : -1)
+                    } else {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            stageSwipeX = 0
+                        }
+                    }
+                    return
+                }
+
+                let totalDist = hypot(dx, dy)
+                let flickExtra = hypot(vx, vy)
+                if flickExtra >= 105 && totalDist >= 44 {
+                    let norm = max(1, flickExtra)
+                    dismissAnimated(
+                        flyX: dx + (vx / norm) * max(size.width, size.height) * 0.72,
+                        flyY: dy + (vy / norm) * max(size.width, size.height) * 0.72
+                    )
+                } else {
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                        dragOffset = .zero
+                    }
+                }
+            }
+    }
+
+    private func expandedStagePinchGesture() -> some Gesture {
+        MagnificationGesture()
+            .onChanged { val in
+                isPinching = true
+                pinchScale = val
+            }
+            .onEnded { val in
+                isPinching = false
+                if val < 0.84 {
+                    withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                        phase = .docked
+                        pinchScale = 1.0
+                        dragOffset = .zero
+                        stageSwipeX = 0
+                    }
+                } else {
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                        pinchScale = 1.0
+                    }
+                }
+            }
+    }
+
+    @ViewBuilder
+    private func expandedTopOverlay(poolCount: Int, activeIdx: Int) -> some View {
+        let pillBg = Color(red: 24.0 / 255.0, green: 24.0 / 255.0, blue: 27.0 / 255.0).opacity(0.84)
+        VStack {
+            HStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    Text(currentVariant.displayName)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    if poolCount > 1 {
+                        Text("\(activeIdx + 1) / \(poolCount)")
+                            .font(.system(size: 12.5, weight: .bold).monospacedDigit())
+                            .foregroundStyle(pink)
+                    }
+                }
+                .padding(.horizontal, 13)
+                .frame(height: 34)
+                .background(pillBg, in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.42), radius: 10, y: 4)
+
+                Spacer(minLength: 8)
+
+                if isPinned {
+                    HStack(spacing: 5) {
+                        Image(systemName: "repeat")
+                            .font(.system(size: 11, weight: .bold))
+                        Text("LOOP")
+                            .font(.system(size: 11, weight: .bold))
+                    }
+                    .foregroundStyle(pink)
+                    .padding(.horizontal, 12)
+                    .frame(height: 34)
+                    .background(pillBg, in: Capsule())
+                    .overlay(Capsule().stroke(pink.opacity(0.58), lineWidth: 1))
+                    .shadow(color: Color.black.opacity(0.42), radius: 10, y: 4)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+
+            Spacer()
+        }
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private func expandedCarouselView(
+        pool: [PantsPullLoadingView.LoadingVariant],
+        activeIdx: Int
+    ) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Array(pool.enumerated()), id: \.element.rawValue) { idx, item in
+                        expandedCarouselTile(item: item, idx: idx, activeIdx: activeIdx)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+            }
+            .background(Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0).opacity(0.96))
+            .overlay(alignment: .top) {
+                Rectangle()
+                    .fill(Color.white.opacity(0.09))
+                    .frame(height: 1)
+            }
+            .onAppear {
+                proxy.scrollTo(currentVariant.rawValue, anchor: .center)
+            }
+            .onChange(of: currentVariant.rawValue) { newID in
+                withAnimation(.easeOut(duration: 0.22)) {
+                    proxy.scrollTo(newID, anchor: .center)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func expandedCarouselTile(
+        item: PantsPullLoadingView.LoadingVariant,
+        idx: Int,
+        activeIdx: Int
+    ) -> some View {
+        let isActive = item == currentVariant
+        let isStarred = starredSet.contains(item.rawValue)
+        let tileGradient = LinearGradient(
+            colors: [
+                pink.opacity(isActive ? 0.28 : 0.12),
+                Color(red: 33.0 / 255.0, green: 33.0 / 255.0, blue: 33.0 / 255.0)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+
+        Button {
+            if item != currentVariant {
+                let dir = idx < activeIdx ? -1 : 1
+                switchToVariant(item, dir: dir)
+            }
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                VStack(spacing: 3) {
+                    Image(systemName: item.isMainAnimation ? "sparkles.tv.fill" : (item.isTall ? "figure.stand" : "sparkles"))
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(isActive ? pink : Color.white.opacity(0.84))
+                    Text(item.displayName)
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(isActive ? .white : Color.white.opacity(0.76))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 4)
+                }
+                .frame(width: 58, height: 58)
+                .background(tileGradient)
+
+                if isStarred {
+                    Circle()
+                        .fill(pink)
+                        .frame(width: 7, height: 7)
+                        .overlay(
+                            Circle().stroke(
+                                Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0).opacity(0.85),
+                                lineWidth: 1.5
+                            )
+                        )
+                        .padding(4)
+                }
+            }
+            .frame(width: 58, height: 58)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(
+                        isActive ? pink : Color.white.opacity(0.10),
+                        lineWidth: 2
+                    )
+            )
+            .shadow(
+                color: isActive ? Color.black.opacity(0.55) : Color.clear,
+                radius: isActive ? 8 : 0,
+                y: isActive ? 4 : 0
+            )
+            .opacity(isActive ? 1.0 : 0.58)
+            .offset(y: isActive ? -2 : 0)
+            .animation(.easeOut(duration: 0.16), value: isActive)
+        }
+        .buttonStyle(.plain)
+        .id(item.rawValue)
+        .accessibilityLabel(item.displayName)
     }
 }
