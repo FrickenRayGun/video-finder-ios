@@ -22774,10 +22774,16 @@ private struct PantsPullLoadingView: View {
 
 struct ContentView: View {
     private static let defaultURL = "https://epsteinfiles.tail8726f0.ts.net"
+    private static let defaultBackupURL = "https://nicks-pc.tail8726f0.ts.net"
+    private static let defaultPeerURLs = [
+        "https://nicks-pc.tail8726f0.ts.net",
+        "https://epsteinfiles.tail8726f0.ts.net"
+    ]
 
     @Environment(\.scenePhase) private var scenePhase
 
     @AppStorage("serverURL") private var serverURL: String = ContentView.defaultURL
+    @AppStorage("vfBackupServerURL") private var backupServerURL: String = ContentView.defaultBackupURL
     @AppStorage("vfConnectionMode") private var connectionMode: String = "auto"
     @ObservedObject private var driveAuth = DriveAuthManager.shared
     @ObservedObject private var vaultManager = CryptomatorVault.shared
@@ -22798,10 +22804,10 @@ struct ContentView: View {
     @State private var showOfflineSheetFromError = false
     @State private var pcOnlineWhileInVault = false
     @State private var pcReconnectDismissed = false
+    @State private var lastFailoverProbeAt: Date = .distantPast
 
     init() {
         let defaults = UserDefaults.standard
-        let savedURL = defaults.string(forKey: "serverURL") ?? ContentView.defaultURL
         let firefoxUA = defaults.bool(forKey: "matchFirefoxUA")
         let nativeEnabled = defaults.object(forKey: "useNativePlayer") == nil
             ? true
@@ -22815,7 +22821,8 @@ struct ContentView: View {
             LocalVaultProxy.shared.start()
             startURL = ""
         } else {
-            startURL = savedURL
+            // Defer initial load to resolveConnectionRoute() so both peer PCs are raced concurrently.
+            startURL = ""
         }
         _store = StateObject(wrappedValue: WebViewStore(
             initialURL: startURL,
@@ -23016,6 +23023,34 @@ struct ContentView: View {
                 }
             }
             store.onRemoteLoadFailed = {
+                let now = Date()
+                let failedHost = (store.webView.url?.host ?? store.normalizeURL(serverURL)?.host)?.lowercased()
+                let alternates = candidatePeerURLs.filter { cand in
+                    guard let h = store.normalizeURL(cand)?.host?.lowercased() else { return false }
+                    return h != failedHost
+                }
+                if !alternates.isEmpty && now.timeIntervalSince(lastFailoverProbeAt) > 6.0 {
+                    lastFailoverProbeAt = now
+                    store.errorMessage = nil
+                    store.isLoading = true
+                    let canVault = (connectionMode == "auto" && driveAuth.isSignedIn && vaultManager.isUnlocked)
+                    Task {
+                        if let hit = await ContentView.probeFirstReachablePeer(candidates: alternates, timeout: 3.5) {
+                            await MainActor.run {
+                                adoptPeerURL(hit)
+                                store.load(urlString: hit)
+                            }
+                        } else if canVault {
+                            activateDriveVaultFallback()
+                        } else {
+                            await MainActor.run {
+                                store.isLoading = false
+                                store.errorMessage = "Could not reach any Video Finder PC over Tailscale."
+                            }
+                        }
+                    }
+                    return true
+                }
                 if connectionMode == "auto", driveAuth.isSignedIn, vaultManager.isUnlocked {
                     activateDriveVaultFallback()
                     return true
@@ -23083,7 +23118,17 @@ struct ContentView: View {
                     probePCWhileInVault()
                 }
                 if connectionMode != "vault" {
-                    offlineManager.maybeRunScheduledAutoOfflineSync(serverURL: serverURL, token: effectiveFinderToken)
+                    if store.errorMessage != nil || store.webView.url == nil {
+                        resolveConnectionRoute(forceProbe: true)
+                    } else if nativePlayer.activeRequest == nil,
+                              let currentURL = store.webView.url,
+                              let host = currentURL.host,
+                              host != "127.0.0.1",
+                              host != "localhost" {
+                        verifyActiveHostOrFailover(currentURL: currentURL)
+                    } else {
+                        offlineManager.maybeRunScheduledAutoOfflineSync(serverURL: serverURL, token: effectiveFinderToken)
+                    }
                 }
             }
         }
@@ -23132,6 +23177,7 @@ struct ContentView: View {
         .sheet(isPresented: $store.showSettings) {
             SettingsSheet(
                 serverURL: $serverURL,
+                backupServerURL: $backupServerURL,
                 matchFirefoxUA: $matchFirefoxUA,
                 useNativePlayer: $useNativePlayer,
                 requireBiometricLock: $requireBiometricLock,
@@ -23143,6 +23189,9 @@ struct ContentView: View {
                 uploadManager: uploadManager,
                 onPlayOffline: { item in
                     nativePlayer.open(offlineManager.makeNativeRequest(for: item))
+                },
+                onAutoDetectPeer: {
+                    resolveConnectionRoute(forceProbe: true)
                 }
             )
         }
@@ -23156,7 +23205,7 @@ struct ContentView: View {
                 initialURL: item.url,
                 initialTitle: item.initialTitle,
                 matchFirefoxUA: matchFirefoxUA,
-                protectedHosts: [store.webView.url?.host, store.normalizeURL(serverURL)?.host].compactMap { $0 },
+                protectedHosts: ([store.webView.url?.host] + candidatePeerURLs.compactMap { store.normalizeURL($0)?.host }).compactMap { $0 },
                 onClose: {
                     store.inAppBrowserItem = nil
                 },
@@ -23250,27 +23299,116 @@ struct ContentView: View {
         }
     }
 
+    private var candidatePeerURLs: [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        let rawList = [serverURL, backupServerURL] + Self.defaultPeerURLs
+        for raw in rawList {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, let norm = store.normalizeURL(trimmed) else { continue }
+            let normalizedStr = norm.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let key = normalizedStr.lowercased()
+            if seen.insert(key).inserted {
+                out.append(normalizedStr)
+            }
+        }
+        return out
+    }
+
+    private func adoptPeerURL(_ winningURL: String) {
+        let cleanWin = winningURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let cleanCur = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !cleanWin.isEmpty else { return }
+        if cleanWin.caseInsensitiveCompare(cleanCur) != .orderedSame {
+            if !cleanCur.isEmpty {
+                backupServerURL = cleanCur
+            }
+            serverURL = cleanWin
+        }
+    }
+
+    private static func probeFirstReachablePeer(candidates: [String], timeout: TimeInterval = 3.5) async -> String? {
+        guard !candidates.isEmpty else { return nil }
+        return await withTaskGroup(of: String?.self) { group in
+            for candidate in candidates {
+                group.addTask {
+                    guard let base = URL(string: candidate) else { return nil }
+                    let healthURL = base.appendingPathComponent("health")
+                    var req = URLRequest(url: healthURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
+                    req.httpMethod = "GET"
+                    let cfg = URLSessionConfiguration.ephemeral
+                    cfg.timeoutIntervalForRequest = timeout
+                    cfg.timeoutIntervalForResource = timeout + 1.0
+                    cfg.waitsForConnectivity = false
+                    let session = URLSession(configuration: cfg)
+                    defer { session.finishTasksAndInvalidate() }
+                    if let (_, resp) = try? await session.data(for: req),
+                       let http = resp as? HTTPURLResponse,
+                       (200...499).contains(http.statusCode) {
+                        return candidate
+                    }
+                    return nil
+                }
+            }
+            for await result in group {
+                if let hit = result {
+                    group.cancelAll()
+                    return hit
+                }
+            }
+            return nil
+        }
+    }
+
+    private func verifyActiveHostOrFailover(currentURL: URL) {
+        guard let scheme = currentURL.scheme, let host = currentURL.host else { return }
+        let currentOrigin = currentURL.port != nil ? "\(scheme)://\(host):\(currentURL.port!)" : "\(scheme)://\(host)"
+        let alternates = candidatePeerURLs.filter { cand in
+            guard let h = store.normalizeURL(cand)?.host?.lowercased() else { return false }
+            return h != host.lowercased()
+        }
+        guard !alternates.isEmpty else {
+            offlineManager.maybeRunScheduledAutoOfflineSync(serverURL: serverURL, token: effectiveFinderToken)
+            return
+        }
+        Task {
+            if await Self.probeFirstReachablePeer(candidates: [currentOrigin], timeout: 2.5) != nil {
+                await MainActor.run {
+                    self.offlineManager.maybeRunScheduledAutoOfflineSync(
+                        serverURL: self.serverURL,
+                        token: self.effectiveFinderToken
+                    )
+                }
+                return
+            }
+            if let hit = await Self.probeFirstReachablePeer(candidates: alternates, timeout: 3.5) {
+                await MainActor.run {
+                    guard self.nativePlayer.activeRequest == nil else { return }
+                    self.adoptPeerURL(hit)
+                    self.store.load(urlString: hit)
+                    self.offlineManager.maybeRunScheduledAutoOfflineSync(
+                        serverURL: hit,
+                        token: self.effectiveFinderToken
+                    )
+                }
+            }
+        }
+    }
+
     private func probePCWhileInVault() {
         guard connectionMode == "auto",
               !pcReconnectDismissed,
-              store.webView.url?.host == "127.0.0.1",
-              let url = store.normalizeURL(serverURL) else {
+              store.webView.url?.host == "127.0.0.1" else {
             return
         }
-        let healthURL = url.appendingPathComponent("health")
-        var req = URLRequest(url: healthURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 3.5)
-        req.httpMethod = "GET"
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 3.5
-        cfg.timeoutIntervalForResource = 4.5
-        cfg.waitsForConnectivity = false
-        let session = URLSession(configuration: cfg)
+        let candidates = candidatePeerURLs
+        guard !candidates.isEmpty else { return }
         Task {
-            defer { session.finishTasksAndInvalidate() }
-            if let (_, resp) = try? await session.data(for: req),
-               let http = resp as? HTTPURLResponse,
-               (200...499).contains(http.statusCode) {
+            if let hit = await Self.probeFirstReachablePeer(candidates: candidates, timeout: 3.5) {
                 await MainActor.run {
+                    self.adoptPeerURL(hit)
                     self.pcOnlineWhileInVault = true
                 }
             } else {
@@ -23286,50 +23424,43 @@ struct ContentView: View {
             activateDriveVaultFallback()
             return
         }
-        if connectionMode == "pc" {
-            if forceProbe { store.load(urlString: serverURL) }
-            offlineManager.maybeRunScheduledAutoOfflineSync(serverURL: serverURL, token: effectiveFinderToken)
-            return
-        }
-        // Auto mode: fast-fail Tailscale PC probe (1.5s, waitsForConnectivity=false); auto-fallback to Drive Vault if unreachable
-        guard let url = store.normalizeURL(serverURL) else {
-            if vaultManager.isUnlocked && driveAuth.isSignedIn {
+        let candidates = candidatePeerURLs
+        guard !candidates.isEmpty else {
+            if connectionMode == "auto" && vaultManager.isUnlocked && driveAuth.isSignedIn {
                 activateDriveVaultFallback()
+            } else {
+                store.isLoading = false
+                store.errorMessage = "No Video Finder server URL configured."
             }
             return
         }
-        let healthURL = url.appendingPathComponent("health")
-        var req = URLRequest(url: healthURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 3.5)
-        req.httpMethod = "GET"
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 3.5
-        cfg.timeoutIntervalForResource = 4.5
-        cfg.waitsForConnectivity = false
-        let probeSession = URLSession(configuration: cfg)
+        if forceProbe || store.webView.url == nil {
+            store.errorMessage = nil
+            store.isLoading = true
+        }
+        let mode = connectionMode
         Task {
-            defer { probeSession.finishTasksAndInvalidate() }
-            do {
-                let (_, resp) = try await probeSession.data(for: req)
-                if let http = resp as? HTTPURLResponse, (200...499).contains(http.statusCode) {
-                    await MainActor.run {
-                        if forceProbe || store.webView.url == nil || store.webView.url?.host == "127.0.0.1" {
-                            store.load(urlString: serverURL)
-                        }
-                        self.offlineManager.maybeRunScheduledAutoOfflineSync(
-                            serverURL: self.serverURL,
-                            token: self.effectiveFinderToken
-                        )
+            if let hit = await Self.probeFirstReachablePeer(candidates: candidates, timeout: 3.5) {
+                await MainActor.run {
+                    let hitHost = self.store.normalizeURL(hit)?.host?.lowercased()
+                    let curHost = self.store.webView.url?.host?.lowercased()
+                    self.adoptPeerURL(hit)
+                    if forceProbe || curHost == nil || curHost == "127.0.0.1" || curHost != hitHost {
+                        self.store.load(urlString: hit)
                     }
-                    return
+                    self.offlineManager.maybeRunScheduledAutoOfflineSync(
+                        serverURL: hit,
+                        token: self.effectiveFinderToken
+                    )
                 }
-            } catch {}
-            if vaultManager.isUnlocked && driveAuth.isSignedIn {
+                return
+            }
+            if mode == "auto" && vaultManager.isUnlocked && driveAuth.isSignedIn {
                 activateDriveVaultFallback()
             } else {
                 await MainActor.run {
-                    if store.webView.url == nil {
-                        store.load(urlString: serverURL)
-                    }
+                    self.store.isLoading = false
+                    self.store.errorMessage = "Could not reach any Video Finder PC over Tailscale. Make sure Tailscale is on and either PC is awake."
                 }
             }
         }
@@ -23385,6 +23516,7 @@ private struct AutoOfflinePackSettingsSection: View {
 }
 struct SettingsSheet: View {
     @Binding var serverURL: String
+    @Binding var backupServerURL: String
     @Binding var matchFirefoxUA: Bool
     @Binding var useNativePlayer: Bool
     @Binding var requireBiometricLock: Bool
@@ -23396,10 +23528,12 @@ struct SettingsSheet: View {
     @ObservedObject var offlineManager: OfflineVideoManager
     @ObservedObject var uploadManager: BackgroundUploadManager
     let onPlayOffline: (OfflineVideoItem) -> Void
+    let onAutoDetectPeer: () -> Void
 
     @Environment(\.dismiss) private var dismiss
 
     @State private var draftURL: String = ""
+    @State private var draftBackupURL: String = ""
     @State private var statusNote: String?
     @State private var pickedItems: [PhotosPickerItem] = []
     @State private var isStagingUploads = false
@@ -23459,25 +23593,54 @@ struct SettingsSheet: View {
                     }
                 )
 
-                Section("Server") {
-                    TextField("http://100.66.41.6:8766", text: $draftURL)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.body.monospaced())
+                Section {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Active / Primary PC")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("https://nicks-pc.tail8726f0.ts.net", text: $draftURL)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .font(.body.monospaced())
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Secondary Peer PC (Auto-Failover)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("https://epsteinfiles.tail8726f0.ts.net", text: $draftBackupURL)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .font(.body.monospaced())
+                    }
 
                     Button("Save & Connect") {
                         let cleaned = draftURL.trimmingCharacters(in: .whitespacesAndNewlines)
                         serverURL = cleaned
+                        backupServerURL = draftBackupURL.trimmingCharacters(in: .whitespacesAndNewlines)
                         store.load(urlString: cleaned)
                         dismiss()
                     }
                     .disabled(draftURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
+                    Button("Auto-Detect Online PC") {
+                        let cleaned = draftURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !cleaned.isEmpty { serverURL = cleaned }
+                        backupServerURL = draftBackupURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                        dismiss()
+                        onAutoDetectPeer()
+                    }
+
                     Button("Reload Current Page") {
                         store.reloadOrLoadCurrent()
                         dismiss()
                     }
+                } header: {
+                    Text("Server")
+                } footer: {
+                    Text("VF Client automatically connects to whichever PC is online over Tailscale.")
                 }
 
                 LoadingAnimationSettingsSection()
@@ -23672,6 +23835,7 @@ struct SettingsSheet: View {
             }
             .onAppear {
                 draftURL = serverURL
+                draftBackupURL = backupServerURL
             }
             .onChange(of: pickedItems) { newItems in
                 guard !newItems.isEmpty else { return }
