@@ -61,6 +61,9 @@ final class LocalVaultProxy: ObservableObject {
     private var lastMetadataSyncAt: Date = .distantPast
     private var cachedPatchedHtml: (data: Data, etag: String)?
     private var cachedCatalog: (data: Data, etag: String, revision: String)?
+    private var inFlightMedia: [String: Task<Data, Error>] = [:]
+    private var activeMediaFetches: Int = 0
+    private var mediaFetchWaiters: [CheckedContinuation<Void, Never>] = []
 
     init() {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
@@ -594,17 +597,67 @@ final class LocalVaultProxy: ObservableObject {
         return ("image/jpeg", ".jpg")
     }
 
-    private func decryptFullFileWithRetry(logicalRelPath: String) async throws -> Data {
-        for attempt in 0..<2 {
-            do {
-                let df = try await CryptomatorVault.shared.resolveEncryptedFile(logicalRelPath: logicalRelPath)
-                return try await CryptomatorVault.shared.decryptFullFile(driveFile: df)
-            } catch let err as NSError where attempt == 0 && (err.code == 404 || err.code == 416 || err.code == 502) {
-                CryptomatorVault.shared.invalidateFile(logicalRelPath: logicalRelPath)
+    private func acquireMediaSlot() async {
+        manifestLock.lock()
+        if activeMediaFetches < 6 {
+            activeMediaFetches += 1
+            manifestLock.unlock()
+            return
+        }
+        manifestLock.unlock()
+        await withCheckedContinuation { cont in
+            manifestLock.lock()
+            if activeMediaFetches < 6 {
+                activeMediaFetches += 1
+                manifestLock.unlock()
+                cont.resume()
+            } else {
+                mediaFetchWaiters.append(cont)
+                manifestLock.unlock()
             }
         }
-        let df = try await CryptomatorVault.shared.resolveEncryptedFile(logicalRelPath: logicalRelPath)
-        return try await CryptomatorVault.shared.decryptFullFile(driveFile: df)
+    }
+
+    private func releaseMediaSlot() {
+        manifestLock.lock()
+        if !mediaFetchWaiters.isEmpty {
+            let next = mediaFetchWaiters.removeFirst()
+            manifestLock.unlock()
+            next.resume()
+        } else {
+            activeMediaFetches = max(0, activeMediaFetches - 1)
+            manifestLock.unlock()
+        }
+    }
+
+    private func decryptFullFileWithRetry(logicalRelPath: String) async throws -> Data {
+        manifestLock.lock()
+        if let existing = inFlightMedia[logicalRelPath] {
+            manifestLock.unlock()
+            return try await existing.value
+        }
+        let task = Task<Data, Error> {
+            await self.acquireMediaSlot()
+            defer { self.releaseMediaSlot() }
+            for attempt in 0..<2 {
+                do {
+                    let df = try await CryptomatorVault.shared.resolveEncryptedFile(logicalRelPath: logicalRelPath)
+                    return try await CryptomatorVault.shared.decryptFullFile(driveFile: df)
+                } catch let err as NSError where attempt == 0 && (err.code == 404 || err.code == 416 || err.code == 502) {
+                    CryptomatorVault.shared.invalidateFile(logicalRelPath: logicalRelPath)
+                }
+            }
+            let df = try await CryptomatorVault.shared.resolveEncryptedFile(logicalRelPath: logicalRelPath)
+            return try await CryptomatorVault.shared.decryptFullFile(driveFile: df)
+        }
+        inFlightMedia[logicalRelPath] = task
+        manifestLock.unlock()
+        defer {
+            manifestLock.lock()
+            inFlightMedia.removeValue(forKey: logicalRelPath)
+            manifestLock.unlock()
+        }
+        return try await task.value
     }
 
     private func fetchOrDecryptThumb(id: String) async throws -> (Data, String) {
