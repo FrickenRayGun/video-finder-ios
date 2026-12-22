@@ -40,12 +40,22 @@ final class LocalVaultProxy: ObservableObject {
         struct Entry: Decodable {
             let cloudRelPath: String
             let thumbRelPath: String?
+            let thumbSize: Int?
             let size: Int64?
             let mimeType: String?
         }
+        struct PostEntry: Decodable {
+            let cloudRelPath: String?
+            let thumbRelPath: String?
+            let viewRelPath: String?
+            let mimeType: String?
+        }
         let videos: [String: Entry]
+        let avatars: [String: String]?
+        let posts: [String: PostEntry]?
     }
 
+    private let preferredPorts: [UInt16] = [18766, 18767, 18768]
     private var manifestCache: ManifestPayload?
     private var metadataSyncTask: Task<Void, Error>?
     private var lastMetadataSyncAt: Date = .distantPast
@@ -70,39 +80,74 @@ final class LocalVaultProxy: ObservableObject {
         }
     }
 
+    func cachedMetadataSummary() -> (videoCount: Int, postCount: Int, updatedAt: Date?) {
+        let fm = FileManager.default
+        let mURL = cacheDir.appendingPathComponent("manifest.json")
+        guard let data = try? Data(contentsOf: mURL),
+              let decoded = try? JSONDecoder().decode(ManifestPayload.self, from: data) else {
+            return (0, 0, nil)
+        }
+        let attrs = try? fm.attributesOfItem(atPath: mURL.path)
+        let modDate = attrs?[.modificationDate] as? Date
+        return (decoded.videos.count, decoded.posts?.count ?? 0, modDate)
+    }
+
     func start() {
         queue.async { [weak self] in
             guard let self = self, self.listener == nil else { return }
-            do {
-                let params = NWParameters.tcp
-                params.allowLocalEndpointReuse = true
-                params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
-                let l = try NWListener(using: params)
-                l.stateUpdateHandler = { [weak self] state in
-                    guard let self = self else { return }
-                    switch state {
-                    case .ready:
-                        let p = l.port?.rawValue ?? 0
-                        DispatchQueue.main.async {
-                            self.port = p
-                            self.isRunning = p > 0
-                        }
-                    case .failed, .cancelled:
-                        if self.listener === l {
-                            self.listener = nil
-                        }
+            self.startListener(portIndex: 0)
+        }
+    }
+
+    private func startListener(portIndex: Int) {
+        let endpointPort: NWEndpoint.Port = portIndex < preferredPorts.count
+            ? (NWEndpoint.Port(rawValue: preferredPorts[portIndex]) ?? .any)
+            : .any
+        do {
+            let params = NWParameters.tcp
+            params.allowLocalEndpointReuse = true
+            params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: endpointPort)
+            let l = try NWListener(using: params)
+            l.stateUpdateHandler = { [weak self] state in
+                guard let self = self else { return }
+                switch state {
+                case .ready:
+                    let p = l.port?.rawValue ?? 0
+                    DispatchQueue.main.async {
+                        self.port = p
+                        self.isRunning = p > 0
+                    }
+                case .failed:
+                    guard self.listener === l else { return }
+                    self.listener = nil
+                    l.cancel()
+                    if portIndex < self.preferredPorts.count {
+                        self.startListener(portIndex: portIndex + 1)
+                    } else {
                         DispatchQueue.main.async {
                             self.isRunning = false
                             self.port = 0
                         }
-                    default:
-                        break
                     }
+                case .cancelled:
+                    if self.listener === l {
+                        self.listener = nil
+                        DispatchQueue.main.async {
+                            self.isRunning = false
+                            self.port = 0
+                        }
+                    }
+                default:
+                    break
                 }
-                l.newConnectionHandler = { [weak self] conn in self?.handleConnection(conn) }
-                self.listener = l
-                l.start(queue: self.queue)
-            } catch {
+            }
+            l.newConnectionHandler = { [weak self] conn in self?.handleConnection(conn) }
+            self.listener = l
+            l.start(queue: self.queue)
+        } catch {
+            if portIndex < preferredPorts.count {
+                startListener(portIndex: portIndex + 1)
+            } else {
                 self.listener = nil
                 DispatchQueue.main.async {
                     self.isRunning = false
@@ -201,7 +246,7 @@ final class LocalVaultProxy: ObservableObject {
     func prewarmVaultVideo(url: URL) {
         let path = url.path
         var videoID: String?
-        for prefix in ["/video-low/", "/stream/", "/video/"] {
+        for prefix in ["/video-low/", "/video-short/", "/stream/", "/video/"] {
             if path.hasPrefix(prefix) {
                 let raw = String(path.dropFirst(prefix.count))
                 let decoded = raw.removingPercentEncoding ?? raw
@@ -244,7 +289,35 @@ final class LocalVaultProxy: ObservableObject {
             if let data = data, !data.isEmpty {
                 acc.append(data)
             }
-            if acc.range(of: headerTerminator) != nil || isComplete || acc.count >= 32768 {
+            if let headerRange = acc.range(of: headerTerminator) {
+                let headerSlice = acc[..<headerRange.lowerBound]
+                var contentLength = 0
+                if let headerText = String(data: headerSlice, encoding: .utf8) {
+                    for line in headerText.components(separatedBy: "\r\n") {
+                        let lower = line.lowercased()
+                        if lower.hasPrefix("content-length:") {
+                            contentLength = Int(lower.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)) ?? 0
+                            break
+                        }
+                    }
+                }
+                if contentLength > 0 && contentLength <= 65536 && acc.count < headerRange.upperBound + contentLength && !isComplete {
+                    self.receiveRequestHeader(conn: conn, buffer: acc, box: box)
+                    return
+                }
+                guard !acc.isEmpty, let rawReq = String(data: acc[..<headerRange.upperBound], encoding: .utf8) else {
+                    conn.cancel()
+                    return
+                }
+                let task: Task<Void, Never> = Task { [weak self] in
+                    guard let self else {
+                        conn.cancel()
+                        return
+                    }
+                    await self.routeRequest(rawReq: rawReq, conn: conn)
+                }
+                box.set(task)
+            } else if isComplete || acc.count >= 32768 {
                 guard !acc.isEmpty, let rawReq = String(data: acc, encoding: .utf8) else {
                     conn.cancel()
                     return
@@ -340,6 +413,53 @@ final class LocalVaultProxy: ObservableObject {
                 sendHTTP(conn: conn, status: "200 OK", contentType: "application/octet-stream", body: method == "HEAD" ? Data() : body, contentLengthOverride: body.count, extraHeaders: ["Cache-Control": "no-store"])
                 return
             }
+            if pathOnly == "/favicon.ico" {
+                sendHTTP(conn: conn, status: "204 No Content", contentType: "image/x-icon", body: Data(), contentLengthOverride: 0)
+                return
+            }
+            if pathOnly == "/api/bookmark-session" {
+                let body = Data("{\"token\":\"vault-readonly\",\"readOnly\":true}".utf8)
+                sendHTTP(conn: conn, status: "200 OK", contentType: "application/json; charset=utf-8", body: method == "HEAD" ? Data() : body, contentLengthOverride: body.count)
+                return
+            }
+            if pathOnly == "/api/shorts/prewarm" || pathOnly == "/api/metadata" {
+                let body = Data("{\"ok\":true,\"readOnly\":true}".utf8)
+                sendHTTP(conn: conn, status: "200 OK", contentType: "application/json; charset=utf-8", body: method == "HEAD" ? Data() : body, contentLengthOverride: body.count)
+                return
+            }
+            if pathOnly.hasPrefix("/avatar/") {
+                let rawKey = String(pathOnly.dropFirst("/avatar/".count)).split(separator: ".").first.map(String.init) ?? ""
+                let key = rawKey.removingPercentEncoding ?? rawKey
+                let avatarData = try await fetchOrDecryptAvatar(key: key)
+                let avETag = "av-\(key)-\(avatarData.count)"
+                if matchesIfNoneMatch(headers["if-none-match"], etag: avETag) {
+                    sendHTTP(conn: conn, status: "304 Not Modified", contentType: "image/jpeg", body: Data(), contentLengthOverride: 0, extraHeaders: ["ETag": "\"\(avETag)\"", "Cache-Control": "private, max-age=86400"])
+                    return
+                }
+                sendHTTP(conn: conn, status: "200 OK", contentType: "image/jpeg", body: method == "HEAD" ? Data() : avatarData, contentLengthOverride: avatarData.count, extraHeaders: ["ETag": "\"\(avETag)\"", "Cache-Control": "private, max-age=86400"])
+                return
+            }
+            if pathOnly.hasPrefix("/post-thumb/") || pathOnly.hasPrefix("/post-view/") || pathOnly.hasPrefix("/post-image/") {
+                let kind: String
+                let prefixLen: Int
+                if pathOnly.hasPrefix("/post-thumb/") {
+                    kind = "thumb"; prefixLen = "/post-thumb/".count
+                } else if pathOnly.hasPrefix("/post-view/") {
+                    kind = "view"; prefixLen = "/post-view/".count
+                } else {
+                    kind = "image"; prefixLen = "/post-image/".count
+                }
+                let rawId = String(pathOnly.dropFirst(prefixLen)).split(separator: ".").first.map(String.init) ?? ""
+                let id = rawId.removingPercentEncoding ?? rawId
+                let (postData, mime) = try await fetchOrDecryptPostMedia(id: id, kind: kind)
+                let pETag = "pm-\(kind)-\(id)-\(postData.count)"
+                if matchesIfNoneMatch(headers["if-none-match"], etag: pETag) {
+                    sendHTTP(conn: conn, status: "304 Not Modified", contentType: mime, body: Data(), contentLengthOverride: 0, extraHeaders: ["ETag": "\"\(pETag)\"", "Cache-Control": "private, max-age=86400"])
+                    return
+                }
+                sendHTTP(conn: conn, status: "200 OK", contentType: mime, body: method == "HEAD" ? Data() : postData, contentLengthOverride: postData.count, extraHeaders: ["ETag": "\"\(pETag)\"", "Cache-Control": "private, max-age=86400"])
+                return
+            }
             if pathOnly.hasPrefix("/thumb/") {
                 if queryOnly.contains("sprite=") {
                     sendHTTP(conn: conn, status: "404 Not Found", contentType: "application/json", body: Data("{\"error\":\"Sprites unavailable in Drive Vault mode\"}".utf8))
@@ -347,17 +467,21 @@ final class LocalVaultProxy: ObservableObject {
                 }
                 let rawId = String(pathOnly.dropFirst("/thumb/".count)).split(separator: ".").first.map(String.init) ?? ""
                 let id = rawId.removingPercentEncoding ?? rawId
-                let thumbData = try await fetchOrDecryptThumb(id: id)
+                let (thumbData, thumbMime) = try await fetchOrDecryptThumb(id: id)
                 let thumbETag = "t-\(id)-\(thumbData.count)"
                 if matchesIfNoneMatch(headers["if-none-match"], etag: thumbETag) {
-                    sendHTTP(conn: conn, status: "304 Not Modified", contentType: "image/jpeg", body: Data(), contentLengthOverride: 0, extraHeaders: ["ETag": "\"\(thumbETag)\"", "Cache-Control": "private, max-age=86400"])
+                    sendHTTP(conn: conn, status: "304 Not Modified", contentType: thumbMime, body: Data(), contentLengthOverride: 0, extraHeaders: ["ETag": "\"\(thumbETag)\"", "Cache-Control": "private, max-age=86400"])
                     return
                 }
-                sendHTTP(conn: conn, status: "200 OK", contentType: "image/jpeg", body: method == "HEAD" ? Data() : thumbData, contentLengthOverride: thumbData.count, extraHeaders: ["ETag": "\"\(thumbETag)\"", "Cache-Control": "private, max-age=86400"])
+                sendHTTP(conn: conn, status: "200 OK", contentType: thumbMime, body: method == "HEAD" ? Data() : thumbData, contentLengthOverride: thumbData.count, extraHeaders: ["ETag": "\"\(thumbETag)\"", "Cache-Control": "private, max-age=86400"])
                 return
             }
-            if pathOnly.hasPrefix("/video/") || pathOnly.hasPrefix("/video-low/") || pathOnly.hasPrefix("/stream/") {
-                let prefix = pathOnly.hasPrefix("/video-low/") ? "/video-low/" : (pathOnly.hasPrefix("/stream/") ? "/stream/" : "/video/")
+            if pathOnly.hasPrefix("/video/") || pathOnly.hasPrefix("/video-low/") || pathOnly.hasPrefix("/video-short/") || pathOnly.hasPrefix("/stream/") {
+                let prefix: String
+                if pathOnly.hasPrefix("/video-low/") { prefix = "/video-low/" }
+                else if pathOnly.hasPrefix("/video-short/") { prefix = "/video-short/" }
+                else if pathOnly.hasPrefix("/stream/") { prefix = "/stream/" }
+                else { prefix = "/video/" }
                 let rawId = String(pathOnly.dropFirst(prefix.count))
                 let id = rawId.removingPercentEncoding ?? rawId
                 try await serveEncryptedVideo(id: id, method: method, rangeHeader: headers["range"], conn: conn)
@@ -462,20 +586,107 @@ final class LocalVaultProxy: ObservableObject {
         return try Data(contentsOf: local)
     }
 
-    private func fetchOrDecryptThumb(id: String) async throws -> Data {
+    private static func imageMimeAndExt(for path: String) -> (mime: String, ext: String) {
+        let lower = path.lowercased()
+        if lower.hasSuffix(".webp") { return ("image/webp", ".webp") }
+        if lower.hasSuffix(".png") { return ("image/png", ".png") }
+        if lower.hasSuffix(".gif") { return ("image/gif", ".gif") }
+        return ("image/jpeg", ".jpg")
+    }
+
+    private func decryptFullFileWithRetry(logicalRelPath: String) async throws -> Data {
+        for attempt in 0..<2 {
+            do {
+                let df = try await CryptomatorVault.shared.resolveEncryptedFile(logicalRelPath: logicalRelPath)
+                return try await CryptomatorVault.shared.decryptFullFile(driveFile: df)
+            } catch let err as NSError where attempt == 0 && (err.code == 404 || err.code == 416 || err.code == 502) {
+                CryptomatorVault.shared.invalidateFile(logicalRelPath: logicalRelPath)
+            }
+        }
+        let df = try await CryptomatorVault.shared.resolveEncryptedFile(logicalRelPath: logicalRelPath)
+        return try await CryptomatorVault.shared.decryptFullFile(driveFile: df)
+    }
+
+    private func fetchOrDecryptThumb(id: String) async throws -> (Data, String) {
         let thumbsDir = cacheDir.appendingPathComponent("thumbs", isDirectory: true)
         try? FileManager.default.createDirectory(at: thumbsDir, withIntermediateDirectories: true)
         let safeFile = id.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "..", with: "_")
-        let local = thumbsDir.appendingPathComponent("\(safeFile).jpg")
+        let entry = try? await getManifestEntry(for: id)
+        let manifestThumbPath = entry?.thumbRelPath
+        let relPath = (manifestThumbPath?.isEmpty == false) ? manifestThumbPath! : ".vf-mobile/thumbs/\(id).jpg"
+        let (mime, ext) = Self.imageMimeAndExt(for: relPath)
+        let tag = entry?.thumbSize.map { "_\($0)" } ?? ""
+        let targetName = "\(safeFile)\(tag)\(ext)"
+        let local = thumbsDir.appendingPathComponent(targetName)
+        if let existing = try? Data(contentsOf: local), !existing.isEmpty {
+            return (existing, mime)
+        }
+        let plain = try await decryptFullFileWithRetry(logicalRelPath: relPath)
+        if let oldFiles = try? FileManager.default.contentsOfDirectory(at: thumbsDir, includingPropertiesForKeys: nil) {
+            for old in oldFiles {
+                let n = old.lastPathComponent
+                if n != targetName && (n.hasPrefix("\(safeFile)_") || n.hasPrefix("\(safeFile).")) {
+                    try? FileManager.default.removeItem(at: old)
+                }
+            }
+        }
+        try plain.write(to: local, options: .atomic)
+        return (plain, mime)
+    }
+
+    private func fetchOrDecryptAvatar(key: String) async throws -> Data {
+        let avDir = cacheDir.appendingPathComponent("avatars", isDirectory: true)
+        try? FileManager.default.createDirectory(at: avDir, withIntermediateDirectories: true)
+        let safeKey = key.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "..", with: "_")
+        let local = avDir.appendingPathComponent("\(safeKey).jpg")
         if let existing = try? Data(contentsOf: local), !existing.isEmpty {
             return existing
         }
-        let manifestThumbPath = (try? await getManifestEntry(for: id))?.thumbRelPath
-        let relPath = (manifestThumbPath?.isEmpty == false) ? manifestThumbPath! : ".vf-mobile/thumbs/\(id).jpg"
-        let df = try await CryptomatorVault.shared.resolveEncryptedFile(logicalRelPath: relPath)
-        let plain = try await CryptomatorVault.shared.decryptFullFile(driveFile: df)
+        manifestLock.lock()
+        let mAv = manifestCache?.avatars?[key]
+        manifestLock.unlock()
+        let relPath = (mAv?.isEmpty == false) ? mAv! : ".vf-mobile/avatars/\(key).jpg"
+        let plain = try await decryptFullFileWithRetry(logicalRelPath: relPath)
         try plain.write(to: local, options: .atomic)
         return plain
+    }
+
+    private func fetchOrDecryptPostMedia(id: String, kind: String) async throws -> (Data, String) {
+        let pmDir = cacheDir.appendingPathComponent("post_media", isDirectory: true)
+        try? FileManager.default.createDirectory(at: pmDir, withIntermediateDirectories: true)
+        let safeId = id.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "..", with: "_")
+        manifestLock.lock()
+        var postEntry = manifestCache?.posts?[id]
+        manifestLock.unlock()
+        if postEntry == nil {
+            let mData = try await loadOrFetchCached(name: "manifest.json")
+            if let decoded = try? JSONDecoder().decode(ManifestPayload.self, from: mData) {
+                manifestLock.lock()
+                manifestCache = decoded
+                manifestLock.unlock()
+                postEntry = decoded.posts?[id]
+            }
+        }
+        guard let entry = postEntry else {
+            throw NSError(domain: "LocalVaultProxy", code: 404, userInfo: [NSLocalizedDescriptionKey: "Post missing in Drive Vault manifest."])
+        }
+        let chosenPath: String?
+        switch kind {
+        case "thumb": chosenPath = [entry.thumbRelPath, entry.viewRelPath, entry.cloudRelPath].compactMap { $0 }.first { !$0.isEmpty }
+        case "view": chosenPath = [entry.viewRelPath, entry.cloudRelPath, entry.thumbRelPath].compactMap { $0 }.first { !$0.isEmpty }
+        default: chosenPath = [entry.cloudRelPath, entry.viewRelPath, entry.thumbRelPath].compactMap { $0 }.first { !$0.isEmpty }
+        }
+        guard let relPath = chosenPath, !relPath.isEmpty else {
+            throw NSError(domain: "LocalVaultProxy", code: 404, userInfo: [NSLocalizedDescriptionKey: "Post media path missing."])
+        }
+        let (mime, ext) = Self.imageMimeAndExt(for: relPath)
+        let local = pmDir.appendingPathComponent("\(kind)_\(safeId)\(ext)")
+        if let existing = try? Data(contentsOf: local), !existing.isEmpty {
+            return (existing, mime)
+        }
+        let plain = try await decryptFullFileWithRetry(logicalRelPath: relPath)
+        try plain.write(to: local, options: .atomic)
+        return (plain, mime)
     }
 
     private func serveEncryptedVideo(id: String, method: String, rangeHeader: String?, conn: NWConnection) async throws {
@@ -483,8 +694,15 @@ final class LocalVaultProxy: ObservableObject {
             sendHTTP(conn: conn, status: "404 Not Found", contentType: "application/json", body: Data("{\"error\":\"Video missing in vault manifest\"}".utf8))
             return
         }
-        let driveFile = try await CryptomatorVault.shared.resolveEncryptedFile(logicalRelPath: entry.cloudRelPath)
-        let totalPlain = try CryptomatorVault.shared.plaintextSize(for: driveFile)
+        var driveFile = try await CryptomatorVault.shared.resolveEncryptedFile(logicalRelPath: entry.cloudRelPath)
+        let totalPlain: Int64
+        do {
+            totalPlain = try CryptomatorVault.shared.plaintextSize(for: driveFile)
+        } catch {
+            CryptomatorVault.shared.invalidateFile(logicalRelPath: entry.cloudRelPath)
+            driveFile = try await CryptomatorVault.shared.resolveEncryptedFile(logicalRelPath: entry.cloudRelPath)
+            totalPlain = try CryptomatorVault.shared.plaintextSize(for: driveFile)
+        }
         let mime = entry.mimeType ?? "video/mp4"
 
         if totalPlain <= 0 {
@@ -504,15 +722,23 @@ final class LocalVaultProxy: ObservableObject {
                 )
                 return
             }
-            try await streamDecryptedRange(
-                conn: conn,
-                driveFile: driveFile,
-                mime: mime,
-                status: "200 OK",
-                range: 0...(totalPlain - 1),
-                totalPlain: totalPlain,
-                extraHeaders: ["Accept-Ranges": "bytes"]
-            )
+            for attempt in 0..<2 {
+                do {
+                    try await streamDecryptedRange(
+                        conn: conn,
+                        driveFile: driveFile,
+                        mime: mime,
+                        status: "200 OK",
+                        range: 0...(totalPlain - 1),
+                        totalPlain: totalPlain,
+                        extraHeaders: ["Accept-Ranges": "bytes"]
+                    )
+                    return
+                } catch let err as NSError where attempt == 0 && (err.code == 404 || err.code == 416 || err.code == 502) {
+                    CryptomatorVault.shared.invalidateFile(logicalRelPath: entry.cloudRelPath)
+                    driveFile = try await CryptomatorVault.shared.resolveEncryptedFile(logicalRelPath: entry.cloudRelPath)
+                }
+            }
             return
         }
 
@@ -558,15 +784,23 @@ final class LocalVaultProxy: ObservableObject {
             sendHTTP(conn: conn, status: "206 Partial Content", contentType: mime, body: Data(), contentLengthOverride: len, extraHeaders: extra)
             return
         }
-        try await streamDecryptedRange(
-            conn: conn,
-            driveFile: driveFile,
-            mime: mime,
-            status: "206 Partial Content",
-            range: reqRange,
-            totalPlain: totalPlain,
-            extraHeaders: extra
-        )
+        for attempt in 0..<2 {
+            do {
+                try await streamDecryptedRange(
+                    conn: conn,
+                    driveFile: driveFile,
+                    mime: mime,
+                    status: "206 Partial Content",
+                    range: reqRange,
+                    totalPlain: totalPlain,
+                    extraHeaders: extra
+                )
+                return
+            } catch let err as NSError where attempt == 0 && (err.code == 404 || err.code == 416 || err.code == 502) {
+                CryptomatorVault.shared.invalidateFile(logicalRelPath: entry.cloudRelPath)
+                driveFile = try await CryptomatorVault.shared.resolveEncryptedFile(logicalRelPath: entry.cloudRelPath)
+            }
+        }
     }
 
     private func streamDecryptedRange(
@@ -665,13 +899,21 @@ final class LocalVaultProxy: ObservableObject {
 
     private static func injectReadOnlyPhoneMeta(_ htmlData: Data) -> Data {
         guard var html = String(data: htmlData, encoding: .utf8) else { return htmlData }
-        let meta = """
-        <meta name="finder-phone" content="1">
-        <meta name="finder-phone-token" content="vault-readonly">
-        <meta name="finder-vault-readonly" content="1">
-        """
-        if let range = html.range(of: "<head>", options: .caseInsensitive) {
-            html.insert(contentsOf: "\n" + meta, at: range.upperBound)
+        let replacements: [(String, String)] = [
+            ("<meta name=\"finder-token\" content=\"[^\"]*\">", "<meta name=\"finder-token\" content=\"\">"),
+            ("<meta name=\"finder-phone\" content=\"[^\"]*\">", "<meta name=\"finder-phone\" content=\"1\">"),
+            ("<meta name=\"finder-phone-token\" content=\"[^\"]*\">", "<meta name=\"finder-phone-token\" content=\"vault-readonly\">"),
+            ("<meta name=\"finder-offline\" content=\"[^\"]*\">", ""),
+        ]
+        for (pattern, repl) in replacements {
+            if let rx = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
+                let nsRange = NSRange(html.startIndex..<html.endIndex, in: html)
+                html = rx.stringByReplacingMatches(in: html, options: [], range: nsRange, withTemplate: repl)
+            }
+        }
+        if html.range(of: "name=\"finder-vault-readonly\"", options: .caseInsensitive) == nil,
+           let range = html.range(of: "<head>", options: .caseInsensitive) {
+            html.insert(contentsOf: "\n<meta name=\"finder-vault-readonly\" content=\"1\">", at: range.upperBound)
         }
         return Data(html.utf8)
     }

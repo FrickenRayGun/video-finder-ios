@@ -289,6 +289,7 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
         var comps = URLComponents(string: "https://www.googleapis.com/drive/v3/files")!
         comps.queryItems = [
             URLQueryItem(name: "q", value: q),
+            URLQueryItem(name: "orderBy", value: "modifiedTime desc"),
             URLQueryItem(name: "fields", value: "files(id,name,mimeType,size)"),
             URLQueryItem(name: "pageSize", value: "5"),
         ]

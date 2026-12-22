@@ -551,7 +551,11 @@ final class CryptomatorVault: ObservableObject {
                     drive: drive
                 )
             }
-            let out = plain.subdata(in: sliceOffset..<min(plain.count, sliceOffset + sliceLen))
+            guard sliceOffset < plain.count else {
+                throw NSError(domain: "CryptomatorVault", code: 502, userInfo: [NSLocalizedDescriptionKey: "Decrypted slice offset out of range (stale cached file size)."])
+            }
+            let endIdx = min(plain.count, sliceOffset + sliceLen)
+            let out = plain.subdata(in: sliceOffset..<endIdx)
             return (out, totalPlainSize, clampedStart...clampedEnd)
         }
 
@@ -640,23 +644,28 @@ final class CryptomatorVault: ObservableObject {
             )
         }
 
-        let out = plain.subdata(in: sliceOffset..<min(plain.count, sliceOffset + sliceLen))
+        guard sliceOffset < plain.count else {
+            throw NSError(domain: "CryptomatorVault", code: 502, userInfo: [NSLocalizedDescriptionKey: "Decrypted slice offset out of range (stale cached file size)."])
+        }
+        let endIdx = min(plain.count, sliceOffset + sliceLen)
+        let out = plain.subdata(in: sliceOffset..<endIdx)
         return (out, totalPlainSize, clampedStart...clampedEnd)
     }
 
     private func decryptHeaderContentKey(headerData: Data) throws -> SymmetricKey {
+        let hdr = Data(headerData)
         cacheLock.lock()
         let enc = self.encKey
         cacheLock.unlock()
-        guard let enc = enc, headerData.count >= Int(Self.headerSize) else {
+        guard let enc = enc, hdr.count >= Int(Self.headerSize) else {
             throw NSError(domain: "CryptomatorVault", code: 401, userInfo: [NSLocalizedDescriptionKey: "Vault locked or invalid header."])
         }
-        let nonce = try AES.GCM.Nonce(data: headerData.prefix(12))
-        let ciphertext = headerData.subdata(in: 12..<52)
-        let tag = headerData.subdata(in: 52..<68)
+        let nonce = try AES.GCM.Nonce(data: hdr.prefix(12))
+        let ciphertext = hdr.subdata(in: 12..<52)
+        let tag = hdr.subdata(in: 52..<68)
         let box = try AES.GCM.SealedBox(nonce: nonce, ciphertext: ciphertext, tag: tag)
         let plainHeader = try AES.GCM.open(box, using: SymmetricKey(data: enc))
-        return SymmetricKey(data: plainHeader.subdata(in: 8..<40))
+        return SymmetricKey(data: Data(plainHeader).subdata(in: 8..<40))
     }
 
     private func decryptStreamBytes(encrypted: Data, startChunkIndex: UInt64) throws -> Data {
@@ -814,14 +823,15 @@ final class CryptomatorVault: ObservableObject {
 
 enum AESKeyWrap {
     static func unwrap(wrapped: Data, kek: Data) throws -> Data {
-        guard wrapped.count >= 24, wrapped.count % 8 == 0 else {
+        let wrappedBytes = Data(wrapped)
+        guard wrappedBytes.count >= 24, wrappedBytes.count % 8 == 0 else {
             throw NSError(domain: "AESKeyWrap", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid wrapped key length."])
         }
-        let n = (wrapped.count / 8) - 1
-        var a = [UInt8](wrapped.prefix(8))
+        let n = (wrappedBytes.count / 8) - 1
+        var a = [UInt8](wrappedBytes.prefix(8))
         var r: [[UInt8]] = (0..<n).map { i in
             let start = (i + 1) * 8
-            return [UInt8](wrapped[start..<(start + 8)])
+            return [UInt8](wrappedBytes[start..<(start + 8)])
         }
         for j in stride(from: 5, through: 0, by: -1) {
             for i in stride(from: n, through: 1, by: -1) {
@@ -892,9 +902,10 @@ enum AESSIV {
         let sn = strings.last ?? Data()
         let t: Data
         if sn.count >= 16 {
-            var xored = sn
-            let offset = sn.count - 16
-            for i in 0..<16 { xored[offset + i] ^= d[i] }
+            var xored = Data(sn)
+            let d0 = Data(d)
+            let offset = xored.count - 16
+            for i in 0..<16 { xored[offset + i] ^= d0[i] }
             t = xored
         } else {
             var padded = sn
@@ -906,33 +917,35 @@ enum AESSIV {
     }
 
     private static func cmac(_ msg: Data, key: Data) throws -> Data {
+        let m = Data(msg)
         let l = try AESKeyWrap.aesECBEncrypt(block: Data(repeating: 0, count: 16), key: key)
         let k1 = dbl(l)
         let k2 = dbl(k1)
-        let n = max(1, (msg.count + 15) / 16)
-        let complete = (msg.count > 0) && (msg.count % 16 == 0)
+        let n = max(1, (m.count + 15) / 16)
+        let complete = (m.count > 0) && (m.count % 16 == 0)
         var lastBlock = Data()
         if complete {
-            lastBlock = xor16(Data(msg.suffix(16)), k1)
+            lastBlock = xor16(Data(m.suffix(16)), k1)
         } else {
-            var rem = Data(msg.dropFirst((n - 1) * 16))
+            var rem = Data(m.dropFirst((n - 1) * 16))
             rem.append(0x80)
             while rem.count < 16 { rem.append(0x00) }
             lastBlock = xor16(rem, k2)
         }
         var x = Data(repeating: 0, count: 16)
         for i in 0..<(n - 1) {
-            let block = Data(msg[(i * 16)..<((i + 1) * 16)])
+            let block = Data(m[(i * 16)..<((i + 1) * 16)])
             x = try AESKeyWrap.aesECBEncrypt(block: xor16(x, block), key: key)
         }
         return try AESKeyWrap.aesECBEncrypt(block: xor16(x, lastBlock), key: key)
     }
 
     private static func dbl(_ b: Data) -> Data {
+        let bytes = [UInt8](b)
         var out = [UInt8](repeating: 0, count: 16)
         var carry: UInt8 = 0
         for i in stride(from: 15, through: 0, by: -1) {
-            let v = b[i]
+            let v = bytes[i]
             out[i] = (v << 1) | carry
             carry = (v & 0x80) != 0 ? 1 : 0
         }
@@ -940,7 +953,10 @@ enum AESSIV {
         return Data(out)
     }
 
-    private static func xor16(_ a: Data, _ b: Data) -> Data { Data((0..<16).map { a[$0] ^ b[$0] }) }
+    private static func xor16(_ a: Data, _ b: Data) -> Data {
+        let a0 = Data(a), b0 = Data(b)
+        return Data((0..<16).map { a0[$0] ^ b0[$0] })
+    }
 
     private static func aesCTR(input: Data, key: Data, iv: Data) throws -> Data {
         if input.isEmpty { return Data() }

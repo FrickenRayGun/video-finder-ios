@@ -613,7 +613,7 @@ final class OfflineVideoManager: NSObject, ObservableObject, URLSessionDownloadD
     private func extractVaultVideoID(from url: URL) -> String? {
         guard url.host == "127.0.0.1" || url.host == "localhost" else { return nil }
         let path = url.path
-        for prefix in ["/video-low/", "/stream/", "/video/"] {
+        for prefix in ["/video-low/", "/video-short/", "/stream/", "/video/"] {
             if path.hasPrefix(prefix) {
                 let raw = String(path.dropFirst(prefix.count))
                 let decoded = raw.removingPercentEncoding ?? raw
@@ -23091,7 +23091,7 @@ struct ContentView: View {
             }
             store.setNativePlayerEnabled(useNativePlayer)
             if connectionMode == "vault", vaultProxy.hasCachedMetadata, let vaultURL = vaultProxy.baseURLString, store.webView.url == nil {
-                store.load(urlString: vaultURL)
+                loadVaultURLIfNeeded(vaultURL)
             }
             lockManager.configureInitialState(requireBiometricLock: requireBiometricLock)
             if nativePlayer.activeRequest == nil {
@@ -23118,7 +23118,7 @@ struct ContentView: View {
                     pcReconnectDismissed = false
                     probePCWhileInVault()
                 }
-                if connectionMode != "vault" {
+                if connectionMode != "vault" && store.webView.url?.host != "127.0.0.1" && store.webView.url?.host != "localhost" {
                     if store.errorMessage != nil || store.webView.url == nil {
                         resolveConnectionRoute(forceProbe: true)
                     } else if nativePlayer.activeRequest == nil,
@@ -23137,11 +23137,11 @@ struct ContentView: View {
             lockManager.handleToggleChanged(requireBiometricLock: newValue)
         }
         .onChange(of: vaultProxy.port) { newPort in
-            if connectionMode == "vault", newPort > 0,
+            if (connectionMode == "vault" || store.webView.url?.host == "127.0.0.1"),
+               newPort > 0,
                vaultProxy.hasCachedMetadata,
-               let vaultURL = vaultProxy.baseURLString,
-               (store.webView.url == nil || store.errorMessage != nil) {
-                store.load(urlString: vaultURL)
+               let vaultURL = vaultProxy.baseURLString {
+                loadVaultURLIfNeeded(vaultURL)
             }
         }
         .onOpenURL { incoming in
@@ -23251,6 +23251,26 @@ struct ContentView: View {
         }
     }
 
+    @MainActor
+    private func loadVaultURLIfNeeded(_ base: String) {
+        guard let targetBase = URL(string: base),
+              let targetHost = targetBase.host,
+              let targetPort = targetBase.port else { return }
+        if let cur = store.webView.url,
+           cur.host == targetHost,
+           cur.port == targetPort,
+           store.errorMessage == nil {
+            return
+        }
+        var finalURL = base
+        if let cur = store.webView.url,
+           (cur.host == "127.0.0.1" || cur.host == "localhost"),
+           let frag = cur.fragment, !frag.isEmpty {
+            finalURL = "\(base)#\(frag)"
+        }
+        store.load(urlString: finalURL)
+    }
+
     private func activateDriveVaultFallback() {
         guard driveAuth.isSignedIn && vaultManager.isUnlocked else {
             DispatchQueue.main.async {
@@ -23270,7 +23290,7 @@ struct ContentView: View {
                 if let base = LocalVaultProxy.shared.baseURLString {
                     if LocalVaultProxy.shared.hasCachedMetadata {
                         await MainActor.run {
-                            store.load(urlString: base)
+                            loadVaultURLIfNeeded(base)
                         }
                         Task.detached(priority: .utility) {
                             try? await LocalVaultProxy.shared.refreshMetadataCache()
@@ -23287,7 +23307,7 @@ struct ContentView: View {
                         return
                     }
                     await MainActor.run {
-                        store.load(urlString: base)
+                        loadVaultURLIfNeeded(base)
                     }
                     return
                 }
@@ -24027,9 +24047,13 @@ private struct DriveVaultSettingsSection: View {
                     Task {
                         do {
                             try await LocalVaultProxy.shared.refreshMetadataCache()
+                            let summary = LocalVaultProxy.shared.cachedMetadataSummary()
                             await MainActor.run {
                                 busy = false
-                                note = "Synced catalog.json & HTML from Drive Vault."
+                                note = "Synced \(summary.videoCount) videos & \(summary.postCount) posts from Drive Vault."
+                                if store.webView.url?.host == "127.0.0.1" {
+                                    store.reloadOrLoadCurrent()
+                                }
                             }
                         } catch {
                             await MainActor.run {
@@ -24047,6 +24071,14 @@ private struct DriveVaultSettingsSection: View {
                     onActivateVault()
                 }
                 .disabled(!driveAuth.isSignedIn)
+
+                let cachedSummary = proxy.cachedMetadataSummary()
+                if cachedSummary.videoCount > 0 {
+                    let syncTime = cachedSummary.updatedAt.map { RelativeDateTimeFormatter().localizedString(for: $0, relativeTo: Date()) } ?? "cached"
+                    Text("Cached: \(cachedSummary.videoCount) videos, \(cachedSummary.postCount) posts (\(syncTime))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             } else {
                 SecureField("Cryptomator Vault Password", text: $vaultPassword)
                     .textInputAutocapitalization(.never)
