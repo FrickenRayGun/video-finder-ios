@@ -1569,9 +1569,10 @@ private final class ClosureScriptMessageHandler: NSObject, WKScriptMessageHandle
 final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UIGestureRecognizerDelegate {
     @Published var isLoading = false {
         didSet {
-            if !isLoading && (isPullRefreshing || pullRefreshProgress > 0) {
+            if !isLoading && (isPullRefreshing || pullRefreshProgress > 0 || pullRefreshDistance > 0) {
                 isPullRefreshing = false
                 pullRefreshProgress = 0
+                pullRefreshDistance = 0
                 pullThresholdReached = false
             }
         }
@@ -1581,6 +1582,8 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     @Published var inAppBrowserItem: InAppBrowserItem?
     @Published var capturedFinderToken: String = UserDefaults.standard.string(forKey: "capturedFinderToken") ?? ""
     @Published var pullRefreshProgress: CGFloat = 0
+    @Published var pullRefreshDistance: CGFloat = 0
+    @Published var topHudHeight: CGFloat = 54
     @Published var isPullRefreshing = false
 
     let webView: WKWebView
@@ -1831,10 +1834,17 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         let disablePullRefresh = dict["disablePullRefresh"] as? Bool ?? false
         let miniPlaying = dict["miniPlaying"] as? Bool ?? false
         let webVideoPlaying = dict["webVideoPlaying"] as? Bool ?? false
+        let hudHeightNum = dict["topHudHeight"] as? NSNumber
         if miniPlaying || webVideoPlaying {
             activateWebPlaybackAudioSession()
         }
         DispatchQueue.main.async {
+            if let hud = hudHeightNum {
+                let clamped = max(0, min(220, CGFloat(hud.doubleValue)))
+                if abs(self.topHudHeight - clamped) > 0.5 {
+                    self.topHudHeight = clamped
+                }
+            }
             if self.isMiniplayerPlaying != miniPlaying {
                 self.isMiniplayerPlaying = miniPlaying
             }
@@ -1852,21 +1862,26 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                 if self.pullThresholdReached {
                     self.pullThresholdReached = false
                 }
-                if !self.isPullRefreshing && self.pullRefreshProgress != 0 {
+                if !self.isPullRefreshing && (self.pullRefreshProgress != 0 || self.pullRefreshDistance != 0) {
                     self.pullRefreshProgress = 0
+                    self.pullRefreshDistance = 0
                 }
             }
         }
     }
 
     private func handleScrollOffsetChange(_ scrollView: UIScrollView) {
-        if scrollView.contentOffset.y >= 0 && pullRefreshProgress == 0 && !pullThresholdReached {
+        if scrollView.contentOffset.y >= 0 && pullRefreshProgress == 0 && pullRefreshDistance == 0 && !pullThresholdReached {
             return
         }
         guard isPullToRefreshAllowed, !isScrollLocked, !isPullRefreshing else { return }
         let pull = -scrollView.contentOffset.y
         if scrollView.isDragging {
-            if pull > 10 {
+            if pull > 4 {
+                let clampedPull = min(140.0, pull)
+                if abs(clampedPull - pullRefreshDistance) > 0.5 {
+                    pullRefreshDistance = clampedPull
+                }
                 let progress = min(1.0, max(0.0, (pull - 10.0) / 68.0))
                 if abs(progress - pullRefreshProgress) > 0.01 {
                     pullRefreshProgress = progress
@@ -1877,24 +1892,28 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                 } else if progress < 0.92 && pullThresholdReached {
                     pullThresholdReached = false
                 }
-            } else if pullRefreshProgress > 0 {
+            } else if pullRefreshProgress > 0 || pullRefreshDistance > 0 {
                 pullRefreshProgress = 0
+                pullRefreshDistance = 0
                 pullThresholdReached = false
             }
         } else if pullThresholdReached {
             pullThresholdReached = false
             isPullRefreshing = true
             pullRefreshProgress = 1.0
+            pullRefreshDistance = max(pullRefreshDistance, 54.0)
             handlePullToRefresh(refreshControl)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                 guard let self = self else { return }
                 if !self.isLoading && self.isPullRefreshing {
                     self.isPullRefreshing = false
                     self.pullRefreshProgress = 0
+                    self.pullRefreshDistance = 0
                 }
             }
-        } else if pullRefreshProgress > 0 {
+        } else if pullRefreshProgress > 0 || pullRefreshDistance > 0 {
             pullRefreshProgress = 0
+            pullRefreshDistance = 0
         }
     }
 
@@ -2089,11 +2108,26 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
               const miniV = document.querySelector('#vfMiniplayer video');
               const miniPlaying = Boolean(miniV && !miniV.paused && !miniV.ended);
               const anyPlaying = miniPlaying || Array.from(document.querySelectorAll('video')).some(v => !v.paused && !v.ended && !v.muted);
+              let topHudHeight = 0;
+              const bar = document.querySelector('.site-bar');
+              if (bar) {
+                const br = bar.getBoundingClientRect();
+                if (br.height > 0 && br.bottom > topHudHeight) topHudHeight = br.bottom;
+              }
+              const tb = document.getElementById('videoFilterToolbar');
+              if (tb && !tb.hidden) {
+                const st = getComputedStyle(tb);
+                if (st.display !== 'none' && st.visibility !== 'hidden' && (st.position === 'fixed' || st.position === 'sticky')) {
+                  const tr = tb.getBoundingClientRect();
+                  if (tr.height > 0 && tr.bottom > topHudHeight) topHudHeight = tr.bottom;
+                }
+              }
               window.webkit.messageHandlers.uiState.postMessage({
                 guideOpen: guideOpen,
                 disablePullRefresh: guideOpen || page === 'shorts' || page === 'duplicates' || page === 'watch' || modalOpen,
                 miniPlaying: miniPlaying,
-                webVideoPlaying: anyPlaying
+                webVideoPlaying: anyPlaying,
+                topHudHeight: Math.max(0, Math.round(topHudHeight))
               });
             } catch (_) {}
           }
@@ -2102,8 +2136,12 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
           function installUIStateObserver() {
             if (!document.body || window.__vfUIStateObserver) return;
             pushUIState();
+            setTimeout(pushUIState, 350);
+            setTimeout(pushUIState, 1200);
             const obs = new MutationObserver(pushUIState);
             obs.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-youtube-page'] });
+            window.addEventListener('resize', pushUIState, { passive: true });
+            window.addEventListener('hashchange', function() { setTimeout(pushUIState, 60); }, { passive: true });
             window.__vfUIStateObserver = obs;
           }
 
@@ -22856,28 +22894,42 @@ struct ContentView: View {
                     WebViewContainer(webView: store.webView)
                         .ignoresSafeArea(.container, edges: .bottom)
 
-                    if store.pullRefreshProgress > 0.05 || store.isPullRefreshing {
-                        HStack(spacing: 0) {
-                            if store.isPullRefreshing {
-                                ProgressView()
-                                    .scaleEffect(0.85)
-                                    .tint(.white)
-                            } else {
-                                Image(systemName: store.pullRefreshProgress >= 1.0 ? "arrow.clockwise" : "arrow.down")
-                                    .font(.system(size: 13, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .rotationEffect(.degrees(store.pullRefreshProgress >= 1.0 ? 180 : 0))
+                    let pullHeadspace: CGFloat = store.isPullRefreshing
+                        ? max(store.pullRefreshDistance, 54)
+                        : max(0, store.pullRefreshDistance)
+                    if pullHeadspace > 4 || store.isPullRefreshing {
+                        let indicatorSize: CGFloat = 34
+                        let centeredY = (pullHeadspace - indicatorSize) * 0.5
+                        let pullOpacity = store.isPullRefreshing ? 1.0 : Double(min(1.0, max(0.0, (pullHeadspace - 12.0) / 36.0)))
+                        VStack(spacing: 0) {
+                            Color.clear
+                                .frame(height: store.topHudHeight)
+                            ZStack(alignment: .top) {
+                                HStack(spacing: 0) {
+                                    if store.isPullRefreshing {
+                                        ProgressView()
+                                            .scaleEffect(0.85)
+                                            .tint(.white)
+                                    } else {
+                                        Image(systemName: store.pullRefreshProgress >= 1.0 ? "arrow.clockwise" : "arrow.down")
+                                            .font(.system(size: 13, weight: .bold))
+                                            .foregroundStyle(.white)
+                                            .rotationEffect(.degrees(store.pullRefreshProgress >= 1.0 ? 180 : 0))
+                                    }
+                                }
+                                .frame(width: indicatorSize, height: indicatorSize)
+                                .background(.ultraThinMaterial, in: Circle())
+                                .overlay(Circle().stroke(Color.white.opacity(0.15), lineWidth: 0.5))
+                                .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+                                .scaleEffect(store.isPullRefreshing ? 1.0 : max(0.55, store.pullRefreshProgress))
+                                .opacity(pullOpacity)
+                                .offset(y: centeredY)
+                                .animation(.easeOut(duration: 0.15), value: store.isPullRefreshing)
                             }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            .clipped()
                         }
-                        .frame(width: 34, height: 34)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .overlay(Circle().stroke(Color.white.opacity(0.15), lineWidth: 0.5))
-                        .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
-                        .scaleEffect(store.isPullRefreshing ? 1.0 : max(0.55, store.pullRefreshProgress))
-                        .opacity(store.isPullRefreshing ? 1.0 : Double(min(1.0, store.pullRefreshProgress * 1.25)))
-                        .padding(.top, 60)
                         .allowsHitTesting(false)
-                        .animation(.easeOut(duration: 0.15), value: store.isPullRefreshing)
                     }
                 }
             }
