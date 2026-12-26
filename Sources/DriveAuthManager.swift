@@ -126,6 +126,7 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
         DispatchQueue.main.async {
             self.isSignedIn = false
             self.userEmail = ""
+            self.authError = nil
         }
     }
 
@@ -152,6 +153,11 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
         let reqID = UUID()
         let task = Task<String, Error> { [weak self] in
             guard let self = self else { throw URLError(.cancelled) }
+            defer {
+                self.tokenLock.lock()
+                if self.inFlightRefresh?.id == reqID { self.inFlightRefresh = nil }
+                self.tokenLock.unlock()
+            }
             guard let refresh = self.readKeychain(account: self.refreshAccount), !refresh.isEmpty else {
                 throw NSError(domain: "DriveAuth", code: 401, userInfo: [NSLocalizedDescriptionKey: "Google Drive is not signed in."])
             }
@@ -170,6 +176,12 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
                   let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let token = json["access_token"] as? String else {
                 let detail = String(data: data, encoding: .utf8) ?? ""
+                let lowerDetail = detail.lowercased()
+                if lowerDetail.contains("invalid_grant") || lowerDetail.contains("unauthorized_client") {
+                    await MainActor.run {
+                        self.authError = "Google Drive sign-in expired. Open Settings to sign in again."
+                    }
+                }
                 throw NSError(domain: "DriveAuth", code: 401, userInfo: [NSLocalizedDescriptionKey: "Failed to refresh Google Drive token. \(detail)"])
             }
             let expiresIn = (json["expires_in"] as? NSNumber)?.doubleValue ?? 3500
@@ -177,16 +189,13 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
             self.cachedAccessToken = token
             self.accessTokenExpiry = Date().addingTimeInterval(expiresIn)
             self.tokenLock.unlock()
+            await MainActor.run {
+                if self.authError != nil { self.authError = nil }
+            }
             return token
         }
         inFlightRefresh = (reqID, task)
         tokenLock.unlock()
-
-        defer {
-            tokenLock.lock()
-            if inFlightRefresh?.id == reqID { inFlightRefresh = nil }
-            tokenLock.unlock()
-        }
         return try await task.value
     }
 
@@ -203,7 +212,7 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
         ].joined(separator: "&")
         req.httpBody = body.data(using: .utf8)
 
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await self.driveSession.data(for: req)
         guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
               let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let access = json["access_token"] as? String else {
@@ -249,7 +258,7 @@ final class DriveAuthManager: NSObject, ObservableObject, ASWebAuthenticationPre
             do {
                 (data, resp) = try await driveSession.data(for: requestBuilder(token))
             } catch let urlErr as URLError where attempt < backoffDelays.count &&
-                (urlErr.code == .timedOut || urlErr.code == .networkConnectionLost || urlErr.code == .notConnectedToInternet) {
+                (urlErr.code == .timedOut || urlErr.code == .networkConnectionLost) {
                 try await Task.sleep(nanoseconds: backoffDelays[attempt])
                 continue
             }

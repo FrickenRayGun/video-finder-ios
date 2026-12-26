@@ -41,6 +41,8 @@ final class CryptomatorVault: ObservableObject {
     private var fileCache: [String: DriveAuthManager.DriveFile] = [:]
     private var headerCache: [String: (nonce: Data, key: SymmetricKey)] = [:]
     private var inFlightResolutions: [String: (id: UUID, task: Task<DriveAuthManager.DriveFile, Error>)] = [:]
+    private var missingPathCache: [String: Date] = [:]
+    private let missingPathTTL: TimeInterval = 60.0
     private var chunkCache: [ChunkCacheKey: Data] = [:]
     private var chunkCacheOrder: [ChunkCacheKey] = []
     private var inFlightPrefetches: Set<ChunkCacheKey> = []
@@ -130,6 +132,7 @@ final class CryptomatorVault: ObservableObject {
         chunkCache.removeAll()
         chunkCacheOrder.removeAll()
         inFlightPrefetches.removeAll()
+        missingPathCache.removeAll()
         cacheLock.unlock()
         persistQueue.async { [weak self] in
             guard let self = self else { return }
@@ -184,6 +187,7 @@ final class CryptomatorVault: ObservableObject {
             .replacingOccurrences(of: "\\", with: "/")
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         cacheLock.lock()
+        missingPathCache.removeValue(forKey: clean)
         if let df = fileCache.removeValue(forKey: clean) {
             headerCache.removeValue(forKey: df.id)
             chunkCache = chunkCache.filter { $0.key.fileID != df.id }
@@ -198,6 +202,9 @@ final class CryptomatorVault: ObservableObject {
             .replacingOccurrences(of: "\\", with: "/")
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         cacheLock.lock()
+        missingPathCache = missingPathCache.filter { k, _ in
+            !(k == cleanPrefix || k.hasPrefix(cleanPrefix + "/"))
+        }
         let matching = fileCache.keys.filter { $0 == cleanPrefix || $0.hasPrefix(cleanPrefix + "/") }
         for k in matching {
             if let df = fileCache.removeValue(forKey: k) {
@@ -210,6 +217,53 @@ final class CryptomatorVault: ObservableObject {
         schedulePersistResolutionCache()
     }
 
+    private func dirCacheKeyLocked(for dirID: String) -> String? {
+        guard let enc = self.encKey, let mac = self.macKey,
+              let dirSIV = try? AESSIV.encrypt(plaintext: Data(dirID.utf8), ad: [], encKey: enc, macKey: mac) else {
+            return nil
+        }
+        let sha1 = Insecure.SHA1.hash(data: dirSIV)
+        let b32 = Self.base32Encode(Data(sha1))
+        let prefix = String(b32.prefix(2))
+        let suffix = String(b32.dropFirst(2))
+        return "\(prefix)/\(suffix)"
+    }
+
+    private func invalidateAncestorsForMissingPath(clean: String) -> Bool {
+        let segments = clean.split(separator: "/").map(String.init)
+        let dirSegments = segments.count > 1 ? Array(segments.dropLast()) : []
+        var removedAny = false
+        cacheLock.lock()
+        if let df = fileCache.removeValue(forKey: clean) {
+            headerCache.removeValue(forKey: df.id)
+            removedAny = true
+        }
+        var staleDirIDs: [String] = []
+        if !dirSegments.isEmpty {
+            var running = ""
+            for seg in dirSegments {
+                running = running.isEmpty ? seg : "\(running)/\(seg)"
+                if let dirID = logicalDirIDCache.removeValue(forKey: running) {
+                    staleDirIDs.append(dirID)
+                    removedAny = true
+                }
+            }
+        }
+        for dirID in staleDirIDs {
+            if let key = dirCacheKeyLocked(for: dirID), dirCache.removeValue(forKey: key) != nil {
+                removedAny = true
+            }
+        }
+        if (dirSegments.isEmpty || staleDirIDs.isEmpty), let rootKey = dirCacheKeyLocked(for: ""), dirCache.removeValue(forKey: rootKey) != nil {
+            removedAny = true
+        }
+        cacheLock.unlock()
+        if removedAny {
+            schedulePersistResolutionCache()
+        }
+        return removedAny
+    }
+
     func resolveEncryptedFile(logicalRelPath: String, drive: DriveAuthManager = .shared) async throws -> DriveAuthManager.DriveFile {
         let clean = logicalRelPath
             .replacingOccurrences(of: "\\", with: "/")
@@ -219,6 +273,13 @@ final class CryptomatorVault: ObservableObject {
             cacheLock.unlock()
             return hit
         }
+        if let missedAt = missingPathCache[clean] {
+            if Date().timeIntervalSince(missedAt) < missingPathTTL {
+                cacheLock.unlock()
+                throw NSError(domain: "CryptomatorVault", code: 404, userInfo: [NSLocalizedDescriptionKey: "Encrypted file not found (cached 404)."])
+            }
+            missingPathCache.removeValue(forKey: clean)
+        }
         if let existing = inFlightResolutions[clean] {
             cacheLock.unlock()
             return try await existing.task.value
@@ -226,31 +287,47 @@ final class CryptomatorVault: ObservableObject {
         let taskID = UUID()
         let task = Task<DriveAuthManager.DriveFile, Error> { [weak self] in
             guard let self = self else { throw URLError(.cancelled) }
+            defer {
+                self.cacheLock.lock()
+                if self.inFlightResolutions[clean]?.id == taskID {
+                    self.inFlightResolutions.removeValue(forKey: clean)
+                }
+                self.cacheLock.unlock()
+            }
             do {
                 return try await self.resolveEncryptedFileUncached(clean: clean, drive: drive)
             } catch let err as NSError where err.code == 404 {
-                // Retry once after clearing potentially stale persisted directory IDs.
-                self.cacheLock.lock()
-                let hadCachedDirs = !self.logicalDirIDCache.isEmpty || !self.dirCache.isEmpty
-                self.cacheLock.unlock()
-                if hadCachedDirs {
-                    self.clearAllCaches(includeRoots: true)
-                    return try await self.resolveEncryptedFileUncached(clean: clean, drive: drive)
+                // Retry once after surgically invalidating ONLY this path and its parent directory entries,
+                // never wiping active video chunkCache/headerCache or unrelated resolved files.
+                if self.invalidateAncestorsForMissingPath(clean: clean) {
+                    do {
+                        return try await self.resolveEncryptedFileUncached(clean: clean, drive: drive)
+                    } catch let retryErr as NSError where retryErr.code == 404 {
+                        self.recordMissingPath(clean)
+                        throw retryErr
+                    }
                 }
+                self.recordMissingPath(clean)
                 throw err
             }
         }
         inFlightResolutions[clean] = (taskID, task)
         cacheLock.unlock()
-
-        defer {
-            cacheLock.lock()
-            if inFlightResolutions[clean]?.id == taskID {
-                inFlightResolutions.removeValue(forKey: clean)
-            }
-            cacheLock.unlock()
-        }
         return try await task.value
+    }
+
+    private func recordMissingPath(_ clean: String) {
+        let now = Date()
+        cacheLock.lock()
+        if missingPathCache.count >= 500 {
+            let cutoff = now.addingTimeInterval(-missingPathTTL)
+            missingPathCache = missingPathCache.filter { $0.value > cutoff }
+            if missingPathCache.count >= 500 {
+                missingPathCache.removeAll()
+            }
+        }
+        missingPathCache[clean] = now
+        cacheLock.unlock()
     }
 
     private func resolveEncryptedFileUncached(clean: String, drive: DriveAuthManager) async throws -> DriveAuthManager.DriveFile {
@@ -551,11 +628,10 @@ final class CryptomatorVault: ObservableObject {
                     drive: drive
                 )
             }
-            guard sliceOffset < plain.count else {
-                throw NSError(domain: "CryptomatorVault", code: 502, userInfo: [NSLocalizedDescriptionKey: "Decrypted slice offset out of range (stale cached file size)."])
+            guard sliceOffset >= 0, sliceOffset + sliceLen <= plain.count else {
+                throw NSError(domain: "CryptomatorVault", code: 502, userInfo: [NSLocalizedDescriptionKey: "Decrypted slice shorter than requested (stale cached file size)."])
             }
-            let endIdx = min(plain.count, sliceOffset + sliceLen)
-            let out = plain.subdata(in: sliceOffset..<endIdx)
+            let out = plain.subdata(in: sliceOffset..<(sliceOffset + sliceLen))
             return (out, totalPlainSize, clampedStart...clampedEnd)
         }
 
@@ -644,11 +720,10 @@ final class CryptomatorVault: ObservableObject {
             )
         }
 
-        guard sliceOffset < plain.count else {
-            throw NSError(domain: "CryptomatorVault", code: 502, userInfo: [NSLocalizedDescriptionKey: "Decrypted slice offset out of range (stale cached file size)."])
+        guard sliceOffset >= 0, sliceOffset + sliceLen <= plain.count else {
+            throw NSError(domain: "CryptomatorVault", code: 502, userInfo: [NSLocalizedDescriptionKey: "Decrypted slice shorter than requested (stale cached file size)."])
         }
-        let endIdx = min(plain.count, sliceOffset + sliceLen)
-        let out = plain.subdata(in: sliceOffset..<endIdx)
+        let out = plain.subdata(in: sliceOffset..<(sliceOffset + sliceLen))
         return (out, totalPlainSize, clampedStart...clampedEnd)
     }
 

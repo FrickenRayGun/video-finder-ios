@@ -732,48 +732,60 @@ final class OfflineVideoManager: NSObject, ObservableObject, URLSessionDownloadD
         let task = Task.detached(priority: .utility) { [weak self] in
             guard let self = self else { return }
             do {
-                let (driveFile, totalPlain) = try await LocalVaultProxy.shared.resolveVaultVideo(for: videoID)
-                guard totalPlain > 0 else {
-                    throw NSError(domain: "OfflineVault", code: 500, userInfo: [NSLocalizedDescriptionKey: "Encrypted file is empty."])
-                }
-
-                try? FileManager.default.removeItem(at: tempURL)
-                FileManager.default.createFile(atPath: tempURL.path, contents: nil)
-                let handle = try FileHandle(forWritingTo: tempURL)
-                var handleClosed = false
-                defer {
-                    if !handleClosed { try? handle.close() }
-                }
-
-                let sliceSize: Int64 = 2 * 1024 * 1024
                 var written: Int64 = 0
-                while written < totalPlain {
-                    try Task.checkCancellation()
-                    let end = min(totalPlain - 1, written + sliceSize - 1)
-                    let (chunk, _, _) = try await CryptomatorVault.shared.decryptByteRange(
-                        driveFile: driveFile,
-                        requestedRange: written...end
-                    )
-                    try Task.checkCancellation()
-                    if chunk.isEmpty { break }
-                    try handle.write(contentsOf: chunk)
-                    written += Int64(chunk.count)
+                for attempt in 0..<2 {
+                    do {
+                        let (driveFile, totalPlain) = try await LocalVaultProxy.shared.resolveVaultVideo(for: videoID)
+                        guard totalPlain > 0 else {
+                            throw NSError(domain: "OfflineVault", code: 500, userInfo: [NSLocalizedDescriptionKey: "Encrypted file is empty."])
+                        }
 
-                    let frac = min(1.0, max(0.0, Double(written) / Double(totalPlain)))
-                    let snapWritten = written
-                    await MainActor.run {
-                        self.activeDownloads[urlKey] = OfflineDownloadProgress(
-                            url: urlKey,
-                            title: title,
-                            fractionCompleted: frac,
-                            writtenBytes: snapWritten,
-                            expectedBytes: totalPlain
-                        )
+                        try? FileManager.default.removeItem(at: tempURL)
+                        FileManager.default.createFile(atPath: tempURL.path, contents: nil)
+                        let handle = try FileHandle(forWritingTo: tempURL)
+                        var handleClosed = false
+                        defer {
+                            if !handleClosed { try? handle.close() }
+                        }
+
+                        let sliceSize: Int64 = 2 * 1024 * 1024
+                        written = 0
+                        while written < totalPlain {
+                            try Task.checkCancellation()
+                            let end = min(totalPlain - 1, written + sliceSize - 1)
+                            let (chunk, _, _) = try await CryptomatorVault.shared.decryptByteRange(
+                                driveFile: driveFile,
+                                requestedRange: written...end
+                            )
+                            try Task.checkCancellation()
+                            if chunk.isEmpty { break }
+                            try handle.write(contentsOf: chunk)
+                            written += Int64(chunk.count)
+
+                            let frac = min(1.0, max(0.0, Double(written) / Double(totalPlain)))
+                            let snapWritten = written
+                            await MainActor.run {
+                                self.activeDownloads[urlKey] = OfflineDownloadProgress(
+                                    url: urlKey,
+                                    title: title,
+                                    fractionCompleted: frac,
+                                    writtenBytes: snapWritten,
+                                    expectedBytes: totalPlain
+                                )
+                            }
+                        }
+
+                        try handle.close()
+                        handleClosed = true
+                        guard written == totalPlain else {
+                            throw NSError(domain: "OfflineVault", code: 502, userInfo: [NSLocalizedDescriptionKey: "Incomplete Drive Vault download (\(written)/\(totalPlain) bytes)."])
+                        }
+                        break
+                    } catch let err as NSError where attempt == 0 && (err.code == 404 || err.code == 416 || err.code == 502) {
+                        try? FileManager.default.removeItem(at: tempURL)
+                        await LocalVaultProxy.shared.invalidateVaultVideo(for: videoID)
                     }
                 }
-
-                try handle.close()
-                handleClosed = true
                 try? FileManager.default.removeItem(at: destURL)
                 try FileManager.default.moveItem(at: tempURL, to: destURL)
 
@@ -818,18 +830,24 @@ final class OfflineVideoManager: NSObject, ObservableObject, URLSessionDownloadD
     }
 
     func cancelDownload(for urlString: String) {
+        let canonical = URL(string: urlString).map { canonicalKey(for: $0) }
         stateLock.lock()
         let task = tasksByURL.removeValue(forKey: urlString)
+            ?? canonical.flatMap { tasksByURL.removeValue(forKey: $0) }
         if let t = task {
             taskMetaById.removeValue(forKey: t.taskIdentifier)
         }
         let vaultTask = vaultDownloadTasks.removeValue(forKey: urlString)
+            ?? canonical.flatMap { vaultDownloadTasks.removeValue(forKey: $0) }
         stateLock.unlock()
 
         task?.cancel()
         vaultTask?.cancel()
         DispatchQueue.main.async {
             self.activeDownloads.removeValue(forKey: urlString)
+            if let canonical = canonical {
+                self.activeDownloads.removeValue(forKey: canonical)
+            }
             self.showBanner("Offline download cancelled.")
         }
     }
@@ -1659,14 +1677,18 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             guard let self = self else { return }
             let rawURL: String?
             let rawTitle: String
+            let explicitDefaultHome: Bool?
             if let dict = message.body as? [String: Any] {
                 rawURL = dict["url"] as? String
                 rawTitle = (dict["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                explicitDefaultHome = (dict["isDefaultHome"] as? Bool) ?? (dict["isDefaultHome"] as? NSNumber)?.boolValue
             } else {
                 rawURL = message.body as? String
                 rawTitle = ""
+                explicitDefaultHome = nil
             }
             let trimmed = (rawURL ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let isDefaultHome = explicitDefaultHome ?? trimmed.isEmpty
             let resolvedURL: URL?
             if trimmed.isEmpty {
                 resolvedURL = URL(string: "https://duckduckgo.com/")
@@ -1680,7 +1702,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                 return
             }
             DispatchQueue.main.async { [weak self] in
-                self?.inAppBrowserItem = InAppBrowserItem(url: url, initialTitle: rawTitle)
+                self?.inAppBrowserItem = InAppBrowserItem(url: url, initialTitle: rawTitle, isDefaultHome: isDefaultHome)
             }
         }
         userContentController.add(inAppBrowserProxy, name: "openInAppBrowser")
@@ -1932,7 +1954,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
 
           function pushAuthToNative(token) {
             const clean = String(token || '').trim();
-            if (!clean || clean === lastSyncedToken) return;
+            if (!clean || clean === 'vault-readonly' || clean === lastSyncedToken) return;
             lastSyncedToken = clean;
             try {
               if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.syncAuth) {
@@ -2440,6 +2462,21 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     }
 
     @objc private func handlePullToRefresh(_ sender: UIRefreshControl) {
+        if webView.url?.host == "127.0.0.1" {
+            DispatchQueue.main.async {
+                self.errorMessage = nil
+                self.isLoading = true
+            }
+            Task { [weak self] in
+                try? await LocalVaultProxy.shared.refreshMetadataCache()
+                await MainActor.run {
+                    guard let self = self else { return }
+                    self.reloadOrLoadCurrent()
+                    self.refreshControl.endRefreshing()
+                }
+            }
+            return
+        }
         reloadOrLoadCurrent()
     }
 
@@ -2504,7 +2541,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
 
     private func saveCapturedToken(_ token: String) {
         let cleaned = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty else { return }
+        guard !cleaned.isEmpty, cleaned != "vault-readonly" else { return }
         DispatchQueue.main.async {
             if self.capturedFinderToken != cleaned {
                 self.capturedFinderToken = cleaned
@@ -2683,7 +2720,8 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return }
         if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 { return }
         DispatchQueue.main.async {
-            let failedHost = self.webView.url?.host ?? self.normalizeURL(self.lastRequestedURL)?.host
+            let failingURL = nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL
+            let failedHost = failingURL?.host ?? self.normalizeURL(self.lastRequestedURL)?.host ?? self.webView.url?.host
             let isLocal = (failedHost == "127.0.0.1" || failedHost == "localhost")
             if !isLocal, let fallback = self.onRemoteLoadFailed, fallback() {
                 return
@@ -2880,10 +2918,12 @@ struct InAppBrowserItem: Identifiable, Equatable {
     let id = UUID()
     let url: URL
     let initialTitle: String
+    let isDefaultHome: Bool
 
-    init(url: URL, initialTitle: String = "") {
+    init(url: URL, initialTitle: String = "", isDefaultHome: Bool = false) {
         self.url = url
         self.initialTitle = initialTitle
+        self.isDefaultHome = isDefaultHome
     }
 }
 
@@ -2910,6 +2950,7 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
 
     let webView: WKWebView
     var onCapturedCopiedURL: ((String, String) -> Void)?
+    var onNavigationChanged: ((URL, String, Bool, Data?, Bool) -> Void)?
 
     private let matchFirefoxUA: Bool
     private let protectedHosts: Set<String>
@@ -3064,8 +3105,15 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(osVersionShort) Safari/605.1.15"
     }
 
-    init(initialURL: URL, initialTitle: String = "", matchFirefoxUA: Bool, protectedHosts: [String] = []) {
-        let defaultDesktop = UIDevice.current.userInterfaceIdiom == .pad
+    init(
+        initialURL: URL,
+        initialTitle: String = "",
+        matchFirefoxUA: Bool,
+        protectedHosts: [String] = [],
+        initialDesktopMode: Bool? = nil,
+        initialInteractionState: Data? = nil
+    ) {
+        let defaultDesktop = initialDesktopMode ?? (UIDevice.current.userInterfaceIdiom == .pad)
         self.currentURL = initialURL
         self.pageTitle = initialTitle
         self.lastAttemptedURL = initialURL
@@ -3379,15 +3427,29 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
                 guard let url = wv.url else { return }
                 let scheme = url.scheme?.lowercased() ?? ""
                 guard scheme == "http" || scheme == "https" else { return }
+                let liveTitle = (wv.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 DispatchQueue.main.async { [weak self] in
-                    self?.currentURL = url
+                    guard let self = self else { return }
+                    let changed = self.currentURL != url
+                    let prevTitle = self.pageTitle
+                    self.currentURL = url
+                    if changed {
+                        let freshTitle = (!liveTitle.isEmpty && liveTitle != prevTitle) ? liveTitle : ""
+                        self.pageTitle = freshTitle
+                        self.onNavigationChanged?(url, freshTitle, self.isDesktopMode, self.webView.interactionState as? Data, true)
+                    }
                 }
             },
             webView.observe(\.title, options: [.new]) { [weak self] wv, _ in
                 let t = wv.title ?? ""
                 DispatchQueue.main.async { [weak self] in
+                    guard let self = self else { return }
                     if !t.isEmpty {
-                        self?.pageTitle = t
+                        let changed = self.pageTitle != t
+                        self.pageTitle = t
+                        if changed {
+                            self.onNavigationChanged?(self.currentURL, t, self.isDesktopMode, self.webView.interactionState as? Data, false)
+                        }
                     }
                 }
             },
@@ -3409,7 +3471,30 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
             },
         ]
 
-        webView.load(URLRequest(url: initialURL))
+        if let stateData = initialInteractionState, !stateData.isEmpty {
+            webView.interactionState = stateData
+        }
+        let restoredMatchesInitial: Bool = {
+            guard let restoredURL = webView.url,
+                  let scheme = restoredURL.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https" else { return false }
+            return InAppBrowserSessionManager.normalizedURLKey(restoredURL) == InAppBrowserSessionManager.normalizedURLKey(initialURL)
+        }()
+        if !restoredMatchesInitial {
+            webView.load(URLRequest(url: initialURL))
+        } else {
+            self.isLoading = webView.isLoading
+            self.canGoBack = webView.canGoBack
+            self.canGoForward = webView.canGoForward
+            if let restoredURL = webView.url,
+               let scheme = restoredURL.scheme?.lowercased(),
+               scheme == "http" || scheme == "https" {
+                self.currentURL = restoredURL
+            }
+            if let restoredTitle = webView.title, !restoredTitle.isEmpty {
+                self.pageTitle = restoredTitle
+            }
+        }
     }
 
     deinit {
@@ -3425,17 +3510,36 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
         userContentController.removeScriptMessageHandler(forName: "vfIabMediaCount")
     }
 
-    func prepareForDismiss() {
+    func snapshotState() -> (url: URL, title: String, isDesktopMode: Bool, interactionState: Data?) {
+        let resolvedURL: URL
+        if let wvURL = webView.url,
+           let scheme = wvURL.scheme?.lowercased(),
+           scheme == "http" || scheme == "https" {
+            resolvedURL = wvURL
+        } else {
+            resolvedURL = currentURL
+        }
+        let resolvedTitle = (webView.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? (webView.title ?? pageTitle)
+            : pageTitle
+        return (resolvedURL, resolvedTitle, isDesktopMode, webView.interactionState as? Data)
+    }
+
+    func pauseMediaAndStopMonitoring() {
         toastWorkItem?.cancel()
         toastWorkItem = nil
         onCapturedCopiedURL = nil
         stopMonitoringClipboard()
         cancelPendingJSDialogs()
-        webView.stopLoading()
         webView.evaluateJavaScript(
             "document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();}catch(e){}});",
             completionHandler: nil
         )
+    }
+
+    func prepareForDismiss() {
+        pauseMediaAndStopMonitoring()
+        webView.stopLoading()
     }
 
     func cancelPendingJSDialogs() {
@@ -3466,6 +3570,7 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
         webView.customUserAgent = isDesktopMode
             ? Self.desktopUserAgent
             : Self.mobileUserAgent(matchFirefoxUA: matchFirefoxUA)
+        onNavigationChanged?(currentURL, pageTitle, isDesktopMode, webView.interactionState as? Data, false)
         reloadFromOriginOrRetry()
     }
 
@@ -3962,6 +4067,19 @@ final class InAppBrowserStore: NSObject, ObservableObject, WKNavigationDelegate,
             guard let self = self else { return }
             self.loadError = nil
             self.failedURL = nil
+            let finalURL: URL
+            if let wvURL = webView.url,
+               let scheme = wvURL.scheme?.lowercased(),
+               scheme == "http" || scheme == "https" {
+                finalURL = wvURL
+                self.currentURL = wvURL
+            } else {
+                finalURL = self.currentURL
+            }
+            if let t = webView.title, !t.isEmpty {
+                self.pageTitle = t
+            }
+            self.onNavigationChanged?(finalURL, self.pageTitle, self.isDesktopMode, webView.interactionState as? Data, false)
         }
     }
 
@@ -4172,15 +4290,113 @@ private func openURLInFirefox(_ url: URL, onResult: ((Bool) -> Void)? = nil) {
 }
 
 struct InAppBrowserSheet: View {
-    let initialURL: URL
-    let initialTitle: String
+    let item: InAppBrowserItem
     let matchFirefoxUA: Bool
     let protectedHosts: [String]
+    let isVaultReadOnly: Bool
     let onClose: () -> Void
     let onScanInImporter: (String, String, String) -> Void
     let onAutoBookmarkURL: (String, String, Bool, @escaping (Bool, String) -> Void) -> Void
 
-    @StateObject private var browser: InAppBrowserStore
+    @ObservedObject private var session = InAppBrowserSessionManager.shared
+    @State private var showTabsSheet = false
+    @State private var showHistorySheet = false
+    @State private var preparedItemID: UUID? = nil
+
+    init(
+        item: InAppBrowserItem,
+        matchFirefoxUA: Bool,
+        protectedHosts: [String] = [],
+        isVaultReadOnly: Bool = false,
+        onClose: @escaping () -> Void,
+        onScanInImporter: @escaping (String, String, String) -> Void,
+        onAutoBookmarkURL: @escaping (String, String, Bool, @escaping (Bool, String) -> Void) -> Void = { _, _, _, done in done(true, "Bookmarked") }
+    ) {
+        self.item = item
+        self.matchFirefoxUA = matchFirefoxUA
+        self.protectedHosts = protectedHosts
+        self.isVaultReadOnly = isVaultReadOnly
+        self.onClose = onClose
+        self.onScanInImporter = onScanInImporter
+        self.onAutoBookmarkURL = onAutoBookmarkURL
+    }
+
+    var body: some View {
+        Group {
+            if preparedItemID == item.id, let activeStore = session.activeStoreRef, let activeID = session.activeTabID {
+                InAppBrowserActiveTabView(
+                    browser: activeStore,
+                    session: session,
+                    isVaultReadOnly: isVaultReadOnly,
+                    onClose: {
+                        session.saveAndPauseOnDismiss()
+                        onClose()
+                    },
+                    onScanInImporter: { url, title, html in
+                        session.saveAndPauseOnDismiss()
+                        onScanInImporter(url, title, html)
+                    },
+                    onAutoBookmarkURL: onAutoBookmarkURL,
+                    onOpenTabs: { showTabsSheet = true },
+                    onOpenHistory: { showHistorySheet = true }
+                )
+                .id(activeID)
+            } else {
+                ZStack {
+                    Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 15.0 / 255.0)
+                        .ignoresSafeArea()
+                    ProgressView()
+                        .tint(.white)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .onAppear {
+            if preparedItemID != item.id {
+                session.prepareForPresentation(
+                    item: item,
+                    matchFirefoxUA: matchFirefoxUA,
+                    protectedHosts: protectedHosts
+                )
+                preparedItemID = item.id
+            }
+        }
+        .onChange(of: item.id) { _ in
+            session.prepareForPresentation(
+                item: item,
+                matchFirefoxUA: matchFirefoxUA,
+                protectedHosts: protectedHosts
+            )
+            preparedItemID = item.id
+        }
+        .onDisappear {
+            session.saveAndPauseOnDismiss()
+        }
+        .sheet(isPresented: $showTabsSheet) {
+            InAppBrowserTabsSheet(session: session)
+        }
+        .sheet(isPresented: $showHistorySheet) {
+            InAppBrowserHistorySheet(session: session) { urlStr, title, openInNewTab in
+                if openInNewTab {
+                    session.openHistoryURLInNewTab(urlStr, title: title)
+                } else {
+                    session.openHistoryURLInActiveTab(urlStr, title: title)
+                }
+            }
+        }
+    }
+}
+
+private struct InAppBrowserActiveTabView: View {
+    @ObservedObject var browser: InAppBrowserStore
+    @ObservedObject var session: InAppBrowserSessionManager
+    let isVaultReadOnly: Bool
+    let onClose: () -> Void
+    let onScanInImporter: (String, String, String) -> Void
+    let onAutoBookmarkURL: (String, String, Bool, @escaping (Bool, String) -> Void) -> Void
+    let onOpenTabs: () -> Void
+    let onOpenHistory: () -> Void
+
     @State private var isEditingURL = false
     @State private var urlDraft = ""
     @State private var isCapturing = false
@@ -4190,32 +4406,6 @@ struct InAppBrowserSheet: View {
 
     private let accentPink = Color(red: 1.0, green: 88.0 / 255.0, blue: 120.0 / 255.0)
     private let chromeBg = Color(red: 18.0 / 255.0, green: 18.0 / 255.0, blue: 22.0 / 255.0)
-
-    init(
-        initialURL: URL,
-        initialTitle: String = "",
-        matchFirefoxUA: Bool,
-        protectedHosts: [String] = [],
-        onClose: @escaping () -> Void,
-        onScanInImporter: @escaping (String, String, String) -> Void,
-        onAutoBookmarkURL: @escaping (String, String, Bool, @escaping (Bool, String) -> Void) -> Void = { _, _, _, done in done(true, "Bookmarked") }
-    ) {
-        self.initialURL = initialURL
-        self.initialTitle = initialTitle
-        self.matchFirefoxUA = matchFirefoxUA
-        self.protectedHosts = protectedHosts
-        self.onClose = onClose
-        self.onScanInImporter = onScanInImporter
-        self.onAutoBookmarkURL = onAutoBookmarkURL
-        _browser = StateObject(
-            wrappedValue: InAppBrowserStore(
-                initialURL: initialURL,
-                initialTitle: initialTitle,
-                matchFirefoxUA: matchFirefoxUA,
-                protectedHosts: protectedHosts
-            )
-        )
-    }
 
     private var displayHost: String {
         let target = browser.activeDisplayURL
@@ -4242,14 +4432,17 @@ struct InAppBrowserSheet: View {
     }
 
     private func handoffDirectURLToImporter(_ targetURL: URL) {
+        if isVaultReadOnly {
+            browser.showToast("Importer requires live PC connection")
+            return
+        }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        browser.prepareForDismiss()
         onScanInImporter(targetURL.absoluteString, browser.pageTitle, "")
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            // Top bar: full-width URL editor while typing, otherwise Done | URL pill | Scan
+            // Top bar: full-width URL editor while typing, otherwise Done | URL pill (+ Reload) | Scan
             HStack(spacing: 10) {
                 if isEditingURL {
                     HStack(spacing: 6) {
@@ -4295,7 +4488,6 @@ struct InAppBrowserSheet: View {
                     .buttonStyle(.plain)
                 } else {
                     Button {
-                        browser.prepareForDismiss()
                         onClose()
                     } label: {
                         Text("Done")
@@ -4308,44 +4500,63 @@ struct InAppBrowserSheet: View {
                     }
                     .buttonStyle(.plain)
 
-                    Button {
-                        urlDraft = browser.activeDisplayURL.absoluteString
-                        isEditingURL = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                            isURLFieldFocused = true
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: browser.activeDisplayURL.scheme?.lowercased() == "https" ? "lock.fill" : "globe")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundColor(.secondary)
-                            if browser.isDesktopMode {
-                                Image(systemName: "desktopcomputer")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundColor(accentPink)
+                    HStack(spacing: 4) {
+                        Button {
+                            urlDraft = browser.activeDisplayURL.absoluteString
+                            isEditingURL = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                                isURLFieldFocused = true
                             }
-                            Text(displayHost)
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundColor(.white)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: browser.activeDisplayURL.scheme?.lowercased() == "https" ? "lock.fill" : "globe")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundColor(.secondary)
+                                if browser.isDesktopMode {
+                                    Image(systemName: "desktopcomputer")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundColor(accentPink)
+                                }
+                                Text(displayHost)
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundColor(.white)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.leading, 10)
+                            .padding(.vertical, 7)
+                            .contentShape(Rectangle())
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(Color.white.opacity(0.08))
-                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Address bar, \(displayHost)")
+
+                        Button {
+                            if browser.isLoading { browser.webView.stopLoading() }
+                            else { browser.reloadOrRetry() }
+                        } label: {
+                            Image(systemName: browser.isLoading ? "xmark" : "arrow.clockwise")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.secondary)
+                                .frame(width: 28, height: 28)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.trailing, 4)
+                        .accessibilityLabel(browser.isLoading ? "Stop loading" : "Reload")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Address bar, \(displayHost)")
+                    .background(Color.white.opacity(0.08))
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
 
                     Button {
                         guard !isCapturing else { return }
+                        if isVaultReadOnly {
+                            browser.showToast("Importer requires live PC connection")
+                            return
+                        }
                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                         isCapturing = true
                         browser.capturePageForImporter { url, title, html in
                             isCapturing = false
-                            browser.prepareForDismiss()
                             onScanInImporter(url, title, html)
                         }
                     } label: {
@@ -4576,13 +4787,13 @@ struct InAppBrowserSheet: View {
                 .animation(.easeInOut(duration: 0.18), value: browser.toastMessage)
             }
 
-            // Bottom navigation toolbar
+            // Bottom navigation toolbar: Back | Forward | Bookmark | Copy | History | Tabs [N] | More
             Divider().background(Color.white.opacity(0.08))
             HStack {
                 Button { browser.webView.goBack() } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 17, weight: .semibold))
-                        .frame(width: 44, height: 36)
+                        .frame(width: 40, height: 36)
                 }
                 .disabled(!browser.canGoBack)
                 .foregroundColor(browser.canGoBack ? .white : .gray.opacity(0.45))
@@ -4593,7 +4804,7 @@ struct InAppBrowserSheet: View {
                 Button { browser.webView.goForward() } label: {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 17, weight: .semibold))
-                        .frame(width: 44, height: 36)
+                        .frame(width: 40, height: 36)
                 }
                 .disabled(!browser.canGoForward)
                 .foregroundColor(browser.canGoForward ? .white : .gray.opacity(0.45))
@@ -4602,20 +4813,12 @@ struct InAppBrowserSheet: View {
                 Spacer()
 
                 Button {
-                    if browser.isLoading { browser.webView.stopLoading() }
-                    else { browser.reloadOrRetry() }
-                } label: {
-                    Image(systemName: browser.isLoading ? "xmark" : "arrow.clockwise")
-                        .font(.system(size: 16, weight: .semibold))
-                        .frame(width: 44, height: 36)
-                }
-                .foregroundColor(.white)
-                .accessibilityLabel(browser.isLoading ? "Stop loading" : "Reload")
-
-                Spacer()
-
-                Button {
                     guard !isBookmarking else { return }
+                    if isVaultReadOnly {
+                        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                        browser.showToast("Drive Vault is read-only — reconnect to PC to bookmark")
+                        return
+                    }
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     isBookmarking = true
                     let targetStr = browser.activeDisplayURL.absoluteString
@@ -4632,7 +4835,7 @@ struct InAppBrowserSheet: View {
                 } label: {
                     Image(systemName: bookmarkedCurrent ? "checkmark.circle.fill" : "bookmark")
                         .font(.system(size: 16, weight: .semibold))
-                        .frame(width: 44, height: 36)
+                        .frame(width: 40, height: 36)
                         .foregroundColor(bookmarkedCurrent ? accentPink : .white)
                 }
                 .disabled(isBookmarking)
@@ -4645,6 +4848,11 @@ struct InAppBrowserSheet: View {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     let currentStr = browser.activeDisplayURL.absoluteString
                     browser.recordLocalCopy(currentStr)
+                    if isVaultReadOnly {
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        browser.showToast("Copied URL")
+                        return
+                    }
                     isBookmarking = true
                     onAutoBookmarkURL(currentStr, browser.pageTitle, true) { ok, msg in
                         DispatchQueue.main.async {
@@ -4659,16 +4867,51 @@ struct InAppBrowserSheet: View {
                     }
                 } label: {
                     Image(systemName: "doc.on.doc")
-                        .font(.system(size: 16, weight: .semibold))
-                        .frame(width: 44, height: 36)
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(width: 40, height: 36)
                 }
                 .disabled(isBookmarking)
                 .foregroundColor(.white)
-                .accessibilityLabel("Copy and bookmark URL")
+                .accessibilityLabel(isVaultReadOnly ? "Copy URL" : "Copy and bookmark URL")
+
+                Spacer()
+
+                Button {
+                    onOpenHistory()
+                } label: {
+                    Image(systemName: "clock")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 40, height: 36)
+                        .foregroundColor(.white)
+                }
+                .accessibilityLabel("Browsing history")
+
+                Spacer()
+
+                Button {
+                    onOpenTabs()
+                } label: {
+                    Text("\(max(1, session.tabs.count))")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                        .frame(minWidth: 22, minHeight: 22)
+                        .padding(.horizontal, 3)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .stroke(Color.white.opacity(0.9), lineWidth: 1.5)
+                        )
+                        .frame(width: 40, height: 36)
+                }
+                .accessibilityLabel("Open tabs, \(max(1, session.tabs.count))")
 
                 Spacer()
 
                 Menu {
+                    Button {
+                        _ = session.createNewTab(title: "DuckDuckGo", activate: true)
+                    } label: {
+                        Label("New Tab", systemImage: "plus.square")
+                    }
                     ShareLink(item: browser.activeDisplayURL) {
                         Label("Share Link", systemImage: "square.and.arrow.up")
                     }
@@ -4685,6 +4928,7 @@ struct InAppBrowserSheet: View {
                     } label: {
                         Label("Open in Firefox", systemImage: "flame")
                     }
+                    Divider()
                     Button(role: .destructive) {
                         let hostLabel = displayHost
                         browser.clearCurrentSiteData { cleared in
@@ -4701,12 +4945,12 @@ struct InAppBrowserSheet: View {
                 } label: {
                     Image(systemName: "ellipsis.circle")
                         .font(.system(size: 17, weight: .semibold))
-                        .frame(width: 44, height: 36)
+                        .frame(width: 40, height: 36)
                         .foregroundColor(.white)
                 }
                 .accessibilityLabel("Browser options")
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(chromeBg)
         }
@@ -22862,10 +23106,10 @@ struct ContentView: View {
         let mode = defaults.string(forKey: "vfConnectionMode") ?? "auto"
         let startURL: String
         if mode == "vault" {
-            LocalVaultProxy.shared.start()
+            LocalVaultProxy.shared.ensureRunning()
             startURL = LocalVaultProxy.shared.hasCachedMetadata ? (LocalVaultProxy.shared.baseURLString ?? "") : ""
         } else if mode == "auto" && DriveAuthManager.shared.isSignedIn && CryptomatorVault.shared.isUnlocked {
-            LocalVaultProxy.shared.start()
+            LocalVaultProxy.shared.ensureRunning()
             startURL = ""
         } else {
             // Defer initial load to resolveConnectionRoute() so both peer PCs are raced concurrently.
@@ -23007,7 +23251,11 @@ struct ContentView: View {
                         Button {
                             pcOnlineWhileInVault = false
                             pcReconnectDismissed = false
-                            store.load(urlString: serverURL)
+                            var target = serverURL
+                            if let frag = store.webView.url?.fragment, !frag.isEmpty {
+                                target = "\(target)#\(frag)"
+                            }
+                            store.load(urlString: target)
                         } label: {
                             HStack(spacing: 6) {
                                 Circle()
@@ -23171,8 +23419,11 @@ struct ContentView: View {
                 if nativePlayer.activeRequest == nil {
                     AppDelegate.enforcePortraitLock()
                 }
-                if (connectionMode == "vault" || store.webView.url?.host == "127.0.0.1") && !LocalVaultProxy.shared.isRunning {
-                    activateDriveVaultFallback()
+                if connectionMode == "vault" || store.webView.url?.host == "127.0.0.1" {
+                    LocalVaultProxy.shared.ensureRunning()
+                    if !LocalVaultProxy.shared.isRunning {
+                        activateDriveVaultFallback()
+                    }
                 }
                 if store.webView.url?.host == "127.0.0.1" && connectionMode == "auto" {
                     pcReconnectDismissed = false
@@ -23202,6 +23453,11 @@ struct ContentView: View {
                vaultProxy.hasCachedMetadata,
                let vaultURL = vaultProxy.baseURLString {
                 loadVaultURLIfNeeded(vaultURL)
+            }
+        }
+        .onChange(of: vaultProxy.metadataRefreshCounter) { _ in
+            if store.webView.url?.host == "127.0.0.1" {
+                store.webView.evaluateJavaScript("window.__vfVaultRefresh && window.__vfVaultRefresh();", completionHandler: nil)
             }
         }
         .onOpenURL { incoming in
@@ -23253,6 +23509,9 @@ struct ContentView: View {
                 },
                 onAutoDetectPeer: {
                     resolveConnectionRoute(forceProbe: true)
+                },
+                onActivateVault: {
+                    activateDriveVaultFallback()
                 }
             )
         }
@@ -23263,10 +23522,10 @@ struct ContentView: View {
         }
         .fullScreenCover(item: $store.inAppBrowserItem) { item in
             InAppBrowserSheet(
-                initialURL: item.url,
-                initialTitle: item.initialTitle,
+                item: item,
                 matchFirefoxUA: matchFirefoxUA,
                 protectedHosts: ([store.webView.url?.host] + candidatePeerURLs.compactMap { store.normalizeURL($0)?.host }).compactMap { $0 },
+                isVaultReadOnly: store.webView.url?.host == "127.0.0.1",
                 onClose: {
                     store.inAppBrowserItem = nil
                 },
@@ -23344,7 +23603,7 @@ struct ContentView: View {
             self.store.errorMessage = nil
             self.store.isLoading = true
         }
-        LocalVaultProxy.shared.start()
+        LocalVaultProxy.shared.ensureRunning()
         Task {
             for _ in 0..<30 {
                 if let base = LocalVaultProxy.shared.baseURLString {
@@ -23450,7 +23709,8 @@ struct ContentView: View {
             guard let h = store.normalizeURL(cand)?.host?.lowercased() else { return false }
             return h != host.lowercased()
         }
-        guard !alternates.isEmpty else {
+        let canVaultFallback = (connectionMode == "auto" && driveAuth.isSignedIn && vaultManager.isUnlocked)
+        guard !alternates.isEmpty || canVaultFallback else {
             offlineManager.maybeRunScheduledAutoOfflineSync(serverURL: serverURL, token: effectiveFinderToken)
             return
         }
@@ -23464,7 +23724,7 @@ struct ContentView: View {
                 }
                 return
             }
-            if let hit = await Self.probeFirstReachablePeer(candidates: alternates, timeout: 3.5) {
+            if !alternates.isEmpty, let hit = await Self.probeFirstReachablePeer(candidates: alternates, timeout: 3.5) {
                 await MainActor.run {
                     guard self.nativePlayer.activeRequest == nil else { return }
                     self.adoptPeerURL(hit)
@@ -23473,6 +23733,11 @@ struct ContentView: View {
                         serverURL: hit,
                         token: self.effectiveFinderToken
                     )
+                }
+            } else if self.connectionMode == "auto", self.driveAuth.isSignedIn, self.vaultManager.isUnlocked {
+                await MainActor.run {
+                    guard self.nativePlayer.activeRequest == nil else { return }
+                    self.activateDriveVaultFallback()
                 }
             }
         }
@@ -23610,6 +23875,7 @@ struct SettingsSheet: View {
     @ObservedObject var uploadManager: BackgroundUploadManager
     let onPlayOffline: (OfflineVideoItem) -> Void
     let onAutoDetectPeer: () -> Void
+    let onActivateVault: () -> Void
 
     @Environment(\.dismiss) private var dismiss
 
@@ -23631,46 +23897,12 @@ struct SettingsSheet: View {
                     serverURL: serverURL,
                     store: store,
                     onActivateVault: {
-                        guard DriveAuthManager.shared.isSignedIn && CryptomatorVault.shared.isUnlocked else {
-                            DispatchQueue.main.async {
-                                store.isLoading = false
-                                store.errorMessage = "Drive Vault is not configured yet. Open Settings to sign in with Google Drive and unlock your Cryptomator vault."
-                            }
-                            return
-                        }
-                        DispatchQueue.main.async {
-                            store.webView.stopLoading()
-                            store.errorMessage = nil
-                            store.isLoading = true
-                            dismiss()
-                        }
-                        LocalVaultProxy.shared.start()
-                        Task {
-                            for _ in 0..<30 {
-                                if let base = LocalVaultProxy.shared.baseURLString {
-                                    if !LocalVaultProxy.shared.hasCachedMetadata {
-                                        do {
-                                            try await LocalVaultProxy.shared.refreshMetadataCache()
-                                        } catch {
-                                            await MainActor.run {
-                                                store.isLoading = false
-                                                store.errorMessage = "Drive Vault sync failed: \(error.localizedDescription)"
-                                            }
-                                            return
-                                        }
-                                    }
-                                    await MainActor.run {
-                                        store.load(urlString: base)
-                                    }
-                                    return
-                                }
-                                try? await Task.sleep(nanoseconds: 100_000_000)
-                            }
-                            await MainActor.run {
-                                store.isLoading = false
-                                store.errorMessage = "Local Drive Vault proxy failed to start."
-                            }
-                        }
+                        dismiss()
+                        onActivateVault()
+                    },
+                    onSwitchToAuto: {
+                        dismiss()
+                        onAutoDetectPeer()
                     }
                 )
 
@@ -24009,6 +24241,7 @@ private struct DriveVaultSettingsSection: View {
     let serverURL: String
     @ObservedObject var store: WebViewStore
     let onActivateVault: () -> Void
+    let onSwitchToAuto: () -> Void
 
     @AppStorage("vfConnectionMode") private var connectionMode: String = "auto"
     @ObservedObject private var driveAuth = DriveAuthManager.shared
@@ -24032,7 +24265,15 @@ private struct DriveVaultSettingsSection: View {
                     onActivateVault()
                 } else if newMode == "pc" {
                     store.load(urlString: serverURL)
+                } else if newMode == "auto" {
+                    onSwitchToAuto()
                 }
+            }
+
+            if let authErr = driveAuth.authError, !authErr.isEmpty {
+                Label(authErr, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
             }
 
             VStack(alignment: .leading, spacing: 4) {

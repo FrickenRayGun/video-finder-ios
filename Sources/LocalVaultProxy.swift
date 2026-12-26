@@ -6,8 +6,11 @@ final class LocalVaultProxy: ObservableObject {
 
     @Published private(set) var port: UInt16 = 0
     @Published private(set) var isRunning: Bool = false
+    @Published private(set) var metadataRefreshCounter: Int = 0
 
     private var listener: NWListener?
+    private var listenerReady: Bool = false
+    private var listenerStarting: Bool = false
     private let queue = DispatchQueue(label: "com.frickenraygun.videofinder.vaultproxy", qos: .userInitiated)
     private let connQueue = DispatchQueue(label: "com.frickenraygun.videofinder.vaultproxy.conn", qos: .userInitiated, attributes: .concurrent)
     private let manifestLock = NSLock()
@@ -57,11 +60,11 @@ final class LocalVaultProxy: ObservableObject {
 
     private let preferredPorts: [UInt16] = [18766, 18767, 18768]
     private var manifestCache: ManifestPayload?
-    private var metadataSyncTask: Task<Void, Error>?
+    private var metadataSyncTask: (id: UUID, task: Task<Void, Error>)?
     private var lastMetadataSyncAt: Date = .distantPast
     private var cachedPatchedHtml: (data: Data, etag: String)?
     private var cachedCatalog: (data: Data, etag: String, revision: String)?
-    private var inFlightMedia: [String: Task<Data, Error>] = [:]
+    private var inFlightMedia: [String: (id: UUID, task: Task<Data, Error>)] = [:]
     private var activeMediaFetches: Int = 0
     private var mediaFetchWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -102,6 +105,22 @@ final class LocalVaultProxy: ObservableObject {
         }
     }
 
+    func ensureRunning() {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            if self.listener != nil && (self.listenerReady || self.listenerStarting) {
+                return
+            }
+            if let stale = self.listener {
+                self.listener = nil
+                self.listenerReady = false
+                self.listenerStarting = false
+                stale.cancel()
+            }
+            self.startListener(portIndex: 0)
+        }
+    }
+
     private func startListener(portIndex: Int) {
         let endpointPort: NWEndpoint.Port = portIndex < preferredPorts.count
             ? (NWEndpoint.Port(rawValue: preferredPorts[portIndex]) ?? .any)
@@ -116,13 +135,22 @@ final class LocalVaultProxy: ObservableObject {
                 switch state {
                 case .ready:
                     let p = l.port?.rawValue ?? 0
+                    self.listenerStarting = false
+                    self.listenerReady = p > 0
                     DispatchQueue.main.async {
                         self.port = p
                         self.isRunning = p > 0
                     }
+                case .waiting:
+                    if self.listener === l {
+                        self.listenerStarting = false
+                        self.listenerReady = false
+                    }
                 case .failed:
                     guard self.listener === l else { return }
                     self.listener = nil
+                    self.listenerStarting = false
+                    self.listenerReady = false
                     l.cancel()
                     if portIndex < self.preferredPorts.count {
                         self.startListener(portIndex: portIndex + 1)
@@ -135,6 +163,8 @@ final class LocalVaultProxy: ObservableObject {
                 case .cancelled:
                     if self.listener === l {
                         self.listener = nil
+                        self.listenerStarting = false
+                        self.listenerReady = false
                         DispatchQueue.main.async {
                             self.isRunning = false
                             self.port = 0
@@ -146,12 +176,16 @@ final class LocalVaultProxy: ObservableObject {
             }
             l.newConnectionHandler = { [weak self] conn in self?.handleConnection(conn) }
             self.listener = l
+            self.listenerStarting = true
+            self.listenerReady = false
             l.start(queue: self.queue)
         } catch {
             if portIndex < preferredPorts.count {
                 startListener(portIndex: portIndex + 1)
             } else {
                 self.listener = nil
+                self.listenerStarting = false
+                self.listenerReady = false
                 DispatchQueue.main.async {
                     self.isRunning = false
                     self.port = 0
@@ -165,6 +199,8 @@ final class LocalVaultProxy: ObservableObject {
             guard let self = self else { return }
             self.listener?.cancel()
             self.listener = nil
+            self.listenerStarting = false
+            self.listenerReady = false
             DispatchQueue.main.async {
                 self.isRunning = false
                 self.port = 0
@@ -176,10 +212,19 @@ final class LocalVaultProxy: ObservableObject {
         manifestLock.lock()
         if let existing = metadataSyncTask {
             manifestLock.unlock()
-            try await existing.value
+            try await existing.task.value
             return
         }
-        let syncTask = Task<Void, Error> {
+        let syncID = UUID()
+        let syncTask = Task<Void, Error> { [weak self] in
+            guard let self = self else { throw URLError(.cancelled) }
+            defer {
+                self.manifestLock.lock()
+                if self.metadataSyncTask?.id == syncID {
+                    self.metadataSyncTask = nil
+                }
+                self.manifestLock.unlock()
+            }
             let vault = CryptomatorVault.shared
             let drive = DriveAuthManager.shared
             vault.invalidateFileCachePrefix(".vf-mobile")
@@ -210,15 +255,12 @@ final class LocalVaultProxy: ObservableObject {
             self.cachedPatchedHtml = nil
             self.cachedCatalog = nil
             self.manifestLock.unlock()
+            DispatchQueue.main.async {
+                self.metadataRefreshCounter += 1
+            }
         }
-        metadataSyncTask = syncTask
+        metadataSyncTask = (syncID, syncTask)
         manifestLock.unlock()
-
-        defer {
-            manifestLock.lock()
-            metadataSyncTask = nil
-            manifestLock.unlock()
-        }
         try await syncTask.value
     }
 
@@ -244,6 +286,12 @@ final class LocalVaultProxy: ObservableObject {
         let driveFile = try await CryptomatorVault.shared.resolveEncryptedFile(logicalRelPath: entry.cloudRelPath)
         let totalPlain = try CryptomatorVault.shared.plaintextSize(for: driveFile)
         return (driveFile, totalPlain)
+    }
+
+    func invalidateVaultVideo(for id: String) async {
+        if let entry = try? await getManifestEntry(for: id) {
+            CryptomatorVault.shared.invalidateFile(logicalRelPath: entry.cloudRelPath)
+        }
     }
 
     func prewarmVaultVideo(url: URL) {
@@ -389,20 +437,39 @@ final class LocalVaultProxy: ObservableObject {
                 return
             }
             if pathOnly == "/api/posts" {
-                let localPosts = cacheDir.appendingPathComponent("posts.json")
-                let body = (try? Data(contentsOf: localPosts)).flatMap { $0.isEmpty ? nil : $0 } ?? Data("[]".utf8)
-                sendHTTP(conn: conn, status: "200 OK", contentType: "application/json; charset=utf-8", body: method == "HEAD" ? Data() : body, contentLengthOverride: body.count, extraHeaders: ["X-Finder-Posts-Revision": "vault-readonly", "Cache-Control": "private, no-cache"])
+                let body = await loadOptionalCached(name: "posts.json") ?? Data("[]".utf8)
+                let rev = quickETag(prefix: "posts", data: body)
+                if let qRev = queryParam("revision", in: queryOnly), !qRev.isEmpty, qRev == rev {
+                    sendHTTP(conn: conn, status: "204 No Content", contentType: "application/json; charset=utf-8", body: Data(), contentLengthOverride: 0, extraHeaders: ["X-Finder-Posts-Revision": rev, "Cache-Control": "private, no-cache"])
+                    return
+                }
+                sendHTTP(conn: conn, status: "200 OK", contentType: "application/json; charset=utf-8", body: method == "HEAD" ? Data() : body, contentLengthOverride: body.count, extraHeaders: ["X-Finder-Posts-Revision": rev, "Cache-Control": "private, no-cache"])
                 return
             }
             if pathOnly == "/api/bookmarks" {
-                let localBm = cacheDir.appendingPathComponent("bookmarks.json")
                 let fallback = Data("{\"revision\":\"vault-readonly\",\"entries\":[],\"folders\":[],\"readOnly\":true}".utf8)
-                let body = (try? Data(contentsOf: localBm)).flatMap { $0.isEmpty ? nil : $0 } ?? fallback
-                sendHTTP(conn: conn, status: "200 OK", contentType: "application/json; charset=utf-8", body: method == "HEAD" ? Data() : body, contentLengthOverride: body.count, extraHeaders: ["Cache-Control": "private, no-cache"])
+                let body = await loadOptionalCached(name: "bookmarks.json") ?? fallback
+                let rev = quickETag(prefix: "bm", data: body)
+                let jsonRev = ((try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["revision"] as? String) ?? ""
+                if let qRev = queryParam("revision", in: queryOnly), !qRev.isEmpty, (qRev == rev || (!jsonRev.isEmpty && qRev == jsonRev)) {
+                    sendHTTP(conn: conn, status: "204 No Content", contentType: "application/json; charset=utf-8", body: Data(), contentLengthOverride: 0, extraHeaders: ["ETag": "\"\(rev)\"", "Cache-Control": "private, no-cache"])
+                    return
+                }
+                sendHTTP(conn: conn, status: "200 OK", contentType: "application/json; charset=utf-8", body: method == "HEAD" ? Data() : body, contentLengthOverride: body.count, extraHeaders: ["ETag": "\"\(rev)\"", "Cache-Control": "private, no-cache"])
                 return
             }
             if pathOnly == "/api/prefs" {
                 let body = Data("{\"readOnly\":true}".utf8)
+                sendHTTP(conn: conn, status: "200 OK", contentType: "application/json; charset=utf-8", body: method == "HEAD" ? Data() : body, contentLengthOverride: body.count)
+                return
+            }
+            if pathOnly == "/api/ai/search" {
+                let body = Data("{\"results\":[],\"matchedProfiles\":[],\"readOnly\":true}".utf8)
+                sendHTTP(conn: conn, status: "200 OK", contentType: "application/json; charset=utf-8", body: method == "HEAD" ? Data() : body, contentLengthOverride: body.count)
+                return
+            }
+            if pathOnly == "/api/visual/similar" {
+                let body = Data("{\"results\":[],\"readOnly\":true}".utf8)
                 sendHTTP(conn: conn, status: "200 OK", contentType: "application/json; charset=utf-8", body: method == "HEAD" ? Data() : body, contentLengthOverride: body.count)
                 return
             }
@@ -431,7 +498,7 @@ final class LocalVaultProxy: ObservableObject {
                 return
             }
             if pathOnly.hasPrefix("/avatar/") {
-                let rawKey = String(pathOnly.dropFirst("/avatar/".count)).split(separator: ".").first.map(String.init) ?? ""
+                let rawKey = Self.stripImageExtension(String(pathOnly.dropFirst("/avatar/".count)))
                 let key = rawKey.removingPercentEncoding ?? rawKey
                 let avatarData = try await fetchOrDecryptAvatar(key: key)
                 let avETag = "av-\(key)-\(avatarData.count)"
@@ -452,7 +519,7 @@ final class LocalVaultProxy: ObservableObject {
                 } else {
                     kind = "image"; prefixLen = "/post-image/".count
                 }
-                let rawId = String(pathOnly.dropFirst(prefixLen)).split(separator: ".").first.map(String.init) ?? ""
+                let rawId = Self.stripImageExtension(String(pathOnly.dropFirst(prefixLen)))
                 let id = rawId.removingPercentEncoding ?? rawId
                 let (postData, mime) = try await fetchOrDecryptPostMedia(id: id, kind: kind)
                 let pETag = "pm-\(kind)-\(id)-\(postData.count)"
@@ -468,7 +535,7 @@ final class LocalVaultProxy: ObservableObject {
                     sendHTTP(conn: conn, status: "404 Not Found", contentType: "application/json", body: Data("{\"error\":\"Sprites unavailable in Drive Vault mode\"}".utf8))
                     return
                 }
-                let rawId = String(pathOnly.dropFirst("/thumb/".count)).split(separator: ".").first.map(String.init) ?? ""
+                let rawId = Self.stripImageExtension(String(pathOnly.dropFirst("/thumb/".count)))
                 let id = rawId.removingPercentEncoding ?? rawId
                 let (thumbData, thumbMime) = try await fetchOrDecryptThumb(id: id)
                 let thumbETag = "t-\(id)-\(thumbData.count)"
@@ -492,8 +559,10 @@ final class LocalVaultProxy: ObservableObject {
             }
             sendHTTP(conn: conn, status: "404 Not Found", contentType: "application/json", body: Data("{\"error\":\"Read-only Drive Vault mode\"}".utf8))
         } catch {
+            let nsErr = error as NSError
+            let statusLine = nsErr.code == 404 ? "404 Not Found" : "503 Service Unavailable"
             let errObj = (try? JSONSerialization.data(withJSONObject: ["error": error.localizedDescription])) ?? Data("{\"error\":\"Drive Vault error\"}".utf8)
-            sendHTTP(conn: conn, status: "503 Service Unavailable", contentType: "application/json", body: errObj)
+            sendHTTP(conn: conn, status: statusLine, contentType: "application/json", body: errObj)
         }
     }
 
@@ -589,6 +658,29 @@ final class LocalVaultProxy: ObservableObject {
         return try Data(contentsOf: local)
     }
 
+    private func loadOptionalCached(name: String) async -> Data? {
+        let local = cacheDir.appendingPathComponent(name)
+        if let existing = try? Data(contentsOf: local), !existing.isEmpty {
+            triggerBackgroundRefreshIfStale()
+            return existing
+        }
+        if let fetched = try? await decryptFullFileWithRetry(logicalRelPath: ".vf-mobile/\(name)"), !fetched.isEmpty {
+            try? fetched.write(to: local, options: .atomic)
+            return fetched
+        }
+        return nil
+    }
+
+    private static func stripImageExtension(_ raw: String) -> String {
+        let lower = raw.lowercased()
+        for ext in [".jpeg", ".jpg", ".webp", ".png", ".gif"] {
+            if lower.hasSuffix(ext) {
+                return String(raw.dropLast(ext.count))
+            }
+        }
+        return raw
+    }
+
     private static func imageMimeAndExt(for path: String) -> (mime: String, ext: String) {
         let lower = path.lowercased()
         if lower.hasSuffix(".webp") { return ("image/webp", ".webp") }
@@ -634,9 +726,18 @@ final class LocalVaultProxy: ObservableObject {
         manifestLock.lock()
         if let existing = inFlightMedia[logicalRelPath] {
             manifestLock.unlock()
-            return try await existing.value
+            return try await existing.task.value
         }
-        let task = Task<Data, Error> {
+        let taskID = UUID()
+        let task = Task<Data, Error> { [weak self] in
+            guard let self = self else { throw URLError(.cancelled) }
+            defer {
+                self.manifestLock.lock()
+                if self.inFlightMedia[logicalRelPath]?.id == taskID {
+                    self.inFlightMedia.removeValue(forKey: logicalRelPath)
+                }
+                self.manifestLock.unlock()
+            }
             await self.acquireMediaSlot()
             defer { self.releaseMediaSlot() }
             for attempt in 0..<2 {
@@ -650,13 +751,8 @@ final class LocalVaultProxy: ObservableObject {
             let df = try await CryptomatorVault.shared.resolveEncryptedFile(logicalRelPath: logicalRelPath)
             return try await CryptomatorVault.shared.decryptFullFile(driveFile: df)
         }
-        inFlightMedia[logicalRelPath] = task
+        inFlightMedia[logicalRelPath] = (taskID, task)
         manifestLock.unlock()
-        defer {
-            manifestLock.lock()
-            inFlightMedia.removeValue(forKey: logicalRelPath)
-            manifestLock.unlock()
-        }
         return try await task.value
     }
 
@@ -748,7 +844,7 @@ final class LocalVaultProxy: ObservableObject {
             return
         }
         var driveFile = try await CryptomatorVault.shared.resolveEncryptedFile(logicalRelPath: entry.cloudRelPath)
-        let totalPlain: Int64
+        var totalPlain: Int64
         do {
             totalPlain = try CryptomatorVault.shared.plaintextSize(for: driveFile)
         } catch {
@@ -777,6 +873,10 @@ final class LocalVaultProxy: ObservableObject {
             }
             for attempt in 0..<2 {
                 do {
+                    if totalPlain <= 0 {
+                        sendHTTP(conn: conn, status: "200 OK", contentType: mime, body: Data(), contentLengthOverride: 0, extraHeaders: ["Accept-Ranges": "bytes"])
+                        return
+                    }
                     try await streamDecryptedRange(
                         conn: conn,
                         driveFile: driveFile,
@@ -790,12 +890,13 @@ final class LocalVaultProxy: ObservableObject {
                 } catch let err as NSError where attempt == 0 && (err.code == 404 || err.code == 416 || err.code == 502) {
                     CryptomatorVault.shared.invalidateFile(logicalRelPath: entry.cloudRelPath)
                     driveFile = try await CryptomatorVault.shared.resolveEncryptedFile(logicalRelPath: entry.cloudRelPath)
+                    totalPlain = try CryptomatorVault.shared.plaintextSize(for: driveFile)
                 }
             }
             return
         }
 
-        let reqRange: ClosedRange<Int64>
+        var reqRange: ClosedRange<Int64>
         if let rh = rangeHeader, rh.lowercased().hasPrefix("bytes=") {
             let spec = rh.dropFirst(6).split(separator: ",").first ?? ""
             let bounds = spec.split(separator: "-", omittingEmptySubsequences: false)
@@ -804,8 +905,7 @@ final class LocalVaultProxy: ObservableObject {
             if firstPart.isEmpty, let suffixLen = Int64(secondPart), suffixLen > 0 {
                 let start = max(0, totalPlain - suffixLen)
                 reqRange = start...(totalPlain - 1)
-            } else {
-                let start = max(0, Int64(firstPart) ?? 0)
+            } else if let start = Int64(firstPart), start >= 0 {
                 if start >= totalPlain {
                     sendHTTP(
                         conn: conn,
@@ -817,18 +917,39 @@ final class LocalVaultProxy: ObservableObject {
                     )
                     return
                 }
-                if !secondPart.isEmpty, let end = Int64(secondPart), end >= start {
+                if !secondPart.isEmpty {
+                    guard let end = Int64(secondPart), end >= start else {
+                        sendHTTP(
+                            conn: conn,
+                            status: "416 Range Not Satisfiable",
+                            contentType: "text/plain",
+                            body: Data(),
+                            contentLengthOverride: 0,
+                            extraHeaders: ["Content-Range": "bytes */\(totalPlain)"]
+                        )
+                        return
+                    }
                     reqRange = start...min(totalPlain - 1, end)
                 } else {
-                    // Open-ended range (bytes=start-): stream continuously in 1 MiB slices to EOF.
+                    // Open-ended range (bytes=start-): stream continuously in 2 MiB slices to EOF.
                     reqRange = start...(totalPlain - 1)
                 }
+            } else {
+                sendHTTP(
+                    conn: conn,
+                    status: "416 Range Not Satisfiable",
+                    contentType: "text/plain",
+                    body: Data(),
+                    contentLengthOverride: 0,
+                    extraHeaders: ["Content-Range": "bytes */\(totalPlain)"]
+                )
+                return
             }
         } else {
             reqRange = 0...min(totalPlain - 1, 1024 * 1024 - 1)
         }
 
-        let extra = [
+        var extra = [
             "Accept-Ranges": "bytes",
             "Content-Range": "bytes \(reqRange.lowerBound)-\(reqRange.upperBound)/\(totalPlain)",
         ]
@@ -852,6 +973,20 @@ final class LocalVaultProxy: ObservableObject {
             } catch let err as NSError where attempt == 0 && (err.code == 404 || err.code == 416 || err.code == 502) {
                 CryptomatorVault.shared.invalidateFile(logicalRelPath: entry.cloudRelPath)
                 driveFile = try await CryptomatorVault.shared.resolveEncryptedFile(logicalRelPath: entry.cloudRelPath)
+                totalPlain = try CryptomatorVault.shared.plaintextSize(for: driveFile)
+                if totalPlain <= 0 || reqRange.lowerBound >= totalPlain {
+                    sendHTTP(
+                        conn: conn,
+                        status: "416 Range Not Satisfiable",
+                        contentType: "text/plain",
+                        body: Data(),
+                        contentLengthOverride: 0,
+                        extraHeaders: ["Content-Range": "bytes */\(max(0, totalPlain))"]
+                    )
+                    return
+                }
+                reqRange = reqRange.lowerBound...min(totalPlain - 1, reqRange.upperBound)
+                extra["Content-Range"] = "bytes \(reqRange.lowerBound)-\(reqRange.upperBound)/\(totalPlain)"
             }
         }
     }
